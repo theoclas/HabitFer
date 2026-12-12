@@ -530,3 +530,13 @@ export type Chain = { name: string; info: "si" | "parcial" | "no"; url?: string;
 
 /** Llave para que Claude lea el informe de NutriFer (solo lectura). */
 export type AgentKey = { id: string; name: string; hint: string; createdAt: string; lastUsedAt: string | null };
+
+/** Una app conectada por OAuth (Claude, ChatGPT): returnTo es el host al que vuelve (claude.ai). */
+export type AppConnection = {
+  id: string;
+  name: string;
+  returnTo: string;
+  scopes: string[];
+  createdAt: string;
+  lastUsedAt: string | null;
+};

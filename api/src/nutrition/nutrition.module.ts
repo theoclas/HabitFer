@@ -7,6 +7,7 @@ import {
   NutritionAssistantController,
 } from './assistant/assistant.controller';
 import { AssistantService } from './assistant/assistant.service';
+import { NutritionToolsService } from './assistant/tools.service';
 import { DiaryService } from './diary.service';
 import { NutritionExportService } from './export/nutrition-export.service';
 import { FastingService } from './fasting/fasting.service';
@@ -55,7 +56,8 @@ import { FoodTextService } from './text/food-text.service';
     NutritionExportService,
     AgentKeysService,
     AssistantService,
+    NutritionToolsService,
   ],
-  exports: [FoodsService, DiaryService, NutritionExportService],
+  exports: [FoodsService, DiaryService, NutritionExportService, NutritionToolsService],
 })
 export class NutritionModule {}

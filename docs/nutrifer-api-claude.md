@@ -3,6 +3,9 @@
 Para que un asistente (Claude Code u otro) lea el diario de NutriFer y ayude con la dieta. **Solo lee**: no hay
 ninguna ruta que anote, cambie o borre.
 
+Para que Claude **anote** (por ejemplo, con la foto del plato), con permiso y desde el celular, ver
+`docs/nutrifer-conectar-asistente.md`.
+
 ## La llave
 
 - Se crea en **NutriFer › Meta › Claude, tu asistente › Crear llave** (se muestra una sola vez) o en el servidor:

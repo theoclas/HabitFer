@@ -2002,3 +2002,9 @@
 .nf-assist__keybody > small { color: var(--nf-muted); font-size: 0.78rem; line-height: 1.4; }
 .nf-assist__tokenbody { display: grid; gap: 6px; min-width: 0; flex: 1; }
 .nf-assist__token .nf-codebox { margin: 0; background: var(--nf-surface); }
+
+/* Anotar con una foto (Claude conectado por OAuth y MCP). */
+.nf-conn__url { margin: 0; }
+.nf-conn__url code { overflow-wrap: anywhere; }
+.nf-conn__steps { margin: 0; }
+.nf-conn__steps .anticon { color: var(--nf-accent-text); margin-right: 2px; }

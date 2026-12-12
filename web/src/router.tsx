@@ -39,6 +39,7 @@ import { HabitDetailPage } from "./pages/HabitDetailPage";
 import { HabitsPage } from "./pages/HabitsPage";
 import { LoginPage } from "./pages/LoginPage";
 import { ActionPage } from "./pages/ActionPage";
+import { OAuthAuthorizePage } from "./pages/OAuthAuthorizePage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { ShortLinkPage } from "./pages/ShortLinkPage";
@@ -60,6 +61,8 @@ export function AppRouter() {
       <Route path="/accion" element={<ActionPage />} />
       {/* Enlace corto de los avisos por WhatsApp: lleva a /accion. */}
       <Route path="/a/:code" element={<ShortLinkPage />} />
+      {/* Permiso para una app que se conecta (Claude, ChatGPT): pide iniciar sesión si hace falta. */}
+      <Route path="/oauth/autorizar" element={<OAuthAuthorizePage />} />
       <Route element={<RequireAuth />}>
         <Route path="/app/picker" element={<AppPickerPage />} />
         <Route path="/app/profile" element={<ProfilePage />} />

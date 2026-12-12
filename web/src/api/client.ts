@@ -22,7 +22,7 @@ let authRedirectPending = false;
  * Páginas que funcionan sin sesión: ahí un 401 no manda al login (/accion es el botón «Hecho» de los
  * correos y /a/<código> el enlace corto de WhatsApp).
  */
-const NO_LOGIN_REDIRECT = ["/login", "/register", "/accion", "/a/"];
+const NO_LOGIN_REDIRECT = ["/login", "/register", "/accion", "/a/", "/oauth/"];
 
 api.interceptors.response.use(
   (response) => response,

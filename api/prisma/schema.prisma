@@ -119,6 +119,9 @@ model User {
   fitPlanChanges        FitPlanChange[]
   fitProgramRuns        FitProgramRun[]
   fitVideos             FitVideo[]
+  /// Apps conectadas por OAuth (Claude, ChatGPT) y sus códigos de permiso.
+  oauthCodes            OAuthCode[]
+  oauthGrants           OAuthGrant[]
   /// Coach semanal con IA (si el servidor tiene la llave). false = no escribirle.
   coachEnabled          Boolean                @default(true)
   /// Hora (HH:mm) del resumen nocturno de habitos por push; null = apagado.
@@ -1639,4 +1642,81 @@ model FitVideo {
   updatedAt  DateTime @updatedAt
 
   @@unique([userId, targetType, targetKey])
+}
+
+/**
+ * ---------- Asistentes conectados (Claude, ChatGPT): OAuth 2.1 y MCP ----------
+ */
+
+/// De qué tipo es una llave de una app conectada.
+enum OAuthTokenKind {
+  /// De acceso: dura una hora.
+  ACCESS
+  /// De renovación: dura 60 días y se cambia por otra cada vez que se usa.
+  REFRESH
+}
+
+/// App que se registró sola (registro dinámico, RFC 7591) para pedir permiso: Claude, ChatGPT...
+model OAuthClient {
+  /// client_id («hfcl_…»).
+  id           String       @id @db.VarChar(64)
+  name         String       @db.VarChar(100)
+  /// Las direcciones a las que puede volver (lista de textos).
+  redirectUris Json
+  /// none (app pública, con PKCE), client_secret_post o client_secret_basic.
+  authMethod   String       @db.VarChar(30)
+  /// Huella SHA-256 del secreto (si tiene).
+  secretHash   String?      @db.Char(64)
+  createdAt    DateTime     @default(now())
+  codes        OAuthCode[]
+  grants       OAuthGrant[]
+}
+
+/// Código de un solo uso (10 minutos) entre «Permitir» y el canje por las llaves. Solo se guarda su huella.
+model OAuthCode {
+  codeHash      String      @id @db.Char(64)
+  clientId      String      @db.VarChar(64)
+  client        OAuthClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  userId        String
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  redirectUri   String      @db.VarChar(500)
+  /// PKCE (S256).
+  codeChallenge String      @db.VarChar(128)
+  scope         String      @db.VarChar(200)
+  resource      String?     @db.VarChar(300)
+  expiresAt     DateTime
+  createdAt     DateTime    @default(now())
+
+  @@index([clientId])
+  @@index([userId])
+}
+
+/// Una app conectada a la cuenta: el permiso que dio la persona. Se quita en NutriFer › Meta.
+model OAuthGrant {
+  id         String       @id @default(cuid())
+  userId     String
+  user       User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clientId   String       @db.VarChar(64)
+  client     OAuthClient  @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  scope      String       @db.VarChar(200)
+  lastUsedAt DateTime?
+  createdAt  DateTime     @default(now())
+  tokens     OAuthToken[]
+
+  @@index([userId])
+  @@index([clientId])
+}
+
+/// Llaves de una conexión (solo la huella SHA-256).
+model OAuthToken {
+  tokenHash String         @id @db.Char(64)
+  grantId   String
+  grant     OAuthGrant     @relation(fields: [grantId], references: [id], onDelete: Cascade)
+  kind      OAuthTokenKind
+  expiresAt DateTime
+  /// Renovación ya usada: se acepta otra vez solo dos minutos (por si la respuesta se perdió).
+  usedAt    DateTime?
+  createdAt DateTime       @default(now())
+
+  @@index([grantId])
 }

@@ -5,6 +5,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { login } from "../api/client";
 import { AuthLayout } from "../components/AuthLayout";
 import { useAuth } from "../contexts/AuthContext";
+import { takeAfterLogin } from "../utils/afterLogin";
 
 export function LoginPage() {
   const navigate = useNavigate();
@@ -16,7 +17,8 @@ export function LoginPage() {
       const data = await login(values.login, values.password);
       if (data.token) localStorage.setItem("habitfer_token", data.token);
       await refresh();
-      navigate("/app/picker", { replace: true });
+      // Si venía de dar permiso a una app (Claude, ChatGPT), vuelve a esa pantalla.
+      navigate(takeAfterLogin() ?? "/app/picker", { replace: true });
     } catch (err) {
       if (isAxiosError(err) && err.response?.status === 403) {
         message.warning(String(err.response.data?.message ?? "Cuenta pendiente de aprobacion"));

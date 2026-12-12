@@ -6,6 +6,11 @@
 		reverse_proxy api:4001
 	}
 
+	# Descubrimiento de OAuth para las apps que se conectan (Claude, ChatGPT): lo responde la API.
+	handle /.well-known/oauth-* {
+		reverse_proxy api:4001
+	}
+
 	handle {
 		reverse_proxy web:80
 	}

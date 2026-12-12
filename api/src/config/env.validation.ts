@@ -21,6 +21,10 @@ export const envValidationSchema = Joi.object({
   MAIL_FROM: Joi.string().allow('').optional(),
   /** Direccion publica de la app, para los enlaces de los correos y de WhatsApp. */
   APP_URL: Joi.string().allow('').optional(),
+  /** Origen público de la API si no es el de APP_URL (solo en local: http://localhost:4011). Para OAuth y MCP. */
+  API_ORIGIN: Joi.string().allow('').optional(),
+  /** Hosts extra (separados por comas) a los que puede volver una app que se conecta por OAuth. */
+  OAUTH_REDIRECT_HOSTS: Joi.string().allow('').optional(),
   // Avisos por WhatsApp: el servicio wa (celular vinculado). Sin WA_TOKEN queda apagado.
   WA_URL: Joi.string().allow('').optional(),
   WA_TOKEN: Joi.string().allow('').optional(),

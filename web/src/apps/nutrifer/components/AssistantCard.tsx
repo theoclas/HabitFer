@@ -15,7 +15,7 @@ import type { AgentKey } from "../types";
 const DAY_OPTIONS = [7, 14, 30].map((d) => ({ value: d, label: `${d} días` }));
 
 /** La dirección de la API (la misma de la app), completa. */
-function apiBase() {
+export function apiBase() {
   const base = String(api.defaults.baseURL ?? "/api");
   const abs = /^https?:\/\//.test(base)
     ? base

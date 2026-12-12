@@ -1,6 +1,7 @@
 import { api } from "../../api/client";
 import type {
   AgentKey,
+  AppConnection,
   AmountChoice,
   AutoSource,
   BarcodeResult,
@@ -421,6 +422,17 @@ export async function createAgentKey(name: string) {
 
 export async function deleteAgentKey(id: string) {
   await api.delete(`/nutrition/agent-keys/${encodeURIComponent(id)}`);
+}
+
+/* ---------- Apps conectadas por OAuth (Claude, ChatGPT): anotan con permiso ---------- */
+
+export async function fetchConnections() {
+  const { data } = await api.get<AppConnection[]>("/oauth/connections");
+  return data;
+}
+
+export async function disconnectApp(id: string) {
+  await api.delete(`/oauth/connections/${encodeURIComponent(id)}`);
 }
 
 /** El informe en Markdown, el mismo que lee Claude con su llave. */

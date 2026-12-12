@@ -13,8 +13,10 @@ import { FernanceModule } from './fernance/fernance.module';
 import { FitModule } from './fit/fit.module';
 import { HabitsModule } from './habits/habits.module';
 import { MailModule } from './mail/mail.module';
+import { McpModule } from './mcp/mcp.module';
 import { MoodsModule } from './moods/moods.module';
 import { NutritionModule } from './nutrition/nutrition.module';
+import { OAuthModule } from './oauth/oauth.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { ProyecFerModule } from './proyecfer/proyecfer.module';
 import { PushModule } from './push/push.module';
@@ -55,6 +57,8 @@ import { WhatsappModule } from './whatsapp/whatsapp.module';
     FernanceModule,
     NutritionModule,
     FitModule,
+    OAuthModule,
+    McpModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },
