@@ -522,7 +522,7 @@ export function strategyOrder(
       const top = known[0];
       const r = rateOf(top) as Dec;
       explanation.push(
-        `Primero «${top.name}»: es la más cara, ${fmtEM(r)}. Cada $ 100.000 que le abonas dejan de cobrar unos ${fmtMoney(cents(r.times(100000)))} de intereses al mes, más que en cualquier otra.`,
+        `Primero «${top.name}»: es la más cara (${fmtEM(r)}). Cada $ 100.000 que le abonas dejan de cobrar unos ${fmtMoney(cents(r.times(100000)))} de intereses al mes, más que en cualquier otra.`,
       );
       if (known[1])
         explanation.push(

@@ -288,7 +288,8 @@ export class FernanceRecurringService {
       name: input.name.trim().slice(0, 80),
       amount: roundIn(account.currency, input.amount),
       estimated: input.estimated,
-      family: input.family,
+      // Solo un gasto o una transferencia es responsabilidad familiar; un ingreso nunca.
+      family: input.type === FinanceTxType.INCOME ? false : input.family,
       accountId: account.id,
       toAccountId,
       categoryId,

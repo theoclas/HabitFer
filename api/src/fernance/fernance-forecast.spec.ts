@@ -539,6 +539,50 @@ describe('Escenarios', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
     expect([...writes, ...full.writes]).toHaveLength(0);
   });
+
+  it('uno sin guardar mira de hoy en adelante; uno guardado con un cambio vencido solo lo avisa', async () => {
+    const { service, prisma } = setup();
+    await expect(
+      service.previewScenario('u1', {
+        changes: [{ kind: 'EXPENSE_ONCE', amount: 1000, date: '2027-01-04' }],
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      service.previewScenario('u1', {
+        changes: [
+          { kind: 'PAYOFF', debtKey: 'credit:otro', date: '2027-03-01' },
+        ],
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    prisma.financeScenario.findFirst.mockResolvedValueOnce({
+      id: 'sc1',
+      userId: 'u1',
+      name: 'Viejo',
+      note: null,
+      horizonMonths: 6,
+      changes: [
+        {
+          kind: 'EXPENSE_ONCE',
+          amount: 500_000,
+          date: '2026-12-20',
+          name: 'Regalos',
+        },
+        {
+          kind: 'EXPENSE_ONCE',
+          amount: 200_000,
+          date: '2027-02-10',
+          name: 'Matrícula',
+        },
+      ],
+      strategy: null,
+      createdAt: new Date('2026-12-01T12:00:00Z'),
+      updatedAt: new Date('2026-12-01T12:00:00Z'),
+    } as never);
+    const r = await service.previewSaved('u1', 'sc1');
+    expect(r.notes.some((n) => /Regalos.*ya pasó/.test(n))).toBe(true);
+    // Solo cuenta la matrícula (la de diciembre ya pasó).
+    expect(Number(r.diff.closing)).toBe(-200_000);
+  });
 });
 
 describe('Metas', () => {
@@ -555,6 +599,19 @@ describe('Metas', () => {
     expect(data.data.startAmount).toBe(3_700_000);
     expect(g.progress.pct).toBe('0.00');
     expect(g.progress.status).toBe('ON_TRACK');
+  });
+
+  it('la fecha de una meta es después de hoy (una vieja se puede cambiar sin tocar su fecha)', async () => {
+    const { goals, writes } = setup();
+    await expect(
+      goals.create('u1', {
+        name: 'Viaje',
+        kind: 'SAVINGS',
+        targetAmount: 1_000_000,
+        targetDate: '2027-01-05',
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(writes).toHaveLength(0);
   });
 
   it('una meta de ahorro pide su valor y no va en una tarjeta', async () => {
@@ -695,6 +752,18 @@ describe('Fijos de la familia', () => {
       startDate: '2027-01-01',
     });
     expect(created[0].data.family).toBe(true);
+    // Un ingreso nunca es responsabilidad familiar.
+    await service.create('u1', {
+      type: 'INCOME',
+      name: 'Quincena',
+      amount: 2_000_000,
+      family: true,
+      accountId: 'ahorros',
+      frequency: 'MONTHLY',
+      dayOfMonth: 15,
+      startDate: '2027-01-01',
+    });
+    expect(created[1].data.family).toBe(false);
   });
 });
 

@@ -43,6 +43,7 @@ import {
   flowsByMonth,
   fmtMoney,
   loadSeries,
+  longDateEs,
   loadText,
   LOAD_DISCLAIMER,
   loanForPayment,
@@ -261,6 +262,16 @@ function newDebtMeta(key: string, name: string): DebtMeta {
 }
 
 const ONE_TIME_FREQ = new Set(['YEARLY', 'ONCE']);
+/** Cambios de un escenario que pasan una sola vez (los demás son mensuales). */
+const ONE_TIME_CHANGES: ReadonlySet<string> = new Set([
+  'EXTRA_PAYMENT',
+  'PAYOFF',
+  'RATE_CHANGE',
+  'REFINANCE',
+  'NEW_DEBT',
+  'INCOME_ONCE',
+  'EXPENSE_ONCE',
+]);
 
 /**
  * Planear a futuro: la proyección de la plata hasta 36 meses, la salud financiera, la capacidad de endeudamiento, las
@@ -473,7 +484,8 @@ export class FernanceForecastService {
         current: null,
         strategies: [],
         recommended: null,
-        notes: [...ctx.notes, ...notes],
+        notes,
+        planNotes: ctx.notes,
       };
     const comparison = runEngine(() =>
       compareStrategies(debts, {
@@ -523,7 +535,9 @@ export class FernanceForecastService {
       debts: info,
       ...comparison,
       lump,
-      notes: [...ctx.notes, ...notes, ...comparison.notes],
+      notes: [...notes, ...comparison.notes],
+      // Lo que falta en tus planes: «Tus planes» ya lo muestra; va aparte para no repetirlo.
+      planNotes: ctx.notes,
     };
   }
 
@@ -542,7 +556,8 @@ export class FernanceForecastService {
         order: [],
         points: [],
         debts: info,
-        notes: [...ctx.notes, ...notes],
+        notes,
+        planNotes: ctx.notes,
       };
     const monthly = sumDec(debts.map((d) => debtObligation(d, ctx.today)));
     const steps = sliderSteps(monthly);
@@ -555,11 +570,9 @@ export class FernanceForecastService {
       monthlyCommitted: moneyStr(monthly),
       ...path,
       debts: info,
-      notes: [
-        ...ctx.notes,
-        ...notes,
-        'La plata adicional va primero a la deuda más cara (avalancha), encima de lo que ya pagas con tus planes.',
-      ],
+      // La regla (avalancha encima de tus planes) la dice la pantalla junto al deslizador.
+      notes,
+      planNotes: ctx.notes,
     };
   }
 
@@ -1411,11 +1424,24 @@ export class FernanceForecastService {
         until: addMonthsKey(today, 36),
       }),
     );
-    for (const c of changes)
+    this.strictChanges(ctx, changes);
+  }
+
+  /** Lo que se escribe hoy mira de hoy en adelante y solo con deudas que se proyectan. */
+  private strictChanges(
+    ctx: Ctx,
+    changes: { date?: string | null; debtKey?: string | null }[],
+  ) {
+    for (const c of changes) {
+      if (c.date && c.date < ctx.today)
+        throw new BadRequestException(
+          'La fecha de un cambio ya pasó: un escenario mira de hoy en adelante.',
+        );
       if (c.debtKey && !ctx.meta.has(c.debtKey))
         throw new BadRequestException(
           'Un cambio es de una deuda que no está entre las que se proyectan.',
         );
+    }
   }
 
   async createScenario(userId: string, dto: ScenarioDto) {
@@ -1472,8 +1498,18 @@ export class FernanceForecastService {
     },
     to: DateKey,
   ) {
+    // Un escenario guardado hace días puede tener cambios que ya pasaron: no se cuentan y se avisa.
+    const past: string[] = [];
+    const current = input.changes.filter((c) => {
+      const end = ONE_TIME_CHANGES.has(c.kind) ? c.date : c.endDate;
+      if (!end || end >= ctx.today) return true;
+      past.push(
+        `Un cambio («${c.name?.trim() || 'sin nombre'}») era hasta el ${longDateEs(end)}, que ya pasó: no se tuvo en cuenta. Cámbialo si lo quieres ver.`,
+      );
+      return false;
+    });
     const applied = runEngine(() =>
-      applyScenario(ctx.specs, engineChanges(input.changes), {
+      applyScenario(ctx.specs, engineChanges(current), {
         today: ctx.today,
         until: to,
       }),
@@ -1485,7 +1521,7 @@ export class FernanceForecastService {
       meta.set(key, newDebtMeta(key, spec.name));
     }
     const specByKey = new Map(applied.specs.map((s) => [s.key, s]));
-    const notes = [...applied.notes];
+    const notes = [...past, ...applied.notes];
     const assumptions = [
       'Simulación: nada de esto cambia tus cuentas, créditos, tarjetas ni planes.',
     ];
@@ -1596,6 +1632,7 @@ export class FernanceForecastService {
       horizonMonths: dto.horizonMonths ?? 12,
       changes,
       strategy: dto.strategy ? parseStrategy(strategyJson(dto.strategy)) : null,
+      strict: true,
     });
   }
 
@@ -1615,12 +1652,15 @@ export class FernanceForecastService {
       horizonMonths: number;
       changes: ScenarioChange[];
       strategy: StrategyChoice | null;
+      /** Un escenario sin guardar: sus fechas y deudas se revisan (uno guardado solo avisa). */
+      strict?: boolean;
     },
   ) {
     const [ctx, base] = await Promise.all([
       this.context(userId),
       this.cashBase(userId, {}),
     ]);
+    if (input.strict) this.strictChanges(ctx, input.changes);
     const today = ctx.today;
     const to = this.horizon(today, input.horizonMonths, null);
     const sim = this.applyScenarioDto(ctx, input, to);

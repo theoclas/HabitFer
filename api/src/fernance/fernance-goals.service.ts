@@ -4,7 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma, type FinanceGoal } from '@prisma/client';
-import { parseDateKey, toDateKey } from '../common/date.utils';
+import { localTodayKey, parseDateKey, toDateKey } from '../common/date.utils';
 import { PrismaService } from '../prisma/prisma.service';
 import type { GoalDto, UpdateGoalDto } from './dto/forecast.dto';
 import {
@@ -45,6 +45,14 @@ type Snapshot = Awaited<ReturnType<FernanceForecastService['snapshot']>>;
  * Las metas: ahorrar, el fondo de emergencia, una compra, salir de deudas o bajar la carga. El avance se calcula con
  * tus datos reales (el saldo de la cuenta, lo que ya pagaste, la carga de tus planes); las metas no mueven plata.
  */
+/** La fecha de una meta es para después de hoy. */
+function checkFutureDate(date: string | null | undefined) {
+  if (date && date <= localTodayKey())
+    throw new BadRequestException(
+      'La fecha de la meta tiene que ser después de hoy.',
+    );
+}
+
 @Injectable()
 export class FernanceGoalsService {
   constructor(
@@ -340,6 +348,7 @@ export class FernanceGoalsService {
     const kind = dto.kind;
     const accountId = dto.accountId ?? null;
     const useAccountBalance = dto.useAccountBalance ?? false;
+    checkFutureDate(dto.targetDate);
     this.checkFields(kind, {
       targetAmount: dto.targetAmount ?? null,
       targetPct: dto.targetPct ?? null,
@@ -420,6 +429,12 @@ export class FernanceGoalsService {
   async update(userId: string, id: string, dto: UpdateGoalDto) {
     const row = await this.goalRow(userId, id);
     const kind = row.kind;
+    // Una meta vieja puede tener su fecha vencida: solo se revisa si la cambias.
+    if (
+      dto.targetDate !== undefined &&
+      dto.targetDate !== (row.targetDate ? toDateKey(row.targetDate) : null)
+    )
+      checkFutureDate(dto.targetDate);
     const accountId =
       dto.accountId !== undefined ? dto.accountId : row.accountId;
     const useAccountBalance = dto.useAccountBalance ?? row.useAccountBalance;
