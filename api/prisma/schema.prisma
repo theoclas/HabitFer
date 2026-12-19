@@ -54,35 +54,35 @@ enum TaskPriority {
 }
 
 model User {
-  id                    String                 @id @default(cuid())
-  email                 String                 @unique
-  username              String                 @unique @db.VarChar(64)
+  id                    String                       @id @default(cuid())
+  email                 String                       @unique
+  username              String                       @unique @db.VarChar(64)
   passwordHash          String
-  fullName              String                 @db.VarChar(120)
-  role                  UserRole               @default(USER)
-  status                UserStatus             @default(ACTIVE)
+  fullName              String                       @db.VarChar(120)
+  role                  UserRole                     @default(USER)
+  status                UserStatus                   @default(ACTIVE)
   approvedAt            DateTime?
   approvedById          String?
-  approvedBy            User?                  @relation("UserApprovals", fields: [approvedById], references: [id], onDelete: SetNull)
-  approvedUsers         User[]                 @relation("UserApprovals")
-  createdAt             DateTime               @default(now())
-  updatedAt             DateTime               @updatedAt
+  approvedBy            User?                        @relation("UserApprovals", fields: [approvedById], references: [id], onDelete: SetNull)
+  approvedUsers         User[]                       @relation("UserApprovals")
+  createdAt             DateTime                     @default(now())
+  updatedAt             DateTime                     @updatedAt
   habits                Habit[]
   completions           HabitCompletion[]
   habitAchievements     HabitAchievement[]
   projects              Project[]
   tasks                 Task[]
   reminders             ReminderLog[]
-  ownedWorkspaces       Workspace[]            @relation("WorkspaceOwner")
+  ownedWorkspaces       Workspace[]                  @relation("WorkspaceOwner")
   workspaceMemberships  WorkspaceMember[]
-  collabTasksCreated    CollabTask[]           @relation("CollabTaskCreator")
-  collabTasksAssigned   CollabTask[]           @relation("CollabTaskAssignee")
+  collabTasksCreated    CollabTask[]                 @relation("CollabTaskCreator")
+  collabTasksAssigned   CollabTask[]                 @relation("CollabTaskAssignee")
   collabTaskCompletions CollabTaskCompletion[]
   comments              Comment[]
   activityLogs          ActivityLog[]
   collabProjectMembers  CollabProjectMember[]
   collabNotifications   CollabNotification[]
-  workGuidesCreated     WorkGuide[]            @relation("WorkGuideCreator")
+  workGuidesCreated     WorkGuide[]                  @relation("WorkGuideCreator")
   financeAccounts       FinanceAccount[]
   incomes               Income[]
   credits               Credit[]
@@ -92,6 +92,13 @@ model User {
   financeTransactions   FinanceTransaction[]
   financeKeywords       FinanceKeyword[]
   financeShortcuts      FinanceShortcut[]
+  creditCardProfiles    CreditCardProfile[]
+  creditCardStatements  CreditCardStatement[]
+  creditCardPurchases   CreditCardPurchase[]
+  financeFxRates        FinanceFxRate[]
+  financeRecurrings     FinanceRecurring[]
+  financeOccurrences    FinanceRecurringOccurrence[]
+  financePaymentPlans   FinancePaymentPlan[]
   dayMoods              DayMood[]
   pushSubscriptions     PushSubscription[]
   habitProgress         HabitProgress[]
@@ -125,15 +132,15 @@ model User {
   oauthCodes            OAuthCode[]
   oauthGrants           OAuthGrant[]
   /// Coach semanal con IA (si el servidor tiene la llave). false = no escribirle.
-  coachEnabled          Boolean                @default(true)
+  coachEnabled          Boolean                      @default(true)
   /// Hora (HH:mm) del resumen nocturno de habitos por push; null = apagado.
-  habitSummaryTime      String?                @db.VarChar(5)
+  habitSummaryTime      String?                      @db.VarChar(5)
   /// Hora (HH:mm) del mensaje de la mañana (lo de hoy, la racha y una frase); null = apagado.
-  morningTime           String?                @db.VarChar(5)
+  morningTime           String?                      @db.VarChar(5)
   /// Que avisos llegan tambien por correo (a User.email).
-  emailReminders        ReminderLevel          @default(OFF)
+  emailReminders        ReminderLevel                @default(OFF)
   /// Que avisos llegan tambien por WhatsApp (a sus WhatsappNumber, maximo 2).
-  whatsappReminders     ReminderLevel          @default(OFF)
+  whatsappReminders     ReminderLevel                @default(OFF)
   whatsappNumbers       WhatsappNumber[]
 }
 
@@ -1003,6 +1010,10 @@ enum FinanceAuditAction {
   PAYMENT_EDITED
   PAYMENT_REVERSED
   TERMS_CHANGED
+  /// Fase 3: cambiaron los datos de una tarjeta (tasa, cupo, días…).
+  CARD_UPDATED
+  /// Fase 3: parte del saldo de una tarjeta pasó a un rediferido.
+  CARD_REDEFERRED
 }
 
 /// Qué es la cuenta de verdad. Las cuentas de antes de la fase 1 quedan como «General» (OTHER).
@@ -1044,39 +1055,48 @@ enum FinanceTxSource {
 }
 
 model FinanceAccount {
-  id                  String               @id @default(cuid())
+  id                  String                @id @default(cuid())
   userId              String
-  user                User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
-  name                String               @db.VarChar(120)
+  user                User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name                String                @db.VarChar(120)
   /// El libro: Personal, Negocio u Otro (dos libros separados).
-  type                FinanceAccountType   @default(PERSONAL)
-  currency            String               @default("COP") @db.VarChar(3)
-  color               String?              @db.VarChar(7)
+  type                FinanceAccountType    @default(PERSONAL)
+  currency            String                @default("COP") @db.VarChar(3)
+  color               String?               @db.VarChar(7)
   /// Qué es de verdad: ahorros, corriente, efectivo, billetera (Nequi, Daviplata), tarjeta de crédito o inversión.
-  kind                FinanceAccountKind   @default(OTHER)
+  kind                FinanceAccountKind    @default(OTHER)
   /// Banco o entidad (Bancolombia, Nequi…).
-  institution         String?              @db.VarChar(60)
+  institution         String?               @db.VarChar(60)
   /// Últimos cuatro dígitos, para reconocerla.
-  last4               String?              @db.VarChar(4)
+  last4               String?               @db.VarChar(4)
   /// Lo que tenía antes de todo lo anotado aquí (en una tarjeta de crédito, negativo = lo que debía).
-  openingBalance      Decimal              @default(0) @db.Decimal(14, 2)
+  openingBalance      Decimal               @default(0) @db.Decimal(14, 2)
   /// Último cuadre con el banco: hasta ese día todo cuadra («revisado hasta aquí»), con el saldo que dijo el banco.
-  reconciledAt        DateTime?            @db.Date
-  reconciledBalance   Decimal?             @db.Decimal(14, 2)
+  reconciledAt        DateTime?             @db.Date
+  reconciledBalance   Decimal?              @db.Decimal(14, 2)
   /// Momento exacto del cuadre: lo que se anote después para ese mismo día no lo daña.
   reconciledMoment    DateTime?
   incomes             Income[]
   credits             Credit[]
   /// Cuotas que se pagaron desde esta cuenta (cuando no fue la del crédito).
-  installmentPayments CreditInstallment[]  @relation("InstallmentPaidFrom")
+  installmentPayments CreditInstallment[]   @relation("InstallmentPaidFrom")
   /// Pagos de créditos (fase 2) que salieron de esta cuenta.
-  creditPayments      CreditPayment[]      @relation("CreditPaymentFrom")
-  transactions        FinanceTransaction[] @relation("FinanceTxAccount")
-  transfersIn         FinanceTransaction[] @relation("FinanceTxToAccount")
+  creditPayments      CreditPayment[]       @relation("CreditPaymentFrom")
+  transactions        FinanceTransaction[]  @relation("FinanceTxAccount")
+  transfersIn         FinanceTransaction[]  @relation("FinanceTxToAccount")
   keywords            FinanceKeyword[]
   shortcuts           FinanceShortcut[]
-  createdAt           DateTime             @default(now())
-  updatedAt           DateTime             @updatedAt
+  /// Fase 3: datos de la tarjeta (si es una tarjeta de crédito), sus extractos y sus compras.
+  cardProfile         CreditCardProfile?    @relation("CardProfile")
+  cardPayFrom         CreditCardProfile[]   @relation("CardPayFrom")
+  cardStatements      CreditCardStatement[]
+  cardPurchases       CreditCardPurchase[]
+  recurrings          FinanceRecurring[]    @relation("RecurringAccount")
+  recurringsIn        FinanceRecurring[]    @relation("RecurringToAccount")
+  paymentPlan         FinancePaymentPlan?   @relation("PlanCard")
+  paymentPlansFrom    FinancePaymentPlan[]  @relation("PlanFrom")
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
   /// Archivada = en la papelera: no sale en listas ni en el resumen y se puede restaurar. null = activa.
   archivedAt          DateTime?
 
@@ -1120,6 +1140,7 @@ model FinanceCategory {
   /// Archivada = ya no sale para elegir, pero los movimientos viejos la conservan.
   archivedAt   DateTime?
   transactions FinanceTransaction[]
+  recurrings   FinanceRecurring[]
   keywords     FinanceKeyword[]
   shortcuts    FinanceShortcut[]
   createdAt    DateTime             @default(now())
@@ -1132,30 +1153,36 @@ model FinanceCategory {
 
 /// Un movimiento: ingreso, gasto, transferencia entre tus cuentas o ajuste (el cuadre con el banco).
 model FinanceTransaction {
-  id          String           @id @default(cuid())
-  userId      String
-  user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
-  type        FinanceTxType
+  id                  String                      @id @default(cuid())
+  userId              String
+  user                User                        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type                FinanceTxType
   /// De donde sale (gasto, transferencia) o a donde entra (ingreso). En un ajuste, la cuenta ajustada.
-  accountId   String
-  account     FinanceAccount   @relation("FinanceTxAccount", fields: [accountId], references: [id], onDelete: Cascade)
+  accountId           String
+  account             FinanceAccount              @relation("FinanceTxAccount", fields: [accountId], references: [id], onDelete: Cascade)
   /// Solo en transferencias: a donde llega la plata.
-  toAccountId String?
-  toAccount   FinanceAccount?  @relation("FinanceTxToAccount", fields: [toAccountId], references: [id], onDelete: Cascade)
+  toAccountId         String?
+  toAccount           FinanceAccount?             @relation("FinanceTxToAccount", fields: [toAccountId], references: [id], onDelete: Cascade)
   /// Siempre positivo, salvo en los ajustes (negativo = el saldo baja).
-  amount      Decimal          @db.Decimal(14, 2)
-  date        DateTime         @db.Date
-  categoryId  String?
-  category    FinanceCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
-  merchant    String?          @db.VarChar(120)
-  note        String?          @db.VarChar(300)
-  source      FinanceTxSource  @default(MANUAL)
+  amount              Decimal                     @db.Decimal(14, 2)
+  date                DateTime                    @db.Date
+  categoryId          String?
+  category            FinanceCategory?            @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  merchant            String?                     @db.VarChar(120)
+  note                String?                     @db.VarChar(300)
+  source              FinanceTxSource             @default(MANUAL)
   /// Lo que se escribió o el aviso tal como llegó («almuerzo 18 lucas nequi»).
-  rawText     String?          @db.VarChar(500)
+  rawText             String?                     @db.VarChar(500)
   /// Por revisar (lo que llegue solo, en la fase 2). Lo anotado a mano nace revisado.
-  needsReview Boolean          @default(false)
-  createdAt   DateTime         @default(now())
-  updatedAt   DateTime         @updatedAt
+  needsReview         Boolean                     @default(false)
+  /// Transferencia entre cuentas de monedas distintas: lo que llegó a la cuenta destino, en su moneda.
+  toAmount            Decimal?                    @db.Decimal(14, 2)
+  /// La tasa real de esa transferencia (pesos por 1 dólar o 1 euro). No cambia aunque cambie la TRM.
+  fxRate              Decimal?                    @db.Decimal(14, 4)
+  cardPurchase        CreditCardPurchase?         @relation("CardPurchaseTx")
+  recurringOccurrence FinanceRecurringOccurrence? @relation("RecurringTx")
+  createdAt           DateTime                    @default(now())
+  updatedAt           DateTime                    @updatedAt
 
   @@index([userId, date])
   @@index([accountId, date])
@@ -1250,6 +1277,8 @@ model Credit {
   charges                  CreditCharge[]
   /// Pagos registrados con «Registrar pago» (fase 2), con su reparto.
   payments                 CreditPayment[]
+  /// Cómo piensas pagarlo (fase 3, solo proyección).
+  paymentPlan              FinancePaymentPlan?
 
   @@index([userId, accountId])
 }
@@ -1452,6 +1481,331 @@ model FinanceAudit {
 
   @@index([userId, createdAt])
   @@index([creditId, createdAt])
+}
+
+/**
+ * ---------- FerFinance, fase 3: tarjetas, monedas, fijos y planes de pago ----------
+ */
+
+/// Cómo se lleva una tarjeta: solo su saldo (simplificada) o además compra por compra (detallada).
+enum CardDetailMode {
+  SIMPLE
+  DETAILED
+}
+
+/// Qué se difiere en una tarjeta llevada compra por compra.
+enum CardPurchaseKind {
+  /// Compra, a una o varias cuotas, con o sin intereses.
+  PURCHASE
+  /// Avance en efectivo.
+  CASH_ADVANCE
+  /// Rediferido o renegociación: parte del saldo pasa a un plazo y una tasa nuevos.
+  REDEFERRED
+}
+
+/// Cómo está una compra en el saldo de la tarjeta, para no contarla dos veces.
+enum CardPurchaseLedger {
+  /// FerFinance anotó el gasto en la tarjeta al guardarla.
+  NEW_MOVEMENT
+  /// Es un gasto que ya estaba anotado en la tarjeta.
+  LINKED
+  /// Ya estaba dentro del saldo de la tarjeta (saldo inicial o cuadre): no se anota nada.
+  IN_BALANCE
+}
+
+enum CardPurchaseStatus {
+  ACTIVE
+  /// Pasó a un rediferido (queda para la historia).
+  REDEFERRED
+  /// Se anuló: ya no llega en los extractos.
+  CANCELLED
+}
+
+/// De dónde salió una tasa de cambio.
+enum FinanceFxSource {
+  /// Escrita por la persona.
+  MANUAL
+  /// La TRM oficial (datos.gov.co).
+  TRM
+  /// La que la persona presupuesta para planear.
+  BUDGET
+}
+
+/// Cada cuánto se repite un ingreso o un gasto fijo.
+enum FinanceRecurrence {
+  ONCE
+  WEEKLY
+  /// Cada 14 días.
+  BIWEEKLY
+  /// Dos días fijos al mes (la quincena: el 15 y el 30).
+  SEMIMONTHLY
+  MONTHLY
+  YEARLY
+}
+
+/// Si la fecha cae en sábado o domingo: igual, el viernes antes o el lunes después.
+enum FinanceWeekendShift {
+  NONE
+  BEFORE
+  AFTER
+}
+
+enum FinanceOccurrenceStatus {
+  CONFIRMED
+  SKIPPED
+}
+
+/// Los pasos de un plan de pagos (solo proyección).
+enum PaymentPlanStepKind {
+  /// Un valor cada mes: desde, hasta o un número de veces.
+  RECURRING
+  /// Un pago o un abono en una fecha.
+  ONE_TIME
+  /// Pagar todo lo que falte en una fecha (por ejemplo, con la prima).
+  PAYOFF
+  /// Al terminar otra deuda, sumar un valor cada mes.
+  ROLLOVER
+}
+
+/// Los datos de una tarjeta de crédito (una cuenta de tipo tarjeta). La deuda es siempre el saldo de esa cuenta: aquí
+/// van el cupo, los días de corte y de pago, la tasa y lo que piensas pagar. Sin esto, la tarjeta funciona como antes.
+model CreditCardProfile {
+  id                  String           @id @default(cuid())
+  userId              String
+  user                User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accountId           String           @unique
+  account             FinanceAccount   @relation("CardProfile", fields: [accountId], references: [id], onDelete: Cascade)
+  detailMode          CardDetailMode   @default(SIMPLE)
+  /// Desde cuándo se lleva compra por compra: los gastos de antes ya están en el saldo.
+  detailSince         DateTime?        @db.Date
+  franchise           String?          @db.VarChar(20)
+  /// Cupo total, en la moneda de la tarjeta.
+  creditLimit         Decimal?         @db.Decimal(14, 2)
+  /// El cupo disponible que dice el banco, y de qué día.
+  availableReported   Decimal?         @db.Decimal(14, 2)
+  availableReportedAt DateTime?        @db.Date
+  /// Día de corte (1 a 31; si el mes es más corto, el último día).
+  statementDay        Int?
+  /// Día límite de pago: el primero con ese número después del corte.
+  dueDay              Int?
+  /// La tasa como la escribió la persona (2.15 = 2,15 %), su forma y normalizada (fracciones).
+  rateInput           Decimal?         @db.Decimal(12, 6)
+  rateKind            CreditRateKind?
+  eaRate              Decimal?         @db.Decimal(20, 16)
+  monthlyRate         Decimal?         @db.Decimal(20, 16)
+  /// Del contrato, supuesta por la persona (estimada) o sin tasa.
+  rateSource          CreditRateSource @default(NONE)
+  /// Cuota de manejo de cada mes.
+  handlingFee         Decimal?         @db.Decimal(14, 2)
+  /// Lo que piensas pagarle cada mes (puede ser más que el mínimo).
+  plannedPayment      Decimal?         @db.Decimal(14, 2)
+  /// A cuántas cuotas difieres casi siempre.
+  defaultInstallments Int?
+  /// De qué cuenta sale el pago (para el calendario).
+  payFromAccountId    String?
+  payFromAccount      FinanceAccount?  @relation("CardPayFrom", fields: [payFromAccountId], references: [id], onDelete: SetNull)
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+
+  @@index([userId])
+  @@index([payFromAccountId])
+}
+
+/// Un extracto de la tarjeta como lo da el banco: corte, fecha límite, pago total y pago mínimo reales.
+model CreditCardStatement {
+  id              String         @id @default(cuid())
+  userId          String
+  user            User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accountId       String
+  account         FinanceAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  statementDate   DateTime       @db.Date
+  dueDate         DateTime       @db.Date
+  /// Pago total: lo que debías al corte.
+  totalDue        Decimal        @db.Decimal(14, 2)
+  /// El pago mínimo que dice el banco (el real, nunca un porcentaje supuesto).
+  minimumDue      Decimal?       @db.Decimal(14, 2)
+  interestCharged Decimal?       @db.Decimal(14, 2)
+  feesCharged     Decimal?       @db.Decimal(14, 2)
+  note            String?        @db.VarChar(300)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  @@unique([accountId, statementDate])
+  @@index([userId, dueDate])
+}
+
+/// Una compra, un avance o un rediferido de una tarjeta llevada compra por compra. No suma deuda por sí sola: la
+/// deuda es el saldo de la tarjeta; esto dice cómo se reparte y cuánto llega en cada extracto.
+model CreditCardPurchase {
+  id                       String                    @id @default(cuid())
+  userId                   String
+  user                     User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accountId                String
+  account                  FinanceAccount            @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  kind                     CardPurchaseKind          @default(PURCHASE)
+  description              String                    @db.VarChar(120)
+  date                     DateTime                  @db.Date
+  /// Lo que se difiere, en la moneda de la tarjeta.
+  amount                   Decimal                   @db.Decimal(14, 2)
+  /// Compra en otra moneda: el valor y la moneda de la compra.
+  originalAmount           Decimal?                  @db.Decimal(14, 2)
+  originalCurrency         String?                   @db.VarChar(3)
+  installments             Int                       @default(1)
+  /// Capital fijo (alemán, lo usual en tarjetas) o cuota fija (francés).
+  system                   CreditAmortizationSystem  @default(GERMAN)
+  hasInterest              Boolean                   @default(true)
+  rateInput                Decimal?                  @db.Decimal(12, 6)
+  rateKind                 CreditRateKind?
+  monthlyRate              Decimal?                  @db.Decimal(20, 16)
+  rateSource               CreditRateSource          @default(NONE)
+  /// Anotada a mitad de camino: cuotas ya pagadas, o lo que falta de capital a una fecha (del extracto).
+  paidInstallmentsDeclared Int?
+  balanceDate              DateTime?                 @db.Date
+  balanceDeclared          Decimal?                  @db.Decimal(14, 2)
+  /// La primera fecha límite que la cobra (si la tarjeta no tiene días de corte y de pago).
+  firstDueDate             DateTime?                 @db.Date
+  status                   CardPurchaseStatus        @default(ACTIVE)
+  closedAt                 DateTime?
+  /// Rediferido: la compra nueva que la reemplazó.
+  redeferredIntoId         String?                   @db.VarChar(30)
+  ledger                   CardPurchaseLedger
+  /// El gasto en la tarjeta, si lo hay. Si se borra el gasto, se borra también su detalle.
+  transactionId            String?                   @unique
+  transaction              FinanceTransaction?       @relation("CardPurchaseTx", fields: [transactionId], references: [id], onDelete: Cascade)
+  /// Rediferido: la tasa, el sistema y el plazo de antes, para comparar el ahorro.
+  previousMonthlyRate      Decimal?                  @db.Decimal(20, 16)
+  previousSystem           CreditAmortizationSystem?
+  previousInstallments     Int?
+  note                     String?                   @db.VarChar(300)
+  createdAt                DateTime                  @default(now())
+  updatedAt                DateTime                  @updatedAt
+
+  @@index([accountId, status])
+  @@index([userId])
+}
+
+/// Tasas de cambio: pesos por 1 dólar o 1 euro, por día. La real de cada pago queda en su movimiento (fxRate).
+model FinanceFxRate {
+  id        String          @id @default(cuid())
+  userId    String
+  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  currency  String          @db.VarChar(3)
+  date      DateTime        @db.Date
+  rate      Decimal         @db.Decimal(14, 4)
+  source    FinanceFxSource
+  note      String?         @db.VarChar(120)
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+
+  @@unique([userId, currency, source, date])
+  @@index([userId, currency, date])
+}
+
+/// Un ingreso o un gasto que se repite (la quincena, la prima, el arriendo…). Solo proyecta: no toca el saldo real
+/// hasta que se confirma cada vez, y entonces se anota como un movimiento normal.
+model FinanceRecurring {
+  id            String                       @id @default(cuid())
+  userId        String
+  user          User                         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Ingreso, gasto o transferencia (ahorro programado).
+  type          FinanceTxType
+  name          String                       @db.VarChar(80)
+  amount        Decimal                      @db.Decimal(14, 2)
+  /// Valor estimado (cambia): al confirmar se escribe el real.
+  estimated     Boolean                      @default(false)
+  accountId     String
+  account       FinanceAccount               @relation("RecurringAccount", fields: [accountId], references: [id], onDelete: Cascade)
+  toAccountId   String?
+  toAccount     FinanceAccount?              @relation("RecurringToAccount", fields: [toAccountId], references: [id], onDelete: Cascade)
+  categoryId    String?
+  category      FinanceCategory?             @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  frequency     FinanceRecurrence
+  /// Cada cuántos meses (MONTHLY) o años (YEARLY); 1 = cada uno.
+  intervalCount Int                          @default(1)
+  /// Día del mes (31 = el último). En la quincena, el primero de los dos días.
+  dayOfMonth    Int?
+  /// En la quincena, el segundo día.
+  secondDay     Int?
+  /// YEARLY: el mes (1 a 12).
+  month         Int?
+  startDate     DateTime                     @db.Date
+  endDate       DateTime?                    @db.Date
+  weekendShift  FinanceWeekendShift          @default(NONE)
+  note          String?                      @db.VarChar(300)
+  createdAt     DateTime                     @default(now())
+  updatedAt     DateTime                     @updatedAt
+  /// Pausado: ya no proyecta. Lo confirmado se queda en los movimientos.
+  archivedAt    DateTime?
+  occurrences   FinanceRecurringOccurrence[]
+
+  @@index([userId])
+  @@index([accountId])
+}
+
+/// Lo que pasó con cada vez de un fijo: se confirmó (con su movimiento real) o se omitió.
+model FinanceRecurringOccurrence {
+  id            String                  @id @default(cuid())
+  userId        String
+  user          User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  recurringId   String
+  recurring     FinanceRecurring        @relation(fields: [recurringId], references: [id], onDelete: Cascade)
+  /// El día que le tocaba (la llave): se confirma una sola vez aunque se pague otro día.
+  dueDate       DateTime                @db.Date
+  status        FinanceOccurrenceStatus
+  /// El movimiento real. Si se borra el movimiento, esa vez vuelve a quedar por confirmar.
+  transactionId String?                 @unique
+  transaction   FinanceTransaction?     @relation("RecurringTx", fields: [transactionId], references: [id], onDelete: Cascade)
+  createdAt     DateTime                @default(now())
+
+  @@unique([recurringId, dueDate])
+  @@index([userId])
+}
+
+/// Cómo piensas pagar una deuda (un crédito o una tarjeta): valores por periodos, abonos, liquidar en una fecha y
+/// pasarle lo que liberó otra deuda. Solo es una proyección: nunca mueve plata.
+model FinancePaymentPlan {
+  id            String                   @id @default(cuid())
+  userId        String
+  user          User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  creditId      String?                  @unique
+  credit        Credit?                  @relation(fields: [creditId], references: [id], onDelete: Cascade)
+  cardAccountId String?                  @unique
+  cardAccount   FinanceAccount?          @relation("PlanCard", fields: [cardAccountId], references: [id], onDelete: Cascade)
+  /// De qué cuenta saldría la plata (para el calendario). null = la del crédito o la de pago de la tarjeta.
+  fromAccountId String?
+  fromAccount   FinanceAccount?          @relation("PlanFrom", fields: [fromAccountId], references: [id], onDelete: SetNull)
+  note          String?                  @db.VarChar(300)
+  createdAt     DateTime                 @default(now())
+  updatedAt     DateTime                 @updatedAt
+  steps         FinancePaymentPlanStep[]
+
+  @@index([userId])
+  @@index([fromAccountId])
+}
+
+model FinancePaymentPlanStep {
+  id                 String              @id @default(cuid())
+  planId             String
+  plan               FinancePaymentPlan  @relation(fields: [planId], references: [id], onDelete: Cascade)
+  kind               PaymentPlanStepKind
+  /// El valor. null en «liquidar» (lo que falte) y en «al terminar otra» (lo que esa deuda pagaba).
+  amount             Decimal?            @db.Decimal(14, 2)
+  /// Desde (pago mensual) o la fecha (abono o liquidar).
+  startDate          DateTime?           @db.Date
+  /// Hasta (pago mensual), si tiene.
+  endDate            DateTime?           @db.Date
+  /// O un número de veces.
+  repetitions        Int?
+  /// Día del mes del pago (por defecto, el de la deuda).
+  dayOfMonth         Int?
+  /// «Al terminar otra deuda»: cuál (un crédito o una tarjeta).
+  afterCreditId      String?             @db.VarChar(30)
+  afterCardAccountId String?             @db.VarChar(30)
+  label              String?             @db.VarChar(80)
+  sort               Int                 @default(0)
+  createdAt          DateTime            @default(now())
+
+  @@index([planId])
 }
 
 /**
