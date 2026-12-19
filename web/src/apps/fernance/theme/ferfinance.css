@@ -1810,3 +1810,4 @@ article.ff-credit:focus-within { border-color: var(--ff-oro-fill); }
   .ff-buy__table td::before { content: attr(data-label); color: var(--ff-muted); font-size: 0.8rem; text-align: left; font-variant-numeric: normal; }
 }
 .ff-card__head > .ff-actions { align-items: center; }
+.ff-alerts__hidden .ff-alert { opacity: 0.8; }

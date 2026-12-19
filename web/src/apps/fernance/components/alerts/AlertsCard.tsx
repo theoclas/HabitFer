@@ -334,7 +334,7 @@ function AlertSettingsModal({
           <label className="ff-alertset__field">
             <span>Avisarme de un vencimiento</span>
             <span className="ff-alertset__inline">
-              <InputNumber min={1} max={30} precision={0} value={form.daysBefore} onChange={(v) => set("daysBefore", typeof v === "number" ? v : 5)} style={{ width: 80 }} />
+              <InputNumber aria-label="Días antes de un vencimiento" min={1} max={30} precision={0} inputMode="numeric" value={form.daysBefore} onChange={(v) => set("daysBefore", typeof v === "number" ? v : 5)} style={{ width: 80 }} />
               días antes
             </span>
           </label>

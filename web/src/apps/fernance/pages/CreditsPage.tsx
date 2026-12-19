@@ -16,7 +16,7 @@ import { Money } from "../components/Money";
 import { useFinanceContext } from "../context/FinanceContext";
 import { CREDIT_KIND_ICONS, capitalProgressSince, creditTags } from "../credit-form";
 import { creditFacts, creditStateText, kindText, requiredPayment } from "../credit-facts";
-import { dueLabel, formatMoney, formatMoneyIn, fullDate, monthYear } from "../money";
+import { dueLabel, formatMoney, formatMoneyIn, fullDate, monthYear, keepMoneyTogether } from "../money";
 import type { Credit, CreditsOverview } from "../types";
 
 const BASE = "/app/fernance";
@@ -164,7 +164,7 @@ function CreditCard({ credit, today }: { credit: Credit; today: string }) {
                 {f.label}
                 {f.estimated ? <span className="ff-credit__est"> (estimado)</span> : null}
               </dt>
-              <dd>{f.value}</dd>
+              <dd>{keepMoneyTogether(f.value)}</dd>
             </div>
           ))}
         </dl>

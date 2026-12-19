@@ -8,7 +8,7 @@ import { fetchCredit, fetchCreditCharts, fetchCredits, fetchCreditsOverview } fr
 import { EmptyState } from "../components/bits";
 import { BalanceChart, PaidVsExpectedChart, YearsChart } from "../components/credit/CreditCharts";
 import { creditEndDate, creditFacts, creditStateText, kindText, rateText, requiredPayment } from "../credit-facts";
-import { formatMoney, formatMoneyIn, fullDate, shortDate } from "../money";
+import { formatMoney, formatMoneyIn, fullDate, shortDate, keepMoneyTogether } from "../money";
 import type { Credit, CreditCharts, CreditsOverview } from "../types";
 
 const BASE = "/app/fernance";
@@ -105,7 +105,7 @@ export function CreditPrintPage() {
                 {f.label}
                 {f.estimated ? " (estimado)" : ""}
               </dt>
-              <dd>{f.value}</dd>
+              <dd>{keepMoneyTogether(f.value)}</dd>
             </div>
           ))}
         </dl>

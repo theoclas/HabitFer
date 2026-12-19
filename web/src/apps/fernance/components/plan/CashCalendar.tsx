@@ -321,9 +321,12 @@ function DayCell({
   ]
     .filter(Boolean)
     .join(" ");
+  // Las fechas de metas son marcas, no plata: se cuentan aparte.
+  const goals = events.filter((e) => e.kind === "GOAL").length;
+  const moves = events.length - goals;
   const label = `${weekdayOf(dateKey)} ${d}${dateKey === today ? " (hoy)" : ""}: ${
-    events.length ? `${events.length === 1 ? "1 movimiento" : `${events.length} movimientos`}, ` : "sin movimientos, "
-  }terminas con ${closing === null ? "sin dato" : fm(closing)}${negative ? ", en rojo" : ""}`;
+    moves ? `${moves === 1 ? "1 movimiento" : `${moves} movimientos`}, ` : "sin movimientos, "
+  }${goals ? `${goals === 1 ? "fecha de 1 meta" : `fecha de ${goals} metas`}, ` : ""}terminas con ${closing === null ? "sin dato" : fm(closing)}${negative ? ", en rojo" : ""}`;
   return (
     <button type="button" className={cls} aria-pressed={selected} aria-label={label} onClick={onSelect}>
       <span className="ff-cal__n">{d}</span>
