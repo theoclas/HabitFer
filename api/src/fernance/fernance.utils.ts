@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { localTodayKey, toDateKey } from '../common/date.utils';
+import { addMonthsClamped, daysInMonth, isDateKey } from './engine/dates';
 
 /** Lo más grande que cabe en DECIMAL(14,2): un billón de pesos menos uno. */
 export const MAX_AMOUNT = 999_999_999_999;
@@ -24,39 +25,8 @@ export function roundPesos(n: number): number {
   return Math.round(n);
 }
 
-/** Días del mes (`monthIndex` empieza en 0). */
-export function daysInMonth(year: number, monthIndex: number): number {
-  return new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate();
-}
-
-const DATE_KEY = /^(\d{4})-(\d{2})-(\d{2})$/;
-
-/** AAAA-MM-DD que existe de verdad en el calendario (el 30 de febrero no). */
-export function isDateKey(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const m = DATE_KEY.exec(value);
-  if (!m) return false;
-  const y = Number(m[1]);
-  const mo = Number(m[2]);
-  const d = Number(m[3]);
-  if (y < 1900 || y > 2200 || mo < 1 || mo > 12 || d < 1) return false;
-  return d <= daysInMonth(y, mo - 1);
-}
-
-/**
- * La fecha `months` meses después de `anchor`, el mismo día del mes o el último día si ese mes es más corto:
- * del 31 de enero sale el 28 (o 29) de febrero, y del 31 de octubre el 30 de noviembre.
- */
-export function addMonthsClamped(anchor: Date, months: number): Date {
-  const first = new Date(
-    Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth() + months, 1),
-  );
-  const y = first.getUTCFullYear();
-  const m = first.getUTCMonth();
-  return new Date(
-    Date.UTC(y, m, Math.min(anchor.getUTCDate(), daysInMonth(y, m))),
-  );
-}
+// Las fechas de calendario viven en el motor financiero (TypeScript puro); aquí se reexportan para el código de siempre.
+export { addMonthsClamped, daysInMonth, isDateKey };
 
 /**
  * Lo que hacía el generador viejo (setUTCMonth): del 31 de octubre saltaba al 1 de diciembre.

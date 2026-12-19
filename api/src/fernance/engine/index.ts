@@ -1,0 +1,18 @@
+/**
+ * Motor financiero de FerFinance. TypeScript puro: solo depende de decimal.js (nada de NestJS, Prisma ni base de
+ * datos), para poder sacarlo a un paquete aparte cuando haga falta. Una prueba revisa que siga así.
+ */
+export * from './allocation';
+export * from './annuity';
+export * from './charges';
+export * from './dates';
+export * from './decimal';
+export * from './errors';
+export * from './existing-loan';
+export * from './extra-payment';
+export * from './format';
+export * from './implied-rate';
+export * from './rates';
+export * from './schedule';
+export * from './solve';
+export * from './types';
