@@ -4,6 +4,7 @@ import {
   CreditLenderType,
   CreditOwnership,
   CreditRateType,
+  CreditTermsReason,
 } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
@@ -413,6 +414,13 @@ export class CompleteFinancialDto extends GeneralInfoDto {
     message: 'Di qué era el total que anotaste antes.',
   })
   legacyTotalMeaning?: CreditLegacyTotalMeaning;
+
+  /** Por qué cambian las condiciones: refinanciación, cambio de tasa, corrección u otro. */
+  @IsOptional()
+  @IsEnum(CreditTermsReason, {
+    message: 'Di por qué cambian las condiciones.',
+  })
+  reason?: CreditTermsReason;
 
   /** Las cuotas vencidas sin marcar: «las pagué» o «el saldo de hoy ya las incluye». */
   @IsOptional()

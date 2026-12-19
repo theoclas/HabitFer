@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import {
   FernanceAccountsController,
   FernanceCategoriesController,
+  FernanceCreditPaymentsController,
   FernanceCreditsController,
   FernanceEngineController,
   FernanceExportController,
@@ -15,6 +16,7 @@ import {
 import { FernanceAccountsService } from './fernance-accounts.service';
 import { FernanceCategoriesService } from './fernance-categories.service';
 import { FernanceCreditFinanceService } from './fernance-credit-finance.service';
+import { FernanceCreditPaymentsService } from './fernance-credit-payments.service';
 import { FernanceCreditsService } from './fernance-credits.service';
 import { FernanceIncomesService } from './fernance-incomes.service';
 import { FernanceLedgerService } from './fernance-ledger.service';
@@ -29,6 +31,7 @@ import { FinanceExportService } from './finance-export.service';
     FernanceAccountsController,
     FernanceIncomesController,
     FernanceCreditsController,
+    FernanceCreditPaymentsController,
     FernanceEngineController,
     FernanceInstallmentsController,
     FernanceSummaryController,
@@ -45,6 +48,7 @@ import { FinanceExportService } from './finance-export.service';
     FernanceIncomesService,
     FernanceCreditsService,
     FernanceCreditFinanceService,
+    FernanceCreditPaymentsService,
     FernanceTransactionsService,
     FernanceQuickService,
     FernanceSummaryService,

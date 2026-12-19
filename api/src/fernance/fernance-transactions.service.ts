@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  CreditPaymentStatus,
   FinanceCategoryKind,
   FinanceTxSource,
   FinanceTxType,
@@ -23,15 +24,51 @@ import { decimalToNumber, paidKeyOf, roundPesos } from './fernance.utils';
 import { FernanceAccountsService } from './fernance-accounts.service';
 import { FernanceCategoriesService } from './fernance-categories.service';
 import { FernanceLedgerService } from './fernance-ledger.service';
+import { paymentTotals } from './fernance-credit-payments.utils';
 import {
   installmentToItem,
   movementTotals,
+  paymentToItem,
   sortMovements,
   txToItem,
+  type MovementBreakdown,
   type MovementInstallment,
+  type MovementPayment,
   type MovementTx,
 } from './fernance-movements.utils';
 import { normalizeKeyword, parseNumeric } from './text/money-text.parse';
+
+const roundMoneyNum = (v: number) => Math.round(v * 100) / 100;
+const num = (v: { toString(): string } | null) =>
+  v === null ? 0 : decimalToNumber(v);
+
+/**
+ * Las partes de una cuota pagada con «Pagar» de antes, si las tiene (créditos con tasa) y se pagó por su valor: si se
+ * pagó otro valor no se sabe cómo lo repartió el banco.
+ */
+function legacyBreakdown(i: {
+  amount: { toString(): string };
+  paidAmount: { toString(): string } | null;
+  principalPart: { toString(): string } | null;
+  interestPart: { toString(): string } | null;
+  lateInterestPart: { toString(): string } | null;
+  insurancePart: { toString(): string } | null;
+  feesPart: { toString(): string } | null;
+}): MovementBreakdown | null {
+  if (i.principalPart === null || i.interestPart === null) return null;
+  if (
+    i.paidAmount !== null &&
+    decimalToNumber(i.paidAmount) !== decimalToNumber(i.amount)
+  )
+    return null;
+  return {
+    principal: num(i.principalPart),
+    interest: roundMoneyNum(num(i.interestPart) + num(i.lateInterestPart)),
+    charges: roundMoneyNum(num(i.insurancePart) + num(i.feesPart)),
+    other: 0,
+    waived: 0,
+  };
+}
 
 /** Lo más que se lee de una vez para sumar (un año largo de movimientos). */
 const MAX_ROWS = 5000;
@@ -404,29 +441,94 @@ export class FernanceTransactionsService {
           });
 
     const installments: MovementInstallment[] = [];
+    const payments: MovementPayment[] = [];
     if ((!q.type || q.type === 'INSTALLMENT') && !categoryIds && ids.length) {
-      const credits = await this.prisma.credit.findMany({
-        where: { userId },
-        select: {
-          id: true,
-          name: true,
-          accountId: true,
-          installments: {
-            where: { status: InstallmentStatus.PAID },
-            select: {
-              id: true,
-              amount: true,
-              status: true,
-              dueDate: true,
-              paidAt: true,
-              paidDate: true,
-              paidAmount: true,
-              paidAccountId: true,
+      const [credits, paymentRows] = await Promise.all([
+        this.prisma.credit.findMany({
+          where: { userId },
+          select: {
+            id: true,
+            name: true,
+            accountId: true,
+            installments: {
+              // Las pagadas con «Registrar pago» salen como su pago (una sola vez).
+              where: { status: InstallmentStatus.PAID, paidByPayments: false },
+              select: {
+                id: true,
+                amount: true,
+                status: true,
+                dueDate: true,
+                paidAt: true,
+                paidDate: true,
+                paidAmount: true,
+                paidAccountId: true,
+                principalPart: true,
+                interestPart: true,
+                lateInterestPart: true,
+                insurancePart: true,
+                feesPart: true,
+              },
             },
           },
-        },
-      });
+        }),
+        this.prisma.creditPayment.findMany({
+          where: {
+            userId,
+            status: CreditPaymentStatus.ACTIVE,
+            accountId: { in: [...scope.ids] },
+            ...(from || to
+              ? {
+                  date: {
+                    ...(from ? { gte: parseDateKey(from) } : {}),
+                    ...(to ? { lte: parseDateKey(to) } : {}),
+                  },
+                }
+              : {}),
+          },
+          include: {
+            allocations: true,
+            credit: { select: { name: true } },
+          },
+        }),
+      ]);
       const textKey = text ? normalizeKeyword(text) : null;
+      const textMatches = (words: string, amount: number) =>
+        !textKey ||
+        normalizeKeyword(words).includes(textKey) ||
+        (amountMatch !== null &&
+          Math.round(amount) === Math.round(amountMatch));
+      for (const p of paymentRows) {
+        const amount = decimalToNumber(p.amount);
+        if (q.min !== undefined && amount < q.min) continue;
+        if (q.max !== undefined && amount > q.max) continue;
+        if (
+          !textMatches(
+            `cuota abono cancelacion ${p.credit.name} ${p.note ?? ''}`,
+            amount,
+          )
+        )
+          continue;
+        const t = paymentTotals(p.allocations);
+        payments.push({
+          id: p.id,
+          creditId: p.creditId,
+          creditName: p.credit.name,
+          dateKey: toDateKey(p.date),
+          amount,
+          accountId: p.accountId,
+          kind: p.kind,
+          extraAmount: decimalToNumber(p.extraAmount),
+          note: p.note,
+          createdAt: p.createdAt.toISOString(),
+          breakdown: {
+            principal: roundMoneyNum(t.principal + t.extraPrincipal),
+            interest: t.interest,
+            charges: t.charges,
+            other: t.other,
+            waived: t.waived,
+          },
+        });
+      }
       for (const c of credits) {
         for (const i of c.installments) {
           const key = paidKeyOf(i);
@@ -452,6 +554,7 @@ export class FernanceTransactionsService {
             dateKey: key,
             amount,
             accountId,
+            breakdown: legacyBreakdown(i),
           });
         }
       }
@@ -463,6 +566,7 @@ export class FernanceTransactionsService {
         .slice(0, MAX_ROWS)
         .map((r) => txToItem(toMovementTx(r), lookups, scope.ids)),
       ...installments.map((i) => installmentToItem(i, lookups, scope.ids)),
+      ...payments.map((p) => paymentToItem(p, lookups, scope.ids)),
     ]);
     const limit = q.limit ?? DEFAULT_LIMIT;
 

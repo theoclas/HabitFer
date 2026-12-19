@@ -10,9 +10,15 @@ import {
   CreditOwnership,
   CreditRateKind,
   CreditRateSource,
+  CreditAllocationPart,
+  CreditExtraStrategy,
+  CreditPaymentKind,
+  CreditPaymentStatus,
   CreditRateTiming,
   CreditRateType,
+  CreditTermsReason,
   InstallmentStatus,
+  InstallmentSupersededCause,
   InstallmentSupersededReason,
   Prisma,
 } from '@prisma/client';
@@ -20,10 +26,15 @@ import { parseDateKey } from '../common/date.utils';
 import { cleanText, validDateKey } from '../export/export.utils';
 import { looksLikeCardNumber } from './dto/validators';
 import { MAX_AMOUNT } from './fernance.utils';
+import {
+  coverageByInstallment,
+  installmentSync,
+  type PaymentRow,
+} from './fernance-credit-payments.utils';
 
 /**
- * Lectura de los créditos de un respaldo v3: los datos generales y, para los que tienen tabla, sus condiciones,
- * cargos y cuotas. Todo se revisa campo por campo; lo que no sirve se descarta (y si las condiciones no sirven, el
+ * Lectura de los créditos de un respaldo v3 o v4: los datos generales y, para los que tienen tabla, sus condiciones,
+ * cargos, cuotas y (v4) pagos con su reparto. Todo se revisa campo por campo; lo que no sirve se descarta (y si las condiciones no sirven, el
  * crédito entra como uno sencillo con sus cuotas). Nunca guarda un número de tarjeta.
  */
 
@@ -173,6 +184,7 @@ function termsFrom(t: Obj): TermsImport | null {
   return {
     backupId: typeof t.id === 'string' ? t.id : null,
     version,
+    reason: pick(t.reason, CreditTermsReason),
     effectiveFrom: effective,
     system,
     periodMonths: pickNum(t.periodMonths, [1, 2, 3, 6, 12]) ?? 1,
@@ -233,7 +245,12 @@ function chargeFrom(
 type InstallmentImport = Omit<
   Prisma.CreditInstallmentCreateManyInput,
   'creditId' | 'termsId'
-> & { backupTermsId: string | null };
+> & {
+  backupTermsId: string | null;
+  /** El id que tenía en el respaldo (v4): con él se unen los pagos a sus cuotas. */
+  backupId: string | null;
+  backupSupersededPaymentId: string | null;
+};
 
 function installmentFrom(
   i: Obj,
@@ -248,6 +265,16 @@ function installmentFrom(
   const paidKey = paid ? dateKey(i.paidDate) : null;
   return {
     backupTermsId: typeof i.termsId === 'string' ? i.termsId : null,
+    backupId: typeof i.id === 'string' ? i.id : null,
+    backupSupersededPaymentId:
+      skipped && typeof i.supersededPaymentId === 'string'
+        ? i.supersededPaymentId
+        : null,
+    paidByPayments: paid && i.paidByPayments === true,
+    coveredAmount: nonNeg(i.coveredAmount) ?? 0,
+    supersededCause: skipped
+      ? pick(i.supersededCause, InstallmentSupersededCause)
+      : null,
     dueDate: due,
     amount,
     status,
@@ -276,10 +303,169 @@ function installmentFrom(
   };
 }
 
+export type AllocationImport = {
+  backupInstallmentId: string | null;
+  part: CreditAllocationPart;
+  amount: number;
+};
+
+export type PaymentImport = {
+  backupId: string;
+  backupTermsId: string | null;
+  kind: CreditPaymentKind;
+  status: CreditPaymentStatus;
+  date: Date;
+  amount: number;
+  extraAmount: number;
+  extraDate: Date | null;
+  extraStrategy: CreditExtraStrategy | null;
+  /** Ya traducida a la cuenta nueva; null = la del crédito. */
+  accountId: string | null;
+  note: string | null;
+  createdAt: Date | null;
+  reversedAt: Date | null;
+  reversalReason: string | null;
+  allocations: AllocationImport[];
+};
+
+const cents = (n: number) => Math.round(n * 100);
+
+/**
+ * Un pago del respaldo, solo si cuadra: sus partes con plata suman el pago al centavo y cada parte de una cuota apunta
+ * a una cuota que viene en el respaldo. Si no cuadra se descarta (y sus cuotas quedan como pendientes).
+ */
+function paymentFrom(
+  p: Obj,
+  accountMap: Map<string, string>,
+  installmentIds: Set<string>,
+): PaymentImport | null {
+  const backupId = typeof p.id === 'string' ? p.id : null;
+  const kind = pick(p.kind, CreditPaymentKind);
+  const date = dateOrNull(p.date);
+  const amount = positive(p.amount);
+  if (!backupId || !kind || !date || amount === null) return null;
+  if (!Array.isArray(p.allocations) || p.allocations.length > 2_000)
+    return null;
+  const allocations: AllocationImport[] = [];
+  let money = 0;
+  for (const raw of p.allocations) {
+    if (!isObj(raw)) return null;
+    const part = pick(raw.part, CreditAllocationPart);
+    const value = positive(raw.amount);
+    if (!part || value === null) return null;
+    const ref =
+      typeof raw.installmentId === 'string' ? raw.installmentId : null;
+    if (ref !== null && !installmentIds.has(ref)) return null;
+    allocations.push({ backupInstallmentId: ref, part, amount: value });
+    if (part !== CreditAllocationPart.WAIVED) money += cents(value);
+  }
+  if (money !== cents(amount)) return null;
+  const extraAmount = nonNeg(p.extraAmount) ?? 0;
+  const extraDate = extraAmount > 0 ? dateOrNull(p.extraDate) : null;
+  if (extraAmount > 0 && !extraDate) return null;
+  const status =
+    pick(p.status, CreditPaymentStatus) ?? CreditPaymentStatus.ACTIVE;
+  return {
+    backupId,
+    backupTermsId: typeof p.termsId === 'string' ? p.termsId : null,
+    kind,
+    status,
+    date,
+    amount,
+    extraAmount,
+    extraDate,
+    extraStrategy: extraDate
+      ? (pick(p.extraStrategy, CreditExtraStrategy) ??
+        CreditExtraStrategy.REDUCE_TERM)
+      : null,
+    accountId:
+      typeof p.accountId === 'string'
+        ? (accountMap.get(p.accountId) ?? null)
+        : null,
+    note: cleanText(p.note, 300),
+    createdAt: instant(p.createdAt),
+    reversedAt:
+      status === CreditPaymentStatus.REVERSED
+        ? (instant(p.reversedAt) ?? new Date())
+        : null,
+    reversalReason:
+      status === CreditPaymentStatus.REVERSED
+        ? cleanText(p.reversalReason, 300)
+        : null,
+    allocations,
+  };
+}
+
+/**
+ * Deja las cuotas como dicen los pagos que sí entraron: las que cubrieron del todo quedan pagadas (con el día y la
+ * cuenta del último pago), las demás pendientes con lo que les falte. Las pagadas con «Pagar» de antes y las
+ * reemplazadas no se tocan. Cambia `f.installments` en su sitio.
+ */
+export function reconcileImportedPayments(
+  f: ImportedFinancial,
+  creditAccountId: string,
+  now: Date,
+) {
+  const rows: PaymentRow[] = f.payments.map((p) => ({
+    id: p.backupId,
+    termsId: p.backupTermsId,
+    kind: p.kind,
+    status: p.status,
+    date: p.date,
+    amount: p.amount,
+    extraAmount: p.extraAmount,
+    extraDate: p.extraDate,
+    extraStrategy: p.extraStrategy,
+    accountId: p.accountId ?? creditAccountId,
+    createdAt: p.createdAt ?? now,
+    allocations: p.allocations.map((a) => ({
+      installmentId: a.backupInstallmentId,
+      part: a.part,
+      amount: a.amount,
+    })),
+  }));
+  const cov = coverageByInstallment(rows);
+  for (const inst of f.installments) {
+    if (inst.status === InstallmentStatus.SKIPPED) continue;
+    if (inst.status === InstallmentStatus.PAID && !inst.paidByPayments)
+      continue;
+    const id = inst.backupId;
+    const c = id ? cov.get(id) : undefined;
+    const last =
+      rows
+        .filter(
+          (p) =>
+            p.status === CreditPaymentStatus.ACTIVE &&
+            p.allocations.some((a) => a.installmentId === id),
+        )
+        .sort(
+          (a, b) =>
+            a.date.getTime() - b.date.getTime() ||
+            a.createdAt.getTime() - b.createdAt.getTime(),
+        )
+        .pop() ?? null;
+    Object.assign(
+      inst,
+      installmentSync(
+        {
+          amount: inst.amount,
+          paidAt: (inst.paidAt as Date) ?? null,
+        },
+        c,
+        last ? { date: last.date, accountId: last.accountId } : null,
+        creditAccountId,
+        now,
+      ),
+    );
+  }
+}
+
 export interface ImportedFinancial {
   terms: TermsImport[];
   charges: Omit<Prisma.CreditChargeCreateManyInput, 'creditId'>[];
   installments: InstallmentImport[];
+  /** Los pagos que cuadran (v4), con lo que se repartió a cada cuota. */
+  payments: PaymentImport[];
 }
 
 /** Lo financiero de un crédito del respaldo, o null si no tiene (o si sus condiciones no sirven). */
@@ -317,5 +503,18 @@ export function importedFinancial(
     .map(chargeFrom)
     .filter((c): c is NonNullable<typeof c> => c !== null)
     .slice(0, 50);
-  return { terms, charges, installments };
+  const installmentIds = new Set(
+    installments.flatMap((i) => (i.backupId ? [i.backupId] : [])),
+  );
+  const seenPayments = new Set<string>();
+  const payments = (Array.isArray(r.payments) ? r.payments : [])
+    .filter(isObj)
+    .slice(0, 5_000)
+    .map((p) => paymentFrom(p, accountMap, installmentIds))
+    .filter((p): p is PaymentImport => {
+      if (!p || seenPayments.has(p.backupId)) return false;
+      seenPayments.add(p.backupId);
+      return true;
+    });
+  return { terms, charges, installments, payments };
 }

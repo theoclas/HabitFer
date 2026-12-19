@@ -12,6 +12,7 @@ export * from './existing-loan';
 export * from './extra-payment';
 export * from './format';
 export * from './implied-rate';
+export * from './payment-plan';
 export * from './rates';
 export * from './schedule';
 export * from './solve';

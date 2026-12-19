@@ -6,6 +6,7 @@ import {
 import {
   CreditMode,
   CreditOwnership,
+  CreditPaymentStatus,
   CreditStatus,
   InstallmentStatus,
   type FinanceAccountType,
@@ -32,6 +33,7 @@ import {
   roundPesos,
 } from './fernance.utils';
 import { FernanceAccountsService } from './fernance-accounts.service';
+import { creditPaymentStats } from './fernance-credit-payments.utils';
 
 type Tx = Prisma.TransactionClient;
 
@@ -58,17 +60,36 @@ type InstallmentRow = {
   closingBalance?: Num;
   supersededAt?: Date | null;
   supersededReason?: string | null;
+  supersededCause?: string | null;
+  supersededPaymentId?: string | null;
+  paidByPayments?: boolean;
+  coveredAmount?: Num;
 };
 
 export const CREDIT_INCLUDE = {
   account: { select: { id: true, name: true, color: true, archivedAt: true } },
-  installments: { orderBy: [{ dueDate: 'asc' }, { seq: 'asc' }] },
+  // Las cuotas que un pago rehízo (abono, cancelación o pago reversado) se guardan, pero no se cargan aquí: su rastro
+  // está en el pago y en el historial.
+  installments: {
+    where: {
+      OR: [
+        { supersededCause: null },
+        { status: { not: InstallmentStatus.SKIPPED } },
+      ],
+    },
+    orderBy: [{ dueDate: 'asc' }, { seq: 'asc' }],
+  },
   terms: {
     where: { supersededAt: null },
     orderBy: { version: 'desc' },
     take: 1,
   },
   charges: { where: { archivedAt: null }, orderBy: { createdAt: 'asc' } },
+  payments: {
+    where: { status: CreditPaymentStatus.ACTIVE },
+    orderBy: { createdAt: 'asc' },
+    include: { allocations: true },
+  },
 } satisfies Prisma.CreditInclude;
 
 type CreditRow = Prisma.CreditGetPayload<{ include: typeof CREDIT_INCLUDE }>;
@@ -98,11 +119,13 @@ const num = (v: Num): number | null =>
 const dateKeyOrNull = (d: Date | null | undefined) => (d ? toDateKey(d) : null);
 
 export function serializeInstallment(row: InstallmentRow) {
+  const amount = decimalToNumber(row.amount);
+  const coveredAmount = num(row.coveredAmount) ?? 0;
   return {
     id: row.id,
     creditId: row.creditId,
     dueDate: toDateKey(row.dueDate),
-    amount: decimalToNumber(row.amount),
+    amount,
     status: row.status,
     paidAt: row.paidAt?.toISOString() ?? null,
     paidDate: paidKeyOf(row),
@@ -120,6 +143,17 @@ export function serializeInstallment(row: InstallmentRow) {
     closingBalance: num(row.closingBalance),
     supersededAt: row.supersededAt?.toISOString() ?? null,
     supersededReason: row.supersededReason ?? null,
+    supersededCause: row.supersededCause ?? null,
+    supersededPaymentId: row.supersededPaymentId ?? null,
+    /** Pagada con «Registrar pago» (y no con «Pagar» de antes). */
+    paidByPayments: row.paidByPayments ?? false,
+    /** Lo que los pagos ya cubrieron (si va pagada en parte). */
+    coveredAmount,
+    /** Lo que falta de esta cuota. */
+    remaining:
+      row.status === InstallmentStatus.PENDING
+        ? Math.max(0, roundMoney(amount - coveredAmount))
+        : 0,
   };
 }
 
@@ -129,6 +163,8 @@ export function serializeTerms(t: TermsRow) {
   return {
     id: t.id,
     version: t.version,
+    /** Por qué cambiaron: al crearlo, refinanciación, cambio de tasa, corrección u otro (null en las de antes). */
+    reason: t.reason ?? null,
     effectiveFrom: toDateKey(t.effectiveFrom),
     system: t.system,
     periodMonths: t.periodMonths,
@@ -182,24 +218,29 @@ export function creditStats(
     id: string;
     dueDate: string;
     amount: number;
+    /** Lo que falta de esa cuota (menos si va pagada en parte). */
+    remaining: number;
     daysLate: number;
   } | null = null;
   for (const i of installments) {
     if (i.status === InstallmentStatus.PAID) {
       paidCount++;
-      paidTotal = roundMoney(paidTotal + (i.paidAmount ?? i.amount));
+      // Lo pagado con «Registrar pago» se suma desde los pagos (incluye los abonos): aquí solo lo de antes.
+      if (!i.paidByPayments)
+        paidTotal = roundMoney(paidTotal + (i.paidAmount ?? i.amount));
     } else if (i.status === InstallmentStatus.PENDING) {
       pendingCount++;
-      pendingTotal = roundMoney(pendingTotal + i.amount);
+      pendingTotal = roundMoney(pendingTotal + i.remaining);
       if (i.dueDate < todayKey) {
         overdueCount++;
-        overdueTotal = roundMoney(overdueTotal + i.amount);
+        overdueTotal = roundMoney(overdueTotal + i.remaining);
       }
       if (!nextDue || i.dueDate < nextDue.dueDate) {
         nextDue = {
           id: i.id,
           dueDate: i.dueDate,
           amount: i.amount,
+          remaining: i.remaining,
           daysLate: Math.max(0, daysBetween(i.dueDate, todayKey)),
         };
       }
@@ -243,6 +284,8 @@ export function serializeCredit(row: CreditRow, todayKey: string) {
       ? principalOutstanding(installments)
       : null;
   const original = num(row.originalPrincipal) ?? terms?.principal ?? null;
+  const stats = creditStats(installments, todayKey);
+  const payments = creditPaymentStats(row.payments);
   return {
     id: row.id,
     userId: row.userId,
@@ -287,7 +330,9 @@ export function serializeCredit(row: CreditRow, todayKey: string) {
         : capitalProgress(original, outstanding),
     installments,
     replacedInstallments,
-    ...creditStats(installments, todayKey),
+    ...stats,
+    paidTotal: roundMoney(stats.paidTotal + payments.paymentsTotal),
+    ...payments,
   };
 }
 
@@ -296,6 +341,28 @@ function assertSimple(mode: CreditMode) {
   if (mode === CreditMode.FINANCIAL)
     throw new BadRequestException(
       'Las cuotas de este crédito salen de su tabla de amortización: cambia sus condiciones en «Condiciones».',
+    );
+}
+
+/**
+ * En un crédito con tasa, los pagos nuevos van por «Registrar pago» (se reparten entre capital e intereses y un abono
+ * rehace la tabla). «Pagar» de antes solo cambia los datos de las cuotas que ya se pagaron así.
+ */
+function assertLegacyPayment(inst: {
+  status: InstallmentStatus;
+  paidByPayments: boolean;
+  credit: { mode: CreditMode };
+}) {
+  if (inst.paidByPayments)
+    throw new BadRequestException(
+      'Esta cuota se pagó con «Registrar pago»: cambia ese pago en el historial de pagos.',
+    );
+  if (
+    inst.credit.mode === CreditMode.FINANCIAL &&
+    inst.status === InstallmentStatus.PENDING
+  )
+    throw new BadRequestException(
+      'En este crédito los pagos se anotan con «Registrar pago»: así se reparten entre capital e intereses y un abono rehace la tabla.',
     );
 }
 
@@ -628,6 +695,7 @@ export class FernanceCreditsService {
   ) {
     const inst = await this.assertInstallment(userId, installmentId);
     assertNotReplaced(inst.status);
+    assertLegacyPayment(inst);
     const today = localTodayKey();
     const paidKey =
       dto.paidDate ??
@@ -672,6 +740,10 @@ export class FernanceCreditsService {
   async unpayInstallment(userId: string, installmentId: string) {
     const inst = await this.assertInstallment(userId, installmentId);
     assertNotReplaced(inst.status);
+    if (inst.paidByPayments)
+      throw new BadRequestException(
+        'Esta cuota se pagó con «Registrar pago»: para deshacerlo, reversa ese pago en el historial de pagos.',
+      );
     await this.prisma.$transaction(async (tx) => {
       await tx.creditInstallment.update({
         where: { id: installmentId },

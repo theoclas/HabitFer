@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import {
+  CreditPaymentStatus,
   InstallmentStatus,
   type FinanceAccount,
   type FinanceAccountType,
@@ -103,7 +104,7 @@ export class FernanceLedgerService {
           ],
         }
       : { date: { lte: until } };
-    const [sums, transfersIn, paid] = await Promise.all([
+    const [sums, transfersIn, paid, payments] = await Promise.all([
       this.prisma.financeTransaction.groupBy({
         by: ['accountId', 'type'],
         where: { userId, accountId: { in: ids }, ...dateWhere },
@@ -119,8 +120,13 @@ export class FernanceLedgerService {
         },
         _sum: { amount: true },
       }),
+      // Las cuotas pagadas con «Pagar» de antes. Las pagadas con «Registrar pago» cuentan por el pago (una vez).
       this.prisma.creditInstallment.findMany({
-        where: { status: InstallmentStatus.PAID, credit: { userId } },
+        where: {
+          status: InstallmentStatus.PAID,
+          paidByPayments: false,
+          credit: { userId },
+        },
         select: {
           amount: true,
           status: true,
@@ -131,6 +137,23 @@ export class FernanceLedgerService {
           paidAccountId: true,
           credit: { select: { accountId: true } },
         },
+      }),
+      // Los pagos de créditos: cada uno sale una sola vez de su cuenta, por todo lo que se pagó.
+      this.prisma.creditPayment.findMany({
+        where: {
+          userId,
+          status: CreditPaymentStatus.ACTIVE,
+          accountId: { in: ids },
+          ...(moment
+            ? {
+                OR: [
+                  { date: { lt: until } },
+                  { date: until, createdAt: { lte: moment } },
+                ],
+              }
+            : { date: { lte: until } }),
+        },
+        select: { accountId: true, amount: true },
       }),
     ]);
     const wanted = new Set(ids);
@@ -143,6 +166,11 @@ export class FernanceLedgerService {
         return [];
       return [{ accountId, amount: decimalToNumber(i.paidAmount ?? i.amount) }];
     });
+    for (const p of payments)
+      installmentsPaid.push({
+        accountId: p.accountId,
+        amount: decimalToNumber(p.amount),
+      });
     return combineBalances(
       accounts.map((a) => ({
         id: a.id,

@@ -10,7 +10,111 @@ import {
 } from './decimal';
 import { EngineError, type EngineMessage } from './errors';
 import { MAX_MONEY, buildSchedule } from './schedule';
-import type { LoanSpec, ScheduleResult } from './types';
+import type { LoanSpec, ScheduleResult, ScheduleRow } from './types';
+
+/** La última fila de abono de ese día (la del abono nuevo, que va después de los que ya había ese día). */
+export function lastExtraRowOn(
+  schedule: ScheduleResult,
+  date: DateKey,
+): ScheduleRow | undefined {
+  for (let k = schedule.rows.length - 1; k >= 0; k--) {
+    const r = schedule.rows[k];
+    if (r.kind === 'EXTRA' && r.date === date) return r;
+  }
+  return undefined;
+}
+
+/** ¿Un abono puede bajar la cuota (y no solo el plazo)? Cuota fija o capital fijo, con número de cuotas. */
+export function supportsReduceInstallment(loan: LoanSpec): boolean {
+  return (
+    (loan.system === 'FRENCH' ||
+      loan.system === 'ZERO_INTEREST' ||
+      loan.system === 'GERMAN') &&
+    !!loan.periods
+  );
+}
+
+/**
+ * Un crédito de cuota fija guardado con su cuota (sin el número de cuotas) no sabe cuántas cuotas le quedan, y eso
+ * hace falta para bajar la cuota con un abono. Se cuentan en su tabla y solo se usan si la tabla con ese número sale
+ * idéntica, centavo por centavo: así las cuotas ya guardadas siguen valiendo.
+ */
+export function withContractPeriods(loan: LoanSpec): LoanSpec {
+  if (
+    loan.periods ||
+    (loan.system !== 'FRENCH' && loan.system !== 'ZERO_INTEREST') ||
+    loan.installment === null ||
+    loan.installment === undefined
+  )
+    return loan;
+  const plain: LoanSpec = { ...loan, extraPayments: [] };
+  const base = buildSchedule(plain);
+  const n = base.rows.filter((r) => r.kind === 'INSTALLMENT').length;
+  if (!n) return loan;
+  let fixed: ScheduleResult;
+  try {
+    fixed = buildSchedule({ ...plain, periods: n });
+  } catch {
+    return loan;
+  }
+  const same =
+    fixed.rows.length === base.rows.length &&
+    fixed.rows.every((r, k) => {
+      const b = base.rows[k];
+      return (
+        r.kind === b.kind &&
+        r.date === b.date &&
+        r.payment === b.payment &&
+        r.principal === b.principal &&
+        r.interest === b.interest &&
+        r.insurance === b.insurance &&
+        r.fees === b.fees &&
+        r.lateInterest === b.lateInterest &&
+        r.closingBalance === b.closingBalance
+      );
+    });
+  return same ? { ...loan, periods: n } : loan;
+}
+
+/** Lo que se le dice a la persona cuando un cronograma del banco se calcula como pagos fijos. */
+export const MANUAL_AS_CUSTOM_TEXT =
+  'Para calcularlo, tomé las cuotas del cronograma del banco como pagos fijos en sus fechas.';
+
+/**
+ * Un cronograma del banco no sabe de abonos: para calcular uno (o lo necesario para cancelar), sus cuotas se toman
+ * como pagos fijos en sus fechas, con la tasa dada o la implícita. Los abonos que ya había se conservan.
+ */
+export function manualAsCustom(loan: LoanSpec): LoanSpec {
+  const existing = loan.extraPayments ?? [];
+  const base = buildSchedule({ ...loan, extraPayments: [] });
+  const probe =
+    base.rate || !loan.manualRows
+      ? base
+      : buildSchedule({
+          ...loan,
+          extraPayments: [],
+          manualRows: loan.manualRows.map((r) => ({
+            dueDate: r.dueDate,
+            amount: r.amount,
+            insurance: r.insurance,
+            fees: r.fees,
+          })),
+        });
+  return {
+    ...loan,
+    system: 'CUSTOM',
+    manualRows: undefined,
+    rate: probe.rate
+      ? { percent: dec(probe.rate.ea).times(100), kind: 'EA' }
+      : null,
+    dayCount: probe.rate && !loan.rate ? 'ACT_365' : loan.dayCount,
+    customPayments: base.rows
+      .filter((r) => r.kind === 'INSTALLMENT')
+      .map((r) => ({ dueDate: r.date, amount: r.payment })),
+    firstDueDate: base.rows[0]?.date ?? loan.firstDueDate,
+    extraPayments: existing,
+  };
+}
 
 export interface ScenarioMetrics {
   /** Capital que queda justo después del abono (o el de ese día, sin abono). */
@@ -66,7 +170,7 @@ function metrics(
   const inst = s.rows.filter((r) => r.kind === 'INSTALLMENT');
   const fut = inst.filter((r) => r.date > date);
   const paid = inst.filter((r) => r.date <= date);
-  const extraRow = s.rows.find((r) => r.kind === 'EXTRA' && r.date === date);
+  const extraRow = lastExtraRowOn(s, date);
   const extraInterest = extraRow ? dec(extraRow.interest) : ZERO;
   const extraCharges = extraRow
     ? dec(extraRow.insurance).plus(extraRow.fees).plus(extraRow.lateInterest)
@@ -96,7 +200,8 @@ function metrics(
 
 /**
  * Compara qué pasa con un abono extraordinario: sin abono, reduciendo el plazo, reduciendo la cuota y
- * cancelando todo. `loan` es el crédito como está hoy (desde su saldo actual). No guarda nada.
+ * cancelando todo. `loan` es el crédito como está hoy (desde su saldo actual, con los abonos que ya se hicieron):
+ * el abono nuevo se suma a esos. No guarda nada.
  */
 export function compareExtraPayment(
   loan: LoanSpec,
@@ -117,37 +222,12 @@ export function compareExtraPayment(
       'amount',
     );
 
-  let spec: LoanSpec = { ...loan, extraPayments: [] };
+  const existing = loan.extraPayments ?? [];
+  let spec: LoanSpec = { ...loan, extraPayments: existing };
   const extraAssumptions: string[] = [];
   if (loan.system === 'MANUAL') {
     // El cronograma del banco se simula como pagos fijos en sus fechas, con la tasa dada o la implícita.
-    const base = buildSchedule(spec);
-    const probe =
-      base.rate || !loan.manualRows
-        ? base
-        : buildSchedule({
-            ...spec,
-            manualRows: loan.manualRows.map((r) => ({
-              dueDate: r.dueDate,
-              amount: r.amount,
-              insurance: r.insurance,
-              fees: r.fees,
-            })),
-          });
-    spec = {
-      ...loan,
-      system: 'CUSTOM',
-      manualRows: undefined,
-      rate: probe.rate
-        ? { percent: dec(probe.rate.ea).times(100), kind: 'EA' }
-        : null,
-      dayCount: probe.rate && !loan.rate ? 'ACT_365' : loan.dayCount,
-      customPayments: base.rows
-        .filter((r) => r.kind === 'INSTALLMENT')
-        .map((r) => ({ dueDate: r.date, amount: r.payment })),
-      firstDueDate: base.rows[0]?.date ?? loan.firstDueDate,
-      extraPayments: [],
-    };
+    spec = manualAsCustom(loan);
     extraAssumptions.push(
       'Para simular, tomé las cuotas del cronograma del banco como pagos fijos en sus fechas.',
     );
@@ -167,9 +247,12 @@ export function compareExtraPayment(
 
   const payoffRun = buildSchedule({
     ...spec,
-    extraPayments: [{ date, amount: MAX_MONEY, mode: 'REDUCE_TERM' }],
+    extraPayments: [
+      ...existing,
+      { date, amount: MAX_MONEY, mode: 'REDUCE_TERM' },
+    ],
   });
-  const payoffRow = payoffRun.rows.find((r) => r.kind === 'EXTRA');
+  const payoffRow = lastExtraRowOn(payoffRun, date);
   const payoffAmount = payoffRow ? dec(payoffRow.payment) : ZERO;
   const coversPayoff = amount.gte(payoffAmount);
 
@@ -187,6 +270,7 @@ export function compareExtraPayment(
     const s = buildSchedule({
       ...spec,
       extraPayments: [
+        ...existing,
         { date, amount: coversPayoff ? payoffAmount : amount, mode },
       ],
     });
@@ -218,14 +302,10 @@ export function compareExtraPayment(
     };
   };
 
-  const supportsReduceInstallment =
-    (spec.system === 'FRENCH' ||
-      spec.system === 'ZERO_INTEREST' ||
-      spec.system === 'GERMAN') &&
-    !!spec.periods;
+  const canReduceInstallment = supportsReduceInstallment(spec);
   const reduceTerm = coversPayoff ? null : scenario('REDUCE_TERM');
   const reduceInstallment =
-    coversPayoff || !supportsReduceInstallment
+    coversPayoff || !canReduceInstallment
       ? null
       : scenario('REDUCE_INSTALLMENT');
   const payoffScenario = scenario('REDUCE_TERM');
@@ -241,7 +321,7 @@ export function compareExtraPayment(
   const messages = before.messages.filter(
     (m) => !(loan.system === 'MANUAL' && m.code === 'CUSTOM_SHORT'),
   );
-  if (!supportsReduceInstallment && !coversPayoff)
+  if (!canReduceInstallment && !coversPayoff)
     assumptions.push(
       spec.system === 'AMERICAN'
         ? 'En el sistema americano el abono baja los intereses de cada cuota y el pago final.'

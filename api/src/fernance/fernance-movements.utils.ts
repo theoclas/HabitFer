@@ -1,15 +1,27 @@
 /**
  * Movimientos de FerFinance como se muestran: los de FinanceTransaction (ingresos, gastos, transferencias y ajustes)
- * y las cuotas pagadas de los créditos, en una sola lista. El efecto de cada uno depende de lo que se mira: una
+ * y lo pagado a los créditos (cuotas con «Pagar» de antes y pagos con «Registrar pago»), en una sola lista. El efecto de cada uno depende de lo que se mira: una
  * transferencia de Bancolombia a Nequi suma en Nequi, resta en Bancolombia y no mueve nada si se miran las dos.
  */
 
 export type TxType = 'INCOME' | 'EXPENSE' | 'TRANSFER' | 'ADJUSTMENT';
 export type MovementType = TxType | 'INSTALLMENT';
 
+/** En qué se fue lo pagado a un crédito: capital, intereses (y mora), seguros y cargos, y lo demás que cobró el banco. */
+export type MovementBreakdown = {
+  principal: number;
+  interest: number;
+  charges: number;
+  other: number;
+  /** No es plata: lo que el banco no cobró. */
+  waived: number;
+};
+
+export type CreditPaymentKindName = 'INSTALLMENT' | 'EXTRA' | 'PAYOFF';
+
 export type MovementItem = {
   id: string;
-  kind: 'tx' | 'installment';
+  kind: 'tx' | 'installment' | 'payment';
   type: MovementType;
   date: string;
   /** Positivo, salvo en los ajustes (negativo = el saldo bajó). */
@@ -32,6 +44,10 @@ export type MovementItem = {
   creditId: string | null;
   creditName: string | null;
   createdAt: string | null;
+  /** Lo pagado a un crédito, si se sabe cómo se repartió. */
+  breakdown: MovementBreakdown | null;
+  /** Solo en los pagos: cuota, abono o cancelación. */
+  paymentKind: CreditPaymentKindName | null;
 };
 
 export type MovementTx = {
@@ -57,6 +73,24 @@ export type MovementInstallment = {
   amount: number;
   /** De donde salió el pago. */
   accountId: string;
+  /** Las partes de la cuota, si las tiene (créditos con tasa pagados por el valor de la cuota). */
+  breakdown?: MovementBreakdown | null;
+};
+
+/** Un pago de «Registrar pago»: sale una vez de su cuenta, con su reparto. */
+export type MovementPayment = {
+  id: string;
+  creditId: string;
+  creditName: string;
+  dateKey: string;
+  amount: number;
+  accountId: string;
+  kind: CreditPaymentKindName;
+  /** Lo que se abonó a capital por fuera de las cuotas. */
+  extraAmount: number;
+  note: string | null;
+  createdAt: string | null;
+  breakdown: MovementBreakdown;
 };
 
 export type MovementLookups = {
@@ -73,6 +107,10 @@ export type MovementTotals = {
   adjustments: number;
   net: number;
   count: number;
+  /** De lo pagado a créditos con reparto conocido: lo que bajó la deuda… */
+  creditPrincipal: number;
+  /** …y lo que costó (intereses, mora, seguros, cargos y lo demás que cobró el banco). */
+  creditCost: number;
 };
 
 const add = (a: number, b: number) => Math.round((a + b) * 100) / 100;
@@ -142,6 +180,8 @@ export function txToItem(
     creditId: null,
     creditName: null,
     createdAt: tx.createdAt,
+    breakdown: null,
+    paymentKind: null,
   };
 }
 
@@ -174,6 +214,52 @@ export function installmentToItem(
     creditId: inst.creditId,
     creditName: inst.creditName,
     createdAt: null,
+    breakdown: inst.breakdown ?? null,
+    paymentKind: null,
+  };
+}
+
+const PAYMENT_TITLES: Record<CreditPaymentKindName, string> = {
+  INSTALLMENT: 'Cuota',
+  EXTRA: 'Abono',
+  PAYOFF: 'Cancelación',
+};
+
+export function paymentToItem(
+  p: MovementPayment,
+  lookups: MovementLookups,
+  scope: Set<string>,
+): MovementItem {
+  const account = lookups.accounts.get(p.accountId);
+  const label =
+    p.kind === 'INSTALLMENT' && p.extraAmount > 0
+      ? 'Cuota y abono'
+      : PAYMENT_TITLES[p.kind];
+  return {
+    id: p.id,
+    kind: 'payment',
+    type: 'INSTALLMENT',
+    date: p.dateKey,
+    amount: p.amount,
+    effect: effectOn('INSTALLMENT', p.accountId, null, p.amount, scope),
+    title: `${label}: ${p.creditName}`,
+    accountId: p.accountId,
+    accountName: account?.name ?? 'Cuenta',
+    accountColor: account?.color ?? null,
+    toAccountId: null,
+    toAccountName: null,
+    categoryId: null,
+    categoryName: null,
+    categoryIcon: null,
+    merchant: null,
+    note: p.note,
+    source: null,
+    needsReview: false,
+    creditId: p.creditId,
+    creditName: p.creditName,
+    createdAt: p.createdAt,
+    breakdown: p.breakdown,
+    paymentKind: p.kind,
   };
 }
 
@@ -197,10 +283,19 @@ export function movementTotals(items: MovementItem[]): MovementTotals {
     adjustments: 0,
     net: 0,
     count: items.length,
+    creditPrincipal: 0,
+    creditCost: 0,
   };
   for (const m of items) {
     t.net = add(t.net, m.effect);
     if (m.effect === 0) continue;
+    if (m.breakdown) {
+      t.creditPrincipal = add(t.creditPrincipal, m.breakdown.principal);
+      t.creditCost = add(
+        t.creditCost,
+        add(add(m.breakdown.interest, m.breakdown.charges), m.breakdown.other),
+      );
+    }
     if (m.type === 'INCOME') t.income = add(t.income, m.amount);
     else if (m.type === 'EXPENSE') t.expense = add(t.expense, m.amount);
     else if (m.type === 'INSTALLMENT')

@@ -3,6 +3,7 @@ import {
   effectOn,
   installmentToItem,
   movementTotals,
+  paymentToItem,
   sortMovements,
   txToItem,
   type MovementLookups,
@@ -185,7 +186,49 @@ describe('sortMovements y movementTotals', () => {
       adjustments: -5_000,
       net: 3_474_000,
       count: 6,
+      creditPrincipal: 0,
+      creditCost: 0,
     });
+  });
+
+  it('un pago de crédito sale una vez de su cuenta y separa capital de intereses', () => {
+    const scope = new Set(['banco']);
+    const payment = {
+      id: 'p1',
+      creditId: 'moto',
+      creditName: 'Moto',
+      dateKey: '2026-11-15',
+      amount: 800_000,
+      accountId: 'banco',
+      kind: 'INSTALLMENT' as const,
+      extraAmount: 500_000,
+      note: null,
+      createdAt: '2026-11-15T15:00:00.000Z',
+      breakdown: {
+        principal: 700_000,
+        interest: 90_000,
+        charges: 10_000,
+        other: 0,
+        waived: 0,
+      },
+    };
+    const item = paymentToItem(payment, lookups, scope);
+    expect(item.kind).toBe('payment');
+    expect(item.type).toBe('INSTALLMENT');
+    expect(item.title).toBe('Cuota y abono: Moto');
+    expect(item.effect).toBe(-800_000);
+    const t = movementTotals([item]);
+    expect(t.installments).toBe(800_000);
+    expect(t.creditPrincipal).toBe(700_000);
+    expect(t.creditCost).toBe(100_000);
+    // Visto desde otra cuenta no mueve nada ni se cuenta.
+    const outside = paymentToItem(
+      { ...payment, id: 'p2', kind: 'EXTRA', extraAmount: 0 },
+      lookups,
+      new Set(['nequi']),
+    );
+    expect(outside.title).toBe('Abono: Moto');
+    expect(movementTotals([outside]).creditPrincipal).toBe(0);
   });
 });
 

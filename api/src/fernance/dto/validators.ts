@@ -99,6 +99,35 @@ export function IsMoneyOrZero(
   );
 }
 
+/** Un pago de verdad: desde $ 1, con centavos como mucho (un pago de un crédito con tasa puede llevarlos). */
+export function IsPaymentAmount(
+  label = 'El pago',
+  options?: ValidationOptions,
+): PropertyDecorator {
+  return ValidateBy(
+    {
+      name: 'isPaymentAmount',
+      validator: {
+        validate: (value: unknown) =>
+          typeof value === 'number' &&
+          Number.isFinite(value) &&
+          value >= 1 &&
+          value <= MAX_AMOUNT &&
+          hasCents(value),
+        defaultMessage: (args) => {
+          const v: unknown = args?.value;
+          if (typeof v !== 'number' || !Number.isFinite(v))
+            return `${label} debe ser un número.`;
+          if (v < 1) return `${label} debe ser de al menos $ 1.`;
+          if (v > MAX_AMOUNT) return `${label} es demasiado grande.`;
+          return `${label} tiene más de dos decimales.`;
+        },
+      },
+    },
+    options,
+  );
+}
+
 /** Una tasa en porcentaje (29.25 = 29,25 %): de 0 a 1.000, con hasta seis decimales. */
 export function IsRatePercent(
   label = 'La tasa',

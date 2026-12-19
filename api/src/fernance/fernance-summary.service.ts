@@ -1,8 +1,9 @@
 import { Injectable } from '@nestjs/common';
-import type { FinanceAccountType } from '@prisma/client';
+import { CreditPaymentStatus, type FinanceAccountType } from '@prisma/client';
 import { localTodayKey, parseDateKey, toDateKey } from '../common/date.utils';
 import { PrismaService } from '../prisma/prisma.service';
 import { decimalToNumber, paidKeyOf, parseRange } from './fernance.utils';
+import { paymentTotals } from './fernance-credit-payments.utils';
 import { FernanceLedgerService } from './fernance-ledger.service';
 import { buildSummary } from './fernance-summary.utils';
 import { toMovementTx } from './fernance-transactions.service';
@@ -46,7 +47,13 @@ export class FernanceSummaryService {
         : [],
       this.prisma.credit.findMany({
         where: { userId },
-        include: { installments: true },
+        include: {
+          installments: true,
+          payments: {
+            where: { status: CreditPaymentStatus.ACTIVE },
+            include: { allocations: true },
+          },
+        },
       }),
       this.ledger.lookups(userId, scope.accounts),
       this.ledger.balances(userId, todayKey, ids),
@@ -74,7 +81,30 @@ export class FernanceSummaryService {
           paidAmount:
             i.paidAmount === null ? null : decimalToNumber(i.paidAmount),
           paidAccountId: i.paidAccountId,
+          paidByPayments: i.paidByPayments,
+          covered: decimalToNumber(i.coveredAmount),
         })),
+        payments: c.payments.map((p) => {
+          const t = paymentTotals(p.allocations);
+          return {
+            id: p.id,
+            dateKey: toDateKey(p.date),
+            amount: decimalToNumber(p.amount),
+            accountId: p.accountId,
+            kind: p.kind,
+            extraAmount: decimalToNumber(p.extraAmount),
+            note: p.note,
+            createdAt: p.createdAt.toISOString(),
+            breakdown: {
+              principal:
+                Math.round((t.principal + t.extraPrincipal) * 100) / 100,
+              interest: t.interest,
+              charges: t.charges,
+              other: t.other,
+              waived: t.waived,
+            },
+          };
+        }),
       })),
     });
 

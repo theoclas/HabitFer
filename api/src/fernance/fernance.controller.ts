@@ -68,7 +68,14 @@ import {
 } from './dto/transaction.dto';
 import { FernanceAccountsService } from './fernance-accounts.service';
 import { FernanceCategoriesService } from './fernance-categories.service';
+import {
+  CreateCreditPaymentDto,
+  CreditPaymentPreviewDto,
+  ReverseCreditPaymentDto,
+  UpdateCreditPaymentDto,
+} from './dto/credit-payment.dto';
 import { FernanceCreditFinanceService } from './fernance-credit-finance.service';
+import { FernanceCreditPaymentsService } from './fernance-credit-payments.service';
 import { FernanceCreditsService } from './fernance-credits.service';
 import { FernanceIncomesService } from './fernance-incomes.service';
 import { FernanceQuickService } from './fernance-quick.service';
@@ -196,6 +203,7 @@ export class FernanceCreditsController {
   constructor(
     private credits: FernanceCreditsService,
     private finance: FernanceCreditFinanceService,
+    private payments: FernanceCreditPaymentsService,
   ) {}
 
   @Get()
@@ -280,6 +288,33 @@ export class FernanceCreditsController {
     return this.finance.simulateExtra(user.userId, id, dto);
   }
 
+  /** Cómo se repartiría un pago (cuota, abono o cancelar) y qué le pasa a la tabla. No guarda. */
+  @Post(':id/payments/preview')
+  @Throttle(ENGINE_LIMIT)
+  previewPayment(
+    @CurrentUser() user: AuthUserPayload,
+    @Param('id') id: string,
+    @Body() dto: CreditPaymentPreviewDto,
+  ) {
+    return this.payments.preview(user.userId, id, dto);
+  }
+
+  /** Registra un pago. El mismo pago enviado dos veces (misma clave) se guarda una sola vez. */
+  @Post(':id/payments')
+  createPayment(
+    @CurrentUser() user: AuthUserPayload,
+    @Param('id') id: string,
+    @Body() dto: CreateCreditPaymentDto,
+  ) {
+    return this.payments.create(user.userId, id, dto);
+  }
+
+  /** Los pagos del crédito (también los reversados) y las cuotas pagadas a la manera de antes. */
+  @Get(':id/payments')
+  listPayments(@CurrentUser() user: AuthUserPayload, @Param('id') id: string) {
+    return this.payments.list(user.userId, id);
+  }
+
   @Patch(':id')
   update(
     @CurrentUser() user: AuthUserPayload,
@@ -327,6 +362,31 @@ export class FernanceEngineController {
   @Throttle(ENGINE_LIMIT)
   schedule(@Body() dto: EngineScheduleDto) {
     return this.finance.schedule(dto);
+  }
+}
+
+/** Un pago de un crédito: corregir la cuenta, la nota o el día, y reversarlo. */
+@Controller('fernance/credit-payments')
+@UseGuards(JwtAuthGuard)
+export class FernanceCreditPaymentsController {
+  constructor(private payments: FernanceCreditPaymentsService) {}
+
+  @Patch(':id')
+  update(
+    @CurrentUser() user: AuthUserPayload,
+    @Param('id') id: string,
+    @Body() dto: UpdateCreditPaymentDto,
+  ) {
+    return this.payments.update(user.userId, id, dto);
+  }
+
+  @Post(':id/reverse')
+  reverse(
+    @CurrentUser() user: AuthUserPayload,
+    @Param('id') id: string,
+    @Body() dto: ReverseCreditPaymentDto,
+  ) {
+    return this.payments.reverse(user.userId, id, dto);
   }
 }
 

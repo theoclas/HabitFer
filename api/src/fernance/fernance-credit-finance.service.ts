@@ -7,7 +7,9 @@ import {
 import {
   CreditMode,
   CreditStatus,
+  CreditTermsReason,
   FinanceAccountKind,
+  FinanceAuditAction,
   InstallmentStatus,
   InstallmentSupersededReason,
   Prisma,
@@ -30,11 +32,14 @@ import {
   dec,
   fmtMoney,
   info,
+  longDateEs,
   moneyStr,
   normalizeRate,
   plural,
   rateOut,
   warning,
+  withContractPeriods,
+  type AllocationBucket,
   type EngineMessage,
   type LoanSpec,
   type ScheduleResult,
@@ -57,6 +62,11 @@ import {
   type TermsData,
 } from './fernance-credit-finance.utils';
 import { buildCreditsOverview } from './fernance-credit-overview.utils';
+import {
+  activeExtras,
+  coverageByInstallment,
+  creditPaymentStats,
+} from './fernance-credit-payments.utils';
 import {
   CREDIT_INCLUDE,
   FernanceCreditsService,
@@ -83,7 +93,7 @@ function previewRows(schedule: ScheduleResult) {
   return rows.length <= 4 ? rows : [...rows.slice(0, 3), rows[rows.length - 1]];
 }
 
-function termsDataFromRow(t: CreditTerms): TermsData {
+export function termsDataFromRow(t: CreditTerms): TermsData {
   const money = (v: Prisma.Decimal | null) =>
     v === null ? null : moneyStr(v.toString());
   return {
@@ -114,7 +124,7 @@ function termsDataFromRow(t: CreditTerms): TermsData {
   };
 }
 
-function chargeDataFromRow(c: CreditCharge): ChargeData {
+export function chargeDataFromRow(c: CreditCharge): ChargeData {
   return {
     name: c.name,
     type: c.type,
@@ -185,7 +195,7 @@ function chargeCreateData(
   };
 }
 
-function installmentCreateData(
+export function installmentCreateData(
   creditId: string,
   termsId: string,
   d: InstallmentDraft,
@@ -205,6 +215,45 @@ function installmentCreateData(
     openingBalance: d.openingBalance,
     closingBalance: d.closingBalance,
   };
+}
+
+/**
+ * El crédito como está: sus condiciones vigentes, sus cargos y los abonos de sus pagos activos (sin uno, si se va a
+ * reversar). `base` es sin abonos. Si se guardó con la cuota y no con el número de cuotas, se cuentan en su tabla
+ * (solo si sale idéntica) para que un abono pueda bajar la cuota.
+ */
+export function creditSpec(credit: CreditRow, withoutPaymentId?: string) {
+  const termsRow = credit.terms[0];
+  if (credit.mode !== CreditMode.FINANCIAL || !termsRow)
+    throw new BadRequestException(NOT_FINANCIAL);
+  const terms = termsDataFromRow(termsRow);
+  const charges = credit.charges.map(chargeDataFromRow);
+  const original =
+    credit.originalPrincipal === null
+      ? null
+      : moneyStr(credit.originalPrincipal.toString());
+  const base = runEngine(() =>
+    withContractPeriods(termsToSpec(terms, charges, original)),
+  );
+  const extras = activeExtras(credit.payments, termsRow.id, withoutPaymentId);
+  return {
+    termsRow,
+    terms,
+    charges,
+    base,
+    spec: extras.length ? { ...base, extraPayments: extras } : base,
+  };
+}
+
+/** Bloquea el crédito hasta que termine la transacción: un pago y un cambio de condiciones no se cruzan. */
+export async function lockCredit(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  creditId: string,
+) {
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM \`Credit\` WHERE id = ${creditId} AND userId = ${userId} FOR UPDATE`;
+  if (!rows.length) throw new NotFoundException('No encontré ese crédito.');
 }
 
 const numOrNull = (v: { toString(): string } | null | undefined) =>
@@ -411,7 +460,10 @@ export class FernanceCreditFinanceService {
         },
       });
       const terms = await tx.creditTerms.create({
-        data: termsCreateData(credit.id, 1, data),
+        data: {
+          ...termsCreateData(credit.id, 1, data),
+          reason: CreditTermsReason.INITIAL,
+        },
       });
       if (charges.length)
         await tx.creditCharge.createMany({
@@ -437,6 +489,16 @@ export class FernanceCreditFinanceService {
     )
       throw new BadRequestException(
         'Este crédito ya no tiene cuotas por pagar: no hay condiciones que cambiar.',
+      );
+    // Lo pagado en parte de una cuota se perdería al reemplazarla.
+    const partial = credit.installments.find(
+      (i) =>
+        i.status === InstallmentStatus.PENDING &&
+        dec(i.coveredAmount.toString()).gt(0),
+    );
+    if (partial)
+      throw new BadRequestException(
+        `La cuota del ${longDateEs(toDateKey(partial.dueDate))} está pagada en parte: termina de pagarla (o reversa ese pago) antes de cambiar las condiciones.`,
       );
   }
 
@@ -513,12 +575,34 @@ export class FernanceCreditFinanceService {
         firstDueDate: drafts[0].dueDate,
       };
     }
+    // Refinanciar o cambiar la tasa: cuánto cambia lo que falta por pagar (positivo = ahorras).
+    const savings =
+      financial && after && before.pendingInterest !== null
+        ? {
+            total: roundMoney(
+              before.pendingTotal - decimalToNumber(after.total),
+            ),
+            costs: roundMoney(
+              before.pendingInterest +
+                (before.pendingCharges ?? 0) -
+                decimalToNumber(after.interest) -
+                decimalToNumber(after.charges),
+            ),
+            installment: roundMoney(
+              before.installmentAmount - decimalToNumber(after.typicalPayment),
+            ),
+            installmentsLess: before.pendingCount - after.count,
+            endDateBefore: before.endDate,
+            endDateAfter: after.endDate,
+          }
+        : null;
     return {
       ...base,
       currentVersion,
       versionMatches: currentVersion === dto.expectedVersion,
       before,
       after,
+      savings,
       overdue: overdue.map((i) => ({
         id: i.id,
         dueDate: toDateKey(i.dueDate),
@@ -559,77 +643,114 @@ export class FernanceCreditFinanceService {
       );
     const now = new Date();
     try {
-      await this.prisma.$transaction(async (tx) => {
-        const current = await tx.creditTerms.findFirst({
-          where: { creditId: id, supersededAt: null },
-          orderBy: { version: 'desc' },
-        });
-        if ((current?.version ?? 0) !== dto.expectedVersion)
-          throw new ConflictException(VERSION_CHANGED);
-        const max = await tx.creditTerms.aggregate({
-          where: { creditId: id },
-          _max: { version: true },
-        });
-        for (const i of overdue) {
+      await this.prisma.$transaction(
+        async (tx) => {
+          // Mientras se cambian las condiciones no entra ningún pago (y viceversa).
+          await lockCredit(tx, userId, id);
+          const current = await tx.creditTerms.findFirst({
+            where: { creditId: id, supersededAt: null },
+            orderBy: { version: 'desc' },
+          });
+          if ((current?.version ?? 0) !== dto.expectedVersion)
+            throw new ConflictException(VERSION_CHANGED);
+          const partial = await tx.creditInstallment.count({
+            where: {
+              creditId: id,
+              status: InstallmentStatus.PENDING,
+              coveredAmount: { gt: 0 },
+            },
+          });
+          if (partial)
+            throw new ConflictException(
+              'Una cuota de este crédito quedó pagada en parte mientras tanto: termina de pagarla antes de cambiar las condiciones.',
+            );
+          const max = await tx.creditTerms.aggregate({
+            where: { creditId: id },
+            _max: { version: true },
+          });
+          for (const i of overdue) {
+            await tx.creditInstallment.updateMany({
+              where: { id: i.id, status: InstallmentStatus.PENDING },
+              data:
+                dto.overdueAction === 'PAID'
+                  ? {
+                      status: InstallmentStatus.PAID,
+                      paidAt: now,
+                      paidDate: i.dueDate,
+                    }
+                  : {
+                      status: InstallmentStatus.SKIPPED,
+                      supersededAt: now,
+                      supersededReason:
+                        InstallmentSupersededReason.INCLUDED_IN_BALANCE,
+                    },
+            });
+          }
           await tx.creditInstallment.updateMany({
-            where: { id: i.id, status: InstallmentStatus.PENDING },
-            data:
-              dto.overdueAction === 'PAID'
-                ? {
-                    status: InstallmentStatus.PAID,
-                    paidAt: now,
-                    paidDate: i.dueDate,
-                  }
-                : {
-                    status: InstallmentStatus.SKIPPED,
-                    supersededAt: now,
-                    supersededReason:
-                      InstallmentSupersededReason.INCLUDED_IN_BALANCE,
-                  },
+            where: { creditId: id, status: InstallmentStatus.PENDING },
+            data: {
+              status: InstallmentStatus.SKIPPED,
+              supersededAt: now,
+              supersededReason: InstallmentSupersededReason.REPLACED_BY_TERMS,
+            },
           });
-        }
-        await tx.creditInstallment.updateMany({
-          where: { creditId: id, status: InstallmentStatus.PENDING },
-          data: {
-            status: InstallmentStatus.SKIPPED,
-            supersededAt: now,
-            supersededReason: InstallmentSupersededReason.REPLACED_BY_TERMS,
-          },
-        });
-        if (current)
-          await tx.creditTerms.update({
-            where: { id: current.id },
-            data: { supersededAt: now },
+          if (current)
+            await tx.creditTerms.update({
+              where: { id: current.id },
+              data: { supersededAt: now },
+            });
+          await tx.creditCharge.updateMany({
+            where: { creditId: id, archivedAt: null },
+            data: { archivedAt: now },
           });
-        await tx.creditCharge.updateMany({
-          where: { creditId: id, archivedAt: null },
-          data: { archivedAt: now },
-        });
-        const terms = await tx.creditTerms.create({
-          data: termsCreateData(id, (max._max.version ?? 0) + 1, data),
-        });
-        if (charges.length)
-          await tx.creditCharge.createMany({
-            data: charges.map((c) => chargeCreateData(id, c)),
+          const version = (max._max.version ?? 0) + 1;
+          const reason =
+            dto.reason ??
+            (current ? CreditTermsReason.OTHER : CreditTermsReason.INITIAL);
+          const terms = await tx.creditTerms.create({
+            data: { ...termsCreateData(id, version, data), reason },
           });
-        await tx.creditInstallment.createMany({
-          data: drafts.map((d) => installmentCreateData(id, terms.id, d)),
-        });
-        await tx.credit.update({
-          where: { id },
-          data: {
-            ...generalInfoData(dto),
-            mode: CreditMode.FINANCIAL,
-            financialSince: credit.financialSince ?? now,
-            legacyTotalMeaning: dto.legacyTotalMeaning,
-            installmentAmount: typicalAmount(drafts, schedule),
-            datesCheckedAt: now,
-            originalPrincipal:
-              original === null ? undefined : roundMoney(original),
-          },
-        });
-        await this.credits.refresh(tx, id);
-      });
+          if (charges.length)
+            await tx.creditCharge.createMany({
+              data: charges.map((c) => chargeCreateData(id, c)),
+            });
+          await tx.creditInstallment.createMany({
+            data: drafts.map((d) => installmentCreateData(id, terms.id, d)),
+          });
+          await tx.credit.update({
+            where: { id },
+            data: {
+              ...generalInfoData(dto),
+              mode: CreditMode.FINANCIAL,
+              financialSince: credit.financialSince ?? now,
+              legacyTotalMeaning: dto.legacyTotalMeaning,
+              installmentAmount: typicalAmount(drafts, schedule),
+              datesCheckedAt: now,
+              originalPrincipal:
+                original === null ? undefined : roundMoney(original),
+            },
+          });
+          await this.credits.refresh(tx, id);
+          await tx.financeAudit.create({
+            data: {
+              userId,
+              creditId: id,
+              action: FinanceAuditAction.TERMS_CHANGED,
+              detail: {
+                fromVersion: current?.version ?? 0,
+                toVersion: version,
+                reason,
+                replacedInstallments: credit.installments.filter(
+                  (i) => i.status === InstallmentStatus.PENDING,
+                ).length,
+                newInstallments: drafts.length,
+                overdueAction: dto.overdueAction ?? null,
+              },
+            },
+          });
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+      );
     } catch (e) {
       if (
         e instanceof Prisma.PrismaClientKnownRequestError &&
@@ -642,27 +763,13 @@ export class FernanceCreditFinanceService {
   }
 
   private financialParts(credit: CreditRow) {
-    const termsRow = credit.terms[0];
-    if (credit.mode !== CreditMode.FINANCIAL || !termsRow)
-      throw new BadRequestException(NOT_FINANCIAL);
-    const terms = termsDataFromRow(termsRow);
-    const charges = credit.charges.map(chargeDataFromRow);
-    const original =
-      credit.originalPrincipal === null
-        ? null
-        : moneyStr(credit.originalPrincipal.toString());
-    return {
-      termsRow,
-      terms,
-      charges,
-      spec: termsToSpec(terms, charges, original),
-    };
+    return creditSpec(credit);
   }
 
   /** La tabla: el contrato vigente, lo pagado de verdad y, si pagas más de la cuota, tu plan. */
   async creditSchedule(userId: string, id: string) {
     const credit = await this.load(userId, id);
-    const { termsRow, terms, spec } = this.financialParts(credit);
+    const { termsRow, terms, base, spec } = this.financialParts(credit);
     const today = localTodayKey();
     const contract = runEngine(() => buildSchedule(spec));
     const installments = credit.installments
@@ -679,15 +786,62 @@ export class FernanceCreditFinanceService {
       list: typeof installments,
       pick: (i: (typeof installments)[number]) => number | null,
     ) => roundMoney(list.reduce((s, i) => s + (pick(i) ?? 0), 0));
+    // Lo que los pagos ya cubrieron de las cuotas pendientes (pagadas en parte) se descuenta de lo que falta.
+    const cov = coverageByInstallment(credit.payments);
+    const covered = (id: string, part: AllocationBucket) =>
+      decimalToNumber(cov.get(id)?.parts[part].toFixed(2) ?? '0');
+    const left = (
+      i: (typeof installments)[number],
+      part: AllocationBucket,
+      value: number | null,
+    ) => Math.max(0, roundMoney((value ?? 0) - covered(i.id, part)));
+    const pay = creditPaymentStats(credit.payments);
+    let abonoInterest = 0;
+    for (const p of credit.payments)
+      for (const a of p.allocations)
+        if (
+          !a.installmentId &&
+          (a.part === 'INTEREST' || a.part === 'LATE_INTEREST')
+        )
+          abonoInterest = roundMoney(abonoInterest + decimalToNumber(a.amount));
+    // Lo que te ahorras con los abonos hechos: la tabla sin ellos contra la de ahora.
+    let interestSaved = 0;
+    let installmentsSaved = 0;
+    if (spec.extraPayments?.length) {
+      const plain = runEngine(() => buildSchedule(base));
+      interestSaved = Math.max(
+        0,
+        roundMoney(
+          decimalToNumber(plain.summary.totalCost) -
+            decimalToNumber(contract.summary.totalCost),
+        ),
+      );
+      installmentsSaved = Math.max(
+        0,
+        plain.summary.periods - contract.summary.periods,
+      );
+    }
+    const first = pending[0];
     const stats = {
-      principalOutstanding: pending[0]?.openingBalance ?? 0,
-      paidInterest: sum(paid, (i) => i.interestPart),
-      paidPrincipal: sum(paid, (i) => i.principalPart),
-      pendingInterest: sum(pending, (i) => i.interestPart),
-      pendingCharges: roundMoney(
-        sum(pending, (i) => i.insurancePart) + sum(pending, (i) => i.feesPart),
+      principalOutstanding: first
+        ? left(first, 'PRINCIPAL', first.openingBalance)
+        : 0,
+      paidInterest: roundMoney(
+        sum(paid, (i) => i.interestPart) +
+          sum(pending, (i) => covered(i.id, 'INTEREST')) +
+          abonoInterest,
       ),
-      pendingTotal: sum(pending, (i) => i.amount),
+      paidPrincipal: roundMoney(
+        sum(paid, (i) => i.principalPart) +
+          sum(pending, (i) => covered(i.id, 'PRINCIPAL')) +
+          pay.extraPrincipalTotal,
+      ),
+      pendingInterest: sum(pending, (i) => left(i, 'INTEREST', i.interestPart)),
+      pendingCharges: roundMoney(
+        sum(pending, (i) => left(i, 'INSURANCE', i.insurancePart)) +
+          sum(pending, (i) => left(i, 'FEES', i.feesPart)),
+      ),
+      pendingTotal: sum(pending, (i) => i.remaining),
       pendingCount: pending.length,
       overdueCount: pending.filter((i) => i.dueDate < today).length,
       endDate: pending.length ? pending[pending.length - 1].dueDate : null,
@@ -696,6 +850,11 @@ export class FernanceCreditFinanceService {
         (r) =>
           r.kind === 'INSTALLMENT' && r.date < (current[0]?.dueDate ?? today),
       ).length,
+      /** Abonado a capital por fuera de las cuotas, con pagos de verdad. */
+      extraPrincipal: pay.extraPrincipalTotal,
+      paymentsCount: pay.paymentsCount,
+      interestSaved,
+      installmentsSaved,
     };
     return {
       creditId: credit.id,

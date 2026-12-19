@@ -27,7 +27,13 @@ export type EngineCode =
   | 'IGNORED_CHARGES'
   | 'IMPLIED_RATE'
   | 'RATE_ESTIMATE'
-  | 'DERIVED_VALUE';
+  | 'DERIVED_VALUE'
+  | 'NOTHING_OWED'
+  | 'PAYMENT_EXCEEDS_DEBT'
+  | 'PAYOFF_SHORT'
+  | 'PARTIAL_PAYMENT'
+  | 'OVERDUE_FIRST'
+  | 'EXTRA_NOT_SUPPORTED';
 
 export type EngineLevel = 'error' | 'warning' | 'info';
 

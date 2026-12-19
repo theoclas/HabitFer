@@ -4,9 +4,11 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  CreditPaymentStatus,
   FinanceAccountKind,
   FinanceTxSource,
   FinanceTxType,
+  InstallmentStatus,
   type FinanceAccount,
 } from '@prisma/client';
 import { localTodayKey, parseDateKey, toDateKey } from '../common/date.utils';
@@ -248,6 +250,48 @@ export class FernanceAccountsService {
         'Primero archiva la cuenta; desde la papelera se borra para siempre.',
       );
     await this.prisma.$transaction(async (tx) => {
+      // Lo de los créditos no se borra con la cuenta: se perdería su historia o cambiarían los saldos de otras cuentas.
+      const [credits, payments, paidFrom] = await Promise.all([
+        tx.credit.count({ where: { userId, accountId: id } }),
+        tx.creditPayment.count({
+          where: { userId, accountId: id, status: CreditPaymentStatus.ACTIVE },
+        }),
+        tx.creditInstallment.count({
+          where: {
+            paidAccountId: id,
+            status: InstallmentStatus.PAID,
+            credit: { userId },
+          },
+        }),
+      ]);
+      if (credits || payments || paidFrom) {
+        const parts = [
+          credits ? `${credits} ${credits === 1 ? 'crédito' : 'créditos'}` : '',
+          payments
+            ? `${payments} ${payments === 1 ? 'pago' : 'pagos'} de créditos`
+            : '',
+          paidFrom
+            ? `${paidFrom} ${paidFrom === 1 ? 'cuota pagada' : 'cuotas pagadas'} desde ella`
+            : '',
+        ].filter(Boolean);
+        const list =
+          parts.length > 1
+            ? `${parts.slice(0, -1).join(', ')} y ${parts[parts.length - 1]}`
+            : parts[0];
+        throw new BadRequestException(
+          `No la borro para siempre: tiene ${list}. Pásalos a otra cuenta primero (cambia la cuenta en el crédito, en el pago o en la cuota), así no se pierde su historia ni cambian los saldos de las otras cuentas.`,
+        );
+      }
+      // Los pagos reversados no movieron plata: quedan en la cuenta de su crédito.
+      const reversed = await tx.creditPayment.findMany({
+        where: { userId, accountId: id },
+        select: { id: true, credit: { select: { accountId: true } } },
+      });
+      for (const p of reversed)
+        await tx.creditPayment.update({
+          where: { id: p.id },
+          data: { accountId: p.credit.accountId },
+        });
       const transfers = await tx.financeTransaction.findMany({
         where: {
           userId,

@@ -366,6 +366,9 @@ function fakePrisma() {
     creditTerms: model(),
     creditCharge: model(),
     financeAccount: model(),
+    financeAudit: model(),
+    // El bloqueo del crédito (SELECT … FOR UPDATE): el crédito existe.
+    $queryRaw: jest.fn().mockResolvedValue([{ id: 'c1' }]),
     $transaction: jest.fn(),
   };
   prisma.$transaction.mockImplementation((fn: (tx: unknown) => unknown) =>
@@ -398,6 +401,10 @@ function legacyCredit(over: Record<string, unknown> = {}) {
     closingBalance: null,
     supersededAt: null,
     supersededReason: null,
+    supersededCause: null,
+    supersededPaymentId: null,
+    paidByPayments: false,
+    coveredAmount: D(0),
   });
   return {
     id: 'c1',
@@ -413,6 +420,7 @@ function legacyCredit(over: Record<string, unknown> = {}) {
     account: { id: 'a1', name: 'Cuenta', color: null, archivedAt: null },
     terms: [],
     charges: [],
+    payments: [],
     installments: [
       inst(1, InstallmentStatus.PAID, addMonthsKey(today, -2)),
       inst(2, InstallmentStatus.PENDING, addMonthsKey(today, -1)),

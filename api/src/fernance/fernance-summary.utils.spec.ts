@@ -193,6 +193,8 @@ describe('buildSummary', () => {
       transfersIn: 0,
       transfersOut: 0,
       adjustments: 0,
+      creditPrincipal: 0,
+      creditCost: 0,
       net: -100_000,
       available: -100_000,
       committed: 0,
@@ -333,5 +335,57 @@ describe('buildSummary', () => {
       '2026-12-31',
       '2027-01-15',
     ]);
+  });
+
+  it('un pago de «Registrar pago» cuenta una vez y una cuota pagada en parte compromete lo que le falta', () => {
+    const s = buildSummary({
+      ...base,
+      range: NOV,
+      credits: [
+        credit(
+          'moto',
+          [
+            // Pagada por el pago de abajo: no cuenta otra vez.
+            inst('a', '2026-11-05', 600_000, {
+              status: 'PAID',
+              paidKey: '2026-11-05',
+              paidByPayments: true,
+            }),
+            // La siguiente quedó pagada en parte (200.000 de 600.000).
+            inst('b', '2026-11-20', 600_000, { covered: 200_000 }),
+          ],
+          {
+            payments: [
+              {
+                id: 'p1',
+                dateKey: '2026-11-05',
+                amount: 800_000,
+                accountId: 'per',
+                kind: 'INSTALLMENT',
+                extraAmount: 0,
+                note: null,
+                createdAt: '2026-11-05T15:00:00.000Z',
+                breakdown: {
+                  principal: 650_000,
+                  interest: 140_000,
+                  charges: 10_000,
+                  other: 0,
+                  waived: 0,
+                },
+              },
+            ],
+          },
+        ),
+      ],
+    });
+    expect(s.totals.paidInstallments).toBe(800_000);
+    expect(s.totals.creditPrincipal).toBe(650_000);
+    expect(s.totals.creditCost).toBe(150_000);
+    expect(s.totals.committed).toBe(400_000);
+    expect(s.upcoming.map((u) => [u.id, u.amount])).toEqual([['b', 400_000]]);
+    expect(s.recent.map((m) => m.id)).toEqual(['p1']);
+    expect(
+      s.movements.filter((m) => m.type === 'installment_paid'),
+    ).toHaveLength(1);
   });
 });

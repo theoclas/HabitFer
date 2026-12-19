@@ -2,10 +2,12 @@ import { daysBetween, isDateInRange } from './fernance.utils';
 import {
   installmentToItem,
   movementTotals,
+  paymentToItem,
   sortMovements,
   txToItem,
   type MovementItem,
   type MovementLookups,
+  type MovementPayment,
   type MovementTx,
 } from './fernance-movements.utils';
 
@@ -20,6 +22,10 @@ export type SummaryInstallment = {
   paidAmount: number | null;
   /** Cuenta de donde salió; null = la del crédito. */
   paidAccountId: string | null;
+  /** Pagada con «Registrar pago»: cuenta por el pago, no por la cuota. */
+  paidByPayments?: boolean;
+  /** Lo que los pagos ya cubrieron de una cuota pendiente (pagada en parte). */
+  covered?: number;
 };
 
 export type SummaryCredit = {
@@ -28,6 +34,8 @@ export type SummaryCredit = {
   accountId: string;
   status: 'ACTIVE' | 'PAID_OFF' | 'CANCELLED';
   installments: SummaryInstallment[];
+  /** Los pagos activos de «Registrar pago» (cada uno sale una vez de su cuenta). */
+  payments?: Omit<MovementPayment, 'creditId' | 'creditName'>[];
 };
 
 /** Movimientos de la lista vieja del resumen (se conserva para las apps que aún no se actualizan). */
@@ -99,6 +107,8 @@ const add = (a: number, b: number) => Math.round((a + b) * 100) / 100;
  * - Ingresos, gastos y ajustes cuentan en su cuenta; una transferencia solo cuenta si cruza el borde de lo que se
  *   mira (de un libro a otro, por ejemplo).
  * - Lo pagado de los créditos cuenta el día real del pago, por el valor que se pagó y en la cuenta de donde salió.
+ *   Un pago de «Registrar pago» cuenta una vez (no también por las cuotas que cubrió).
+ * - Una cuota pagada en parte solo compromete lo que le falta.
  * - Lo pendiente del periodo es «comprometido». Si el periodo incluye hoy, las vencidas de antes también.
  * - Las vencidas (pendientes con fecha anterior a hoy) salen siempre en su propia lista, sin importar el periodo.
  * - Los créditos cancelados no comprometen nada: sus cuotas pendientes no cuentan.
@@ -139,7 +149,30 @@ export function buildSummary(input: SummaryInput) {
   }
 
   for (const credit of input.credits) {
+    for (const p of credit.payments ?? []) {
+      if (!scope.has(p.accountId)) continue;
+      if (!isDateInRange(p.dateKey, range.from, range.to)) continue;
+      const item = paymentToItem(
+        { ...p, creditId: credit.id, creditName: credit.name },
+        lookups,
+        scope,
+      );
+      items.push(item);
+      legacy.push({
+        id: p.id,
+        type: 'installment_paid',
+        date: p.dateKey,
+        amount: -p.amount,
+        label: item.title,
+        accountId: p.accountId,
+        accountName: nameOf(p.accountId),
+        creditId: credit.id,
+        creditName: credit.name,
+        status: 'PAID',
+      });
+    }
     for (const inst of credit.installments) {
+      if (inst.status === 'PAID' && inst.paidByPayments) continue;
       if (inst.status === 'PAID') {
         const payAccount = inst.paidAccountId ?? credit.accountId;
         if (!scope.has(payAccount)) continue;
@@ -177,6 +210,9 @@ export function buildSummary(input: SummaryInput) {
       }
       if (inst.status !== 'PENDING' || credit.status === 'CANCELLED') continue;
       if (!scope.has(credit.accountId)) continue;
+      // Lo que falta de la cuota (menos si va pagada en parte).
+      const due = add(inst.amount, -(inst.covered ?? 0));
+      if (due <= 0) continue;
 
       const item: DueItem = {
         id: inst.id,
@@ -185,13 +221,13 @@ export function buildSummary(input: SummaryInput) {
         accountId: credit.accountId,
         accountName: nameOf(credit.accountId),
         dueDate: inst.dueKey,
-        amount: inst.amount,
+        amount: due,
       };
       const late = inst.dueKey < todayKey;
       if (late) {
         const daysLate = daysBetween(inst.dueKey, todayKey);
         overdue.push({ ...item, daysLate });
-        overdueTotal = add(overdueTotal, inst.amount);
+        overdueTotal = add(overdueTotal, due);
       } else {
         upcoming.push(item);
       }
@@ -199,12 +235,12 @@ export function buildSummary(input: SummaryInput) {
       const inRange = isDateInRange(inst.dueKey, range.from, range.to);
       const carriedOver = late && includesToday && inst.dueKey < range.from;
       if (inRange || carriedOver) {
-        committed = add(committed, inst.amount);
+        committed = add(committed, due);
         legacy.push({
           id: inst.id,
           type: late ? 'installment_overdue' : 'installment_pending',
           date: inst.dueKey,
-          amount: -inst.amount,
+          amount: -due,
           label: late
             ? `Cuota vencida: ${credit.name}`
             : `Cuota pendiente: ${credit.name}`,
@@ -224,13 +260,13 @@ export function buildSummary(input: SummaryInput) {
           total: 0,
           installments: [],
         };
-        bucket.total = add(bucket.total, inst.amount);
+        bucket.total = add(bucket.total, due);
         bucket.installments.push({
           id: inst.id,
           creditId: credit.id,
           creditName: credit.name,
           dueDate: inst.dueKey,
-          amount: inst.amount,
+          amount: due,
         });
         projection.set(month, bucket);
       }
@@ -258,6 +294,9 @@ export function buildSummary(input: SummaryInput) {
       transfersIn: flows.transfersIn,
       transfersOut: flows.transfersOut,
       adjustments: flows.adjustments,
+      /** De lo pagado a créditos (con reparto conocido): lo que bajó la deuda y lo que costó. */
+      creditPrincipal: flows.creditPrincipal,
+      creditCost: flows.creditCost,
       /** Lo que quedó del periodo: entró menos salió. */
       net: flows.net,
       /** Igual a `net` (nombre de antes). */

@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import {
   CreditMode,
+  CreditPaymentStatus,
   CreditStatus,
   FinanceAccountKind,
   FinanceAccountType,
@@ -26,8 +28,10 @@ import {
   roundPesos,
 } from './fernance.utils';
 import { FernanceCategoriesService } from './fernance-categories.service';
+import { paymentTotals } from './fernance-credit-payments.utils';
 import {
   importedCreditFields,
+  reconcileImportedPayments,
   importedFinancial,
   type ImportedFinancial,
 } from './finance-import-credit.utils';
@@ -37,10 +41,11 @@ export const FINANCE_BACKUP_APP = 'FerFinance';
 /**
  * 1 = fase 0 (cuentas, ingresos y créditos). 2 = fase 1 (movimientos, categorías, palabras y «lo de siempre»).
  * 3 = créditos con tasa: datos generales, condiciones (con su historial), seguros y cargos, y las partes de cada
- * cuota; también las cuotas reemplazadas.
+ * cuota; también las cuotas reemplazadas. 4 = pagos de verdad: cada pago con su reparto (también los reversados), por
+ * qué cambiaron las condiciones y lo que los pagos cubrieron de cada cuota.
  */
-export const FINANCE_BACKUP_VERSION = 3;
-const ACCEPTED_VERSIONS = [1, 2, 3];
+export const FINANCE_BACKUP_VERSION = 4;
+const ACCEPTED_VERSIONS = [1, 2, 3, 4];
 const MAX_ROWS = 50_000;
 const MAX_DATE = '2200-12-31';
 const HEX = /^#[0-9A-Fa-f]{6}$/;
@@ -88,6 +93,8 @@ export type FinanceImportReport = {
   shortcuts: number;
   credits: number;
   installments: number;
+  /** Pagos de créditos con su reparto (respaldo v4). */
+  creditPayments: number;
 };
 
 const TX_TYPES = [
@@ -145,6 +152,10 @@ export class FinanceExportService {
             installments: { orderBy: [{ dueDate: 'asc' }, { seq: 'asc' }] },
             terms: { orderBy: { version: 'asc' } },
             charges: { orderBy: { createdAt: 'asc' } },
+            payments: {
+              orderBy: { createdAt: 'asc' },
+              include: { allocations: true },
+            },
           },
         }),
       ]);
@@ -243,6 +254,7 @@ export class FinanceExportService {
         terms: c.terms.map((t) => ({
           id: t.id,
           version: t.version,
+          reason: t.reason,
           effectiveFrom: toDateKey(t.effectiveFrom),
           system: t.system,
           periodMonths: t.periodMonths,
@@ -284,6 +296,7 @@ export class FinanceExportService {
           archivedAt: ch.archivedAt?.toISOString() ?? null,
         })),
         installments: c.installments.map((i) => ({
+          id: i.id,
           dueDate: toDateKey(i.dueDate),
           amount: decimalToNumber(i.amount),
           status: i.status,
@@ -303,12 +316,40 @@ export class FinanceExportService {
           closingBalance: num(i.closingBalance),
           supersededAt: i.supersededAt?.toISOString() ?? null,
           supersededReason: i.supersededReason,
+          supersededCause: i.supersededCause,
+          supersededPaymentId: i.supersededPaymentId,
+          paidByPayments: i.paidByPayments,
+          coveredAmount: decimalToNumber(i.coveredAmount),
+        })),
+        payments: c.payments.map((p) => ({
+          id: p.id,
+          termsId: p.termsId,
+          kind: p.kind,
+          status: p.status,
+          date: toDateKey(p.date),
+          amount: decimalToNumber(p.amount),
+          extraAmount: decimalToNumber(p.extraAmount),
+          extraDate: p.extraDate ? toDateKey(p.extraDate) : null,
+          extraStrategy: p.extraStrategy,
+          accountId: p.accountId,
+          note: p.note,
+          createdAt: p.createdAt.toISOString(),
+          reversedAt: p.reversedAt?.toISOString() ?? null,
+          reversalReason: p.reversalReason,
+          allocations: p.allocations.map((a) => ({
+            installmentId: a.installmentId,
+            part: a.part,
+            amount: decimalToNumber(a.amount),
+          })),
         })),
       })),
     };
   }
 
-  /** Movimientos en CSV: ingresos, gastos, transferencias, ajustes y cuotas (pagadas y pendientes). */
+  /**
+   * Movimientos en CSV: ingresos, gastos, transferencias, ajustes, cuotas (pagadas y pendientes) y pagos de créditos.
+   * Lo pagado a un crédito con reparto conocido trae aparte lo que fue a capital y lo que costó.
+   */
   async exportCsv(userId: string): Promise<string> {
     const data = await this.exportJson(userId);
     const today = localTodayKey();
@@ -347,10 +388,39 @@ export class FinanceExportService {
           signed,
           '',
           '',
+          '',
+          '',
         ],
       });
     }
+    const PAYMENT_LABEL = {
+      INSTALLMENT: 'Cuota',
+      EXTRA: 'Abono a capital',
+      PAYOFF: 'Cancelación del crédito',
+    } as const;
     for (const c of data.credits) {
+      for (const p of c.payments) {
+        if (p.status !== CreditPaymentStatus.ACTIVE) continue;
+        const t = paymentTotals(p.allocations);
+        rows.push({
+          date: p.date,
+          cells: [
+            p.date,
+            'pago de crédito',
+            p.kind === 'INSTALLMENT' && p.extraAmount > 0
+              ? 'Cuota y abono a capital'
+              : PAYMENT_LABEL[p.kind],
+            '',
+            accountName.get(p.accountId) ?? '',
+            '',
+            -p.amount,
+            c.name,
+            'pagado',
+            Math.round((t.principal + t.extraPrincipal) * 100) / 100,
+            Math.round((t.interest + t.charges + t.other) * 100) / 100,
+          ],
+        });
+      }
       // Las cuotas reemplazadas por condiciones nuevas no se pagan: no salen en el CSV ni cuentan al numerar.
       const visible = c.installments.filter(
         (i) => i.status !== InstallmentStatus.SKIPPED,
@@ -358,8 +428,12 @@ export class FinanceExportService {
       const n = visible.length;
       visible.forEach((i, k) => {
         const label = `Cuota ${k + 1} de ${n}`;
+        // Las pagadas con «Registrar pago» ya salen en su pago.
+        if (i.status === InstallmentStatus.PAID && i.paidByPayments) return;
         if (i.status === InstallmentStatus.PAID) {
           const date = i.paidDate ?? i.dueDate;
+          const exact = i.paidAmount === null || i.paidAmount === i.amount;
+          const split = exact && i.principalPart !== null;
           rows.push({
             date,
             cells: [
@@ -372,15 +446,27 @@ export class FinanceExportService {
               -(i.paidAmount ?? i.amount),
               c.name,
               'pagada',
+              split ? i.principalPart : '',
+              split
+                ? Math.round(
+                    ((i.interestPart ?? 0) +
+                      (i.lateInterestPart ?? 0) +
+                      (i.insurancePart ?? 0) +
+                      (i.feesPart ?? 0)) *
+                      100,
+                  ) / 100
+                : '',
             ],
           });
         } else if (i.status === InstallmentStatus.PENDING) {
+          const left = Math.round((i.amount - i.coveredAmount) * 100) / 100;
           const estado =
-            c.status === CreditStatus.CANCELLED
+            (c.status === CreditStatus.CANCELLED
               ? 'cancelada'
               : i.dueDate < today
                 ? 'vencida'
-                : 'pendiente';
+                : 'pendiente') +
+            (i.coveredAmount > 0 ? ' (pagada en parte)' : '');
           rows.push({
             date: i.dueDate,
             cells: [
@@ -390,9 +476,11 @@ export class FinanceExportService {
               '',
               accountName.get(c.accountId) ?? '',
               '',
-              -i.amount,
+              -left,
               c.name,
               estado,
+              '',
+              '',
             ],
           });
         }
@@ -410,6 +498,8 @@ export class FinanceExportService {
         'monto',
         'crédito',
         'estado',
+        'capital',
+        'intereses y cargos',
       ],
       ...rows.map((r) => r.cells),
     ]);
@@ -439,6 +529,7 @@ export class FinanceExportService {
       shortcuts: 0,
       credits: 0,
       installments: 0,
+      creditPayments: 0,
     };
 
     const accountMap = await this.importAccounts(userId, body.accounts, report);
@@ -908,6 +999,7 @@ export class FinanceExportService {
         );
         report.credits++;
         report.installments += financial.installments.length;
+        report.creditPayments += financial.payments.length;
         continue;
       }
       const total = installments.reduce((s, i) => s + i.amount, 0);
@@ -939,7 +1031,10 @@ export class FinanceExportService {
     }
   }
 
-  /** Un crédito con tabla desde un respaldo v3: condiciones (con su historial), cargos y cuotas, todo de una vez. */
+  /**
+   * Un crédito con tabla desde un respaldo v3 o v4: condiciones (con su historial), cargos, cuotas y pagos (con su
+   * reparto), todo de una vez. Las cuotas quedan como dicen los pagos que sí entraron.
+   */
   private async createImportedFinancial(
     userId: string,
     accountId: string,
@@ -947,6 +1042,8 @@ export class FinanceExportService {
     r: Record<string, unknown>,
     f: ImportedFinancial,
   ) {
+    const now = new Date();
+    reconcileImportedPayments(f, accountId, now);
     const visible = f.installments.filter(
       (i) => i.status !== InstallmentStatus.SKIPPED,
     );
@@ -986,13 +1083,80 @@ export class FinanceExportService {
         await tx.creditCharge.createMany({
           data: f.charges.map((c) => ({ ...c, creditId: credit.id })),
         });
+      // Ids nuevos desde ya: así cada parte de un pago apunta a su cuota.
+      const installmentIds = new Map<string, string>();
+      const withIds = f.installments.map(
+        ({ backupTermsId, backupId, backupSupersededPaymentId, ...i }) => {
+          const id = randomUUID();
+          if (backupId) installmentIds.set(backupId, id);
+          return {
+            row: {
+              ...i,
+              id,
+              creditId: credit.id,
+              termsId: backupTermsId
+                ? (termsIds.get(backupTermsId) ?? null)
+                : null,
+            },
+            backupSupersededPaymentId,
+          };
+        },
+      );
       await tx.creditInstallment.createMany({
-        data: f.installments.map(({ backupTermsId, ...i }) => ({
-          ...i,
-          creditId: credit.id,
-          termsId: backupTermsId ? (termsIds.get(backupTermsId) ?? null) : null,
-        })),
+        data: withIds.map((w) => w.row),
       });
+      const paymentIds = new Map<string, string>();
+      for (const p of f.payments) {
+        const created = await tx.creditPayment.create({
+          data: {
+            userId,
+            creditId: credit.id,
+            accountId: p.accountId ?? accountId,
+            termsId: p.backupTermsId
+              ? (termsIds.get(p.backupTermsId) ?? null)
+              : null,
+            kind: p.kind,
+            status: p.status,
+            date: p.date,
+            amount: p.amount,
+            extraAmount: p.extraAmount,
+            extraDate: p.extraDate,
+            extraStrategy: p.extraStrategy,
+            idempotencyKey: `import-${randomUUID()}`,
+            note: p.note,
+            reversedAt: p.reversedAt,
+            reversalReason: p.reversalReason,
+            ...(p.createdAt ? { createdAt: p.createdAt } : {}),
+            allocations: {
+              create: p.allocations.map((a) => ({
+                installmentId: a.backupInstallmentId
+                  ? (installmentIds.get(a.backupInstallmentId) ?? null)
+                  : null,
+                part: a.part,
+                amount: a.amount,
+              })),
+            },
+          },
+        });
+        paymentIds.set(p.backupId, created.id);
+      }
+      // Las cuotas que rehízo un pago recuerdan cuál fue.
+      const byPayment = new Map<string, string[]>();
+      for (const w of withIds) {
+        const newPayment = w.backupSupersededPaymentId
+          ? paymentIds.get(w.backupSupersededPaymentId)
+          : undefined;
+        if (!newPayment) continue;
+        byPayment.set(newPayment, [
+          ...(byPayment.get(newPayment) ?? []),
+          w.row.id,
+        ]);
+      }
+      for (const [paymentId, ids] of byPayment)
+        await tx.creditInstallment.updateMany({
+          where: { id: { in: ids } },
+          data: { supersededPaymentId: paymentId },
+        });
     });
   }
 

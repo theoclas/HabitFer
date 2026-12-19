@@ -86,6 +86,8 @@ model User {
   financeAccounts       FinanceAccount[]
   incomes               Income[]
   credits               Credit[]
+  creditPayments        CreditPayment[]
+  financeAudits         FinanceAudit[]
   financeCategories     FinanceCategory[]
   financeTransactions   FinanceTransaction[]
   financeKeywords       FinanceKeyword[]
@@ -937,6 +939,72 @@ enum InstallmentSupersededReason {
   INCLUDED_IN_BALANCE
 }
 
+/// Qué pago cambió la tabla (fase 2). Va en su propia columna y no en `supersededReason`: así una versión anterior
+/// de la API, que no conoce estos valores, puede seguir leyendo las cuotas.
+enum InstallmentSupersededCause {
+  /// Un abono a capital trajo cuotas nuevas.
+  EXTRA_PAYMENT
+  /// Se reversó un abono y volvieron las cuotas de antes.
+  PAYMENT_REVERSED
+  /// Se canceló el crédito: ya no hay cuotas por pagar.
+  PAID_OFF
+}
+
+/// Qué quiso pagar la persona.
+enum CreditPaymentKind {
+  /// La cuota: primero lo vencido y luego la próxima. Lo que sobre va a capital.
+  INSTALLMENT
+  /// Abono a capital. Primero cubre lo vencido (y lo que vence ese día); lo demás va a capital.
+  EXTRA
+  /// Cancelar todo lo que se debe.
+  PAYOFF
+}
+
+/// Qué hace un abono a capital con las cuotas que faltan.
+enum CreditExtraStrategy {
+  /// Misma cuota, menos cuotas.
+  REDUCE_TERM
+  /// Mismo plazo, cuota más baja.
+  REDUCE_INSTALLMENT
+}
+
+enum CreditPaymentStatus {
+  ACTIVE
+  /// Reversado: se queda en el historial, pero ya no cuenta en saldos ni en la deuda.
+  REVERSED
+}
+
+/// A qué se fue cada peso de un pago.
+enum CreditAllocationPart {
+  LATE_INTEREST
+  INTEREST
+  INSURANCE
+  FEES
+  PRINCIPAL
+  /// Lo que el banco cobró de más: por una cuota (mora, seguros, cargos) o al cancelar, por encima de lo calculado.
+  OTHER
+  /// No es plata: lo que el banco no cobró de una cuota (o de lo calculado para cancelar).
+  WAIVED
+}
+
+/// Por qué cambiaron las condiciones de un crédito.
+enum CreditTermsReason {
+  /// La información con que se registró o se completó.
+  INITIAL
+  REFINANCE
+  RATE_CHANGE
+  CORRECTION
+  OTHER
+}
+
+/// Lo que queda en el rastro de FerFinance (auditoría).
+enum FinanceAuditAction {
+  PAYMENT_CREATED
+  PAYMENT_EDITED
+  PAYMENT_REVERSED
+  TERMS_CHANGED
+}
+
 /// Qué es la cuenta de verdad. Las cuentas de antes de la fase 1 quedan como «General» (OTHER).
 enum FinanceAccountKind {
   SAVINGS
@@ -1001,6 +1069,8 @@ model FinanceAccount {
   credits             Credit[]
   /// Cuotas que se pagaron desde esta cuenta (cuando no fue la del crédito).
   installmentPayments CreditInstallment[]  @relation("InstallmentPaidFrom")
+  /// Pagos de créditos (fase 2) que salieron de esta cuenta.
+  creditPayments      CreditPayment[]      @relation("CreditPaymentFrom")
   transactions        FinanceTransaction[] @relation("FinanceTxAccount")
   transfersIn         FinanceTransaction[] @relation("FinanceTxToAccount")
   keywords            FinanceKeyword[]
@@ -1178,6 +1248,8 @@ model Credit {
   financialSince           DateTime?
   terms                    CreditTerms[]
   charges                  CreditCharge[]
+  /// Pagos registrados con «Registrar pago» (fase 2), con su reparto.
+  payments                 CreditPayment[]
 
   @@index([userId, accountId])
 }
@@ -1224,10 +1296,14 @@ model CreditTerms {
   /// Cronograma del banco: [{ dueDate, amount, principal?, interest?, insurance?, fees? }].
   manualRows         Json?
   note               String?                  @db.VarChar(300)
+  /// Por qué llegó esta versión (refinanciación, tasa nueva…). null en las de antes de la fase 2.
+  reason             CreditTermsReason?
   createdAt          DateTime                 @default(now())
   /// Cuándo la reemplazó una versión nueva. null = la vigente.
   supersededAt       DateTime?
   installments       CreditInstallment[]
+  /// Pagos hechos mientras regían estas condiciones (sus abonos son parte de esta tabla).
+  payments           CreditPayment[]
 
   @@unique([creditId, version])
 }
@@ -1275,26 +1351,107 @@ model CreditInstallment {
   paidAccount   FinanceAccount?   @relation("InstallmentPaidFrom", fields: [paidAccountId], references: [id], onDelete: SetNull)
 
   /// Número de la cuota en su tabla (créditos con información financiera).
-  seq              Int?
+  seq                 Int?
   /// Las condiciones que la generaron.
-  termsId          String?
-  terms            CreditTerms?                 @relation(fields: [termsId], references: [id], onDelete: SetNull)
+  termsId             String?
+  terms               CreditTerms?                 @relation(fields: [termsId], references: [id], onDelete: SetNull)
   /// Partes de la cuota. La suma es `amount`.
-  principalPart    Decimal?                     @db.Decimal(14, 2)
-  interestPart     Decimal?                     @db.Decimal(14, 2)
-  insurancePart    Decimal?                     @db.Decimal(14, 2)
-  feesPart         Decimal?                     @db.Decimal(14, 2)
-  lateInterestPart Decimal?                     @db.Decimal(14, 2)
+  principalPart       Decimal?                     @db.Decimal(14, 2)
+  interestPart        Decimal?                     @db.Decimal(14, 2)
+  insurancePart       Decimal?                     @db.Decimal(14, 2)
+  feesPart            Decimal?                     @db.Decimal(14, 2)
+  lateInterestPart    Decimal?                     @db.Decimal(14, 2)
   /// Capital antes y después de esta cuota.
-  openingBalance   Decimal?                     @db.Decimal(14, 2)
-  closingBalance   Decimal?                     @db.Decimal(14, 2)
+  openingBalance      Decimal?                     @db.Decimal(14, 2)
+  closingBalance      Decimal?                     @db.Decimal(14, 2)
   /// Cuándo y por qué se reemplazó (queda como SKIPPED; nunca se borra).
-  supersededAt     DateTime?
-  supersededReason InstallmentSupersededReason?
+  supersededAt        DateTime?
+  supersededReason    InstallmentSupersededReason?
+  /// Qué pago la reemplazó (fase 2): un abono, la reversión de un abono o la cancelación del crédito.
+  supersededCause     InstallmentSupersededCause?
+  supersededPaymentId String?                      @db.VarChar(30)
+
+  /// true = se pagó con «Registrar pago»: la plata se cuenta en CreditPayment y no aquí, para no restarla dos
+  /// veces. Los campos paid* se llenan igual (día, valor y cuenta del pago que la completó), solo para mostrarlos.
+  paidByPayments Boolean                   @default(false)
+  /// Lo que ya cubrieron los pagos activos (una cuota puede pagarse en partes).
+  coveredAmount  Decimal                   @default(0) @db.Decimal(14, 2)
+  allocations    CreditPaymentAllocation[]
 
   @@index([creditId, dueDate])
   @@index([paidAccountId])
   @@index([termsId])
+}
+
+/// Un pago de verdad a un crédito con tasa: sale de una cuenta un día y se reparte entre las cuotas (mora,
+/// intereses, seguros, cargos y capital) y, si sobra, un abono a capital. Cada pago se cuenta una sola vez en los
+/// saldos. Nunca se borra: si fue un error se reversa y queda en el historial.
+model CreditPayment {
+  id             String                    @id @default(cuid())
+  userId         String
+  user           User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  creditId       String
+  credit         Credit                    @relation(fields: [creditId], references: [id], onDelete: Cascade)
+  /// De dónde salió la plata.
+  accountId      String
+  account        FinanceAccount            @relation("CreditPaymentFrom", fields: [accountId], references: [id], onDelete: Cascade)
+  /// Las condiciones vigentes al pagar.
+  termsId        String?
+  terms          CreditTerms?              @relation(fields: [termsId], references: [id], onDelete: SetNull)
+  kind           CreditPaymentKind
+  /// Día en que salió la plata.
+  date           DateTime                  @db.Date
+  amount         Decimal                   @db.Decimal(14, 2)
+  /// Lo que se fue como abono a capital por fuera de las cuotas, desde qué día cuenta en la tabla y qué hizo con
+  /// las cuotas. Con esto se vuelve a armar la tabla igual.
+  extraAmount    Decimal                   @default(0) @db.Decimal(14, 2)
+  extraDate      DateTime?                 @db.Date
+  extraStrategy  CreditExtraStrategy?
+  status         CreditPaymentStatus       @default(ACTIVE)
+  /// La pone la web al abrir el formulario: el mismo pago enviado dos veces (doble clic, red) se guarda una vez.
+  idempotencyKey String                    @db.VarChar(64)
+  note           String?                   @db.VarChar(300)
+  reversedAt     DateTime?
+  reversalReason String?                   @db.VarChar(300)
+  createdAt      DateTime                  @default(now())
+  updatedAt      DateTime                  @updatedAt
+  allocations    CreditPaymentAllocation[]
+
+  @@unique([userId, idempotencyKey])
+  @@index([creditId, status, date])
+  @@index([accountId, date])
+  @@index([termsId])
+}
+
+/// A qué se fue cada parte de un pago. `installmentId` null = el abono a capital (o lo pagado de más al cancelar).
+model CreditPaymentAllocation {
+  id            String               @id @default(cuid())
+  paymentId     String
+  payment       CreditPayment        @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  installmentId String?
+  installment   CreditInstallment?   @relation(fields: [installmentId], references: [id], onDelete: SetNull)
+  part          CreditAllocationPart
+  amount        Decimal              @db.Decimal(14, 2)
+
+  @@index([paymentId])
+  @@index([installmentId])
+}
+
+/// Rastro de lo que cambia la plata o la deuda de un crédito: pagos, reversiones, cambios de un pago y de
+/// condiciones. Solo se agrega; nunca se edita.
+model FinanceAudit {
+  id        String             @id @default(cuid())
+  userId    String
+  user      User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  creditId  String?            @db.VarChar(30)
+  paymentId String?            @db.VarChar(30)
+  action    FinanceAuditAction
+  /// Antes y después, en pesos y fechas. Nunca números de tarjetas ni claves.
+  detail    Json?
+  createdAt DateTime           @default(now())
+
+  @@index([userId, createdAt])
+  @@index([creditId, createdAt])
 }
 
 /**
@@ -1811,8 +1968,8 @@ model FitWorkout {
 
 /// Ajustes de FerFit.
 model FitSettings {
-  userId         String   @id
-  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId            String   @id
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// Días a la semana para cumplir la meta (la racha cuenta semanas cumplidas).
   weeklyGoalDays    Int      @default(3)
   /// La meta se mide por días («days») o por minutos («minutes»).
