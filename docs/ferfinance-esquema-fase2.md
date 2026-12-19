@@ -26,6 +26,9 @@ Los créditos, cuotas y pagos que ya existen no cambian.
 Generado con `prisma migrate diff --from-schema-datamodel <esquema de la fase 1> --to-schema-datamodel prisma/schema.prisma --script`.
 Solo trae `ALTER TABLE … ADD COLUMN`, `CREATE TABLE` y `ADD CONSTRAINT … FOREIGN KEY`.
 
+Contra la base de producción (`--from-url`, 19 dic 2026, antes de desplegar) dio el mismo contenido. Solo cambió el
+orden de los dos `ALTER TABLE … ADD COLUMN`.
+
 ```sql
 -- AlterTable
 ALTER TABLE `CreditTerms` ADD COLUMN `reason` ENUM('INITIAL', 'REFINANCE', 'RATE_CHANGE', 'CORRECTION', 'OTHER') NULL;
@@ -133,6 +136,16 @@ fase 1 sigue leyendo y escribiendo sin tocarlas. Esto es lo que vería:
 - Las cuotas que reemplazó un abono salen en la lista de cuotas reemplazadas, junto a las de un cambio de condiciones.
 
 Esto no se probó corriendo el código de la fase 1 sobre la base nueva: sale de cómo guarda los datos la fase 2.
+
+Las imágenes de la fase 1 quedaron en el servidor con nombre, así que no hay que reconstruir. En `~/apps/HabitFer`:
+
+1. Respaldar `api/.env.prod` (una copia con la fecha en el nombre) y agregarle a `api/.env.prod` la línea
+   `PRISMA_DB_PUSH=false`.
+2. Volver a apuntar las imágenes: `docker tag habitfer-api:2c08708 habitfer-api:latest` y
+   `docker tag habitfer-web:2c08708 habitfer-web:latest`.
+3. Encenderlas: `docker compose -f docker-compose.prod.yml up -d --no-deps api web`.
+
+Al regresar a la fase 2, quitar `PRISMA_DB_PUSH=false` y construir de nuevo.
 
 No despliegues la versión anterior con `PRISMA_DB_PUSH=true`: `db push` querría borrar las tablas y columnas nuevas,
 se negaría (no lleva `--accept-data-loss`) y la API no arrancaría. Nunca se debe usar `--accept-data-loss` en

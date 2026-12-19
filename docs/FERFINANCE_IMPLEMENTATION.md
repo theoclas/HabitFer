@@ -13,7 +13,7 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
 | Fase | Qué trae | Estado |
 |---|---|---|
 | 1 | Motor financiero y créditos con intereses | En producción desde el 18 dic 2026 (2c08708) |
-| 2 | Pagos de verdad: pagos con reparto, abonos reales, reversar, refinanciar | Lista en la rama `ferfinance` (19 dic 2026); espera el «sí» para desplegar |
+| 2 | Pagos de verdad: pagos con reparto, abonos reales, reversar, refinanciar | En producción desde el 19 dic 2026 (2e65759) |
 | 3 | Tarjetas, varias monedas, planes de pago y lo recurrente (quincenas) | Espera su «arranca» |
 | 4 | Planear: proyección, escenarios, salud financiera, estrategias, objetivos, deslizador de «Tu camino sin deudas» | Espera su «arranca» |
 | 5 | Pulir: gráficas, Excel y PDF, alertas, «¿Puedo permitirme esta compra?», rendimiento, informe final | Espera su «arranca» |
@@ -291,12 +291,34 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
   - El respaldo con `mysqldump` se hace con el usuario de la app (`MYSQL_USER` del contenedor `db`): la clave de
     `root` que guarda el contenedor ya no sirve.
 
+## Despliegue de la fase 2 (19 dic 2026)
+
+- Entró solo esta fase. El servidor estaba en 2c08708; `main` traía además 31b6f39, que solo cambia documentos.
+- Diff en seco contra producción con el mismo contenido que el local: 5 `ADD COLUMN`, 3 `CREATE TABLE` y 7 llaves
+  foráneas, ninguna sentencia peligrosa. Solo cambió el orden de dos `ALTER TABLE`.
+- Respaldo justo antes de encender, en `~/backups/` del servidor (`habitfer-antes-ff-creditos-f2-*.sql`).
+- Antes de construir, las imágenes que corrían quedaron con nombre: `habitfer-api:2c08708` y `habitfer-web:2c08708`.
+  Sirven para volver atrás sin reconstruir (ver [`ferfinance-esquema-fase2.md`](ferfinance-esquema-fase2.md)).
+- La API aplicó el esquema al arrancar, en menos de un segundo, sin reinicios ni errores.
+- Datos:
+  - Los conteos de créditos, cuotas, cuentas, movimientos y usuarios dieron igual antes y después.
+  - Las huellas también dieron igual. Son un MD5 de todas las columnas de antes de las tablas de créditos, condiciones,
+    cargos, cuotas, cuentas y movimientos: los datos que ya había quedaron idénticos, sin mostrar ninguno.
+  - Las tablas nuevas quedaron vacías y las columnas nuevas con su valor por defecto. Todos los créditos siguen en
+    modo `SIMPLE`.
+- Desde afuera:
+  - Sin sesión, las rutas de pagos pasaron de 404 (no existían) a 401 (existen y piden sesión).
+  - Las páginas de HabitFer y los otros proyectos responden.
+  - La web publicada trae las pantallas nuevas.
+
 ## Cómo desplegar (cada fase, con el «sí» de la persona)
 
 1. Revisar qué más trae `main` desde el último despliegue.
 2. Fusionar `ferfinance` en `main`.
-3. Respaldo de la base de producción antes de arrancar la API nueva.
+3. Antes de construir, dar nombre a las imágenes que corren (`docker tag <imagen> habitfer-api:<commit>`, igual la
+   web), para volver atrás sin reconstruir.
 4. Diff en seco del esquema contra producción: solo `ADD COLUMN`, `CREATE TABLE`, `CREATE INDEX` y
-   `ADD FOREIGN KEY`, sin `DROP`.
-5. Desplegar (la API aplica el esquema con `prisma db push`, sin `--accept-data-loss`) y verificar en producción
-   que los créditos de antes se ven igual.
+   `ADD FOREIGN KEY`, sin `DROP`. Compararlo con el diff local.
+5. Conteos y huellas de las tablas de FerFinance, y respaldo de la base justo antes de arrancar la API nueva.
+6. Desplegar (la API aplica el esquema con `prisma db push`, sin `--accept-data-loss`) y verificar en producción que
+   los conteos y las huellas dan igual y que los créditos de antes se ven igual.
