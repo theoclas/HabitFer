@@ -71,30 +71,70 @@ export function validateCharges(charges: ChargeSpec[]): void {
   charges.forEach((c, k) => {
     const label = `El cargo «${c.name || k + 1}»`;
     if (!(CHARGE_TYPES as readonly string[]).includes(c.type))
-      throw new EngineError('INVALID_INPUT', `${label} tiene un tipo no válido.`, `charges.${k}.type`);
+      throw new EngineError(
+        'INVALID_INPUT',
+        `${label} tiene un tipo no válido.`,
+        `charges.${k}.type`,
+      );
     if (!(CHARGE_CALCS as readonly string[]).includes(c.calc))
-      throw new EngineError('INVALID_INPUT', `${label} tiene un cálculo no válido.`, `charges.${k}.calc`);
+      throw new EngineError(
+        'INVALID_INPUT',
+        `${label} tiene un cálculo no válido.`,
+        `charges.${k}.calc`,
+      );
     if (!(CHARGE_FREQUENCIES as readonly string[]).includes(c.frequency))
-      throw new EngineError('INVALID_INPUT', `${label} tiene una periodicidad no válida.`, `charges.${k}.frequency`);
+      throw new EngineError(
+        'INVALID_INPUT',
+        `${label} tiene una periodicidad no válida.`,
+        `charges.${k}.frequency`,
+      );
     let v: Dec;
     try {
       v = dec(c.value);
     } catch {
-      throw new EngineError('INVALID_INPUT', `${label} debe tener un valor numérico.`, `charges.${k}.value`);
+      throw new EngineError(
+        'INVALID_INPUT',
+        `${label} debe tener un valor numérico.`,
+        `charges.${k}.value`,
+      );
     }
     if (v.isNegative())
-      throw new EngineError('INVALID_INPUT', `${label} no puede ser negativo.`, `charges.${k}.value`);
+      throw new EngineError(
+        'INVALID_INPUT',
+        `${label} no puede ser negativo.`,
+        `charges.${k}.value`,
+      );
     if (c.calc !== 'FIXED' && v.gt(HUNDRED))
-      throw new EngineError('INVALID_INPUT', `${label} no puede ser más del 100 %.`, `charges.${k}.value`);
+      throw new EngineError(
+        'INVALID_INPUT',
+        `${label} no puede ser más del 100 %.`,
+        `charges.${k}.value`,
+      );
     if (c.startDate && !isDateKey(c.startDate))
-      throw new EngineError('INVALID_DATE', `${label}: la fecha de inicio no es válida.`, `charges.${k}.startDate`);
+      throw new EngineError(
+        'INVALID_DATE',
+        `${label}: la fecha de inicio no es válida.`,
+        `charges.${k}.startDate`,
+      );
     if (c.endDate && !isDateKey(c.endDate))
-      throw new EngineError('INVALID_DATE', `${label}: la fecha final no es válida.`, `charges.${k}.endDate`);
+      throw new EngineError(
+        'INVALID_DATE',
+        `${label}: la fecha final no es válida.`,
+        `charges.${k}.endDate`,
+      );
     if (c.startDate && c.endDate && c.endDate < c.startDate)
-      throw new EngineError('DATE_ORDER', `${label}: la fecha final va antes de la de inicio.`, `charges.${k}.endDate`);
+      throw new EngineError(
+        'DATE_ORDER',
+        `${label}: la fecha final va antes de la de inicio.`,
+        `charges.${k}.endDate`,
+      );
     const acc = decOrNull(c.accrued ?? null);
     if (acc && acc.isNegative())
-      throw new EngineError('INVALID_INPUT', `${label}: lo causado no puede ser negativo.`, `charges.${k}.accrued`);
+      throw new EngineError(
+        'INVALID_INPUT',
+        `${label}: lo causado no puede ser negativo.`,
+        `charges.${k}.accrued`,
+      );
   });
 }
 
@@ -133,7 +173,8 @@ export class ChargeSchedule {
       const c = item.spec;
       let regular = ZERO;
       const inRange =
-        (!c.startDate || due >= c.startDate) && (!c.endDate || due <= c.endDate);
+        (!c.startDate || due >= c.startDate) &&
+        (!c.endDate || due <= c.endDate);
       if (inRange) {
         if (item.firstK === null) item.firstK = k;
         const sinceFirst = k - item.firstK;
@@ -180,13 +221,21 @@ export class ChargeSchedule {
   }
 
   /** Suma de los cargos que se cobran en todas las cuotas: fijos (o % del original) y % del saldo. */
-  regularStructure(): { fixedIncluded: Dec; pctBalanceIncluded: Dec; ignored: number } {
+  regularStructure(): {
+    fixedIncluded: Dec;
+    pctBalanceIncluded: Dec;
+    ignored: number;
+  } {
     let fixedIncluded = ZERO;
     let pctBalanceIncluded = ZERO;
     let ignored = 0;
     for (const item of this.items) {
       if (!item.spec.included) continue;
-      if (item.spec.frequency !== 'EVERY_PERIOD' || item.spec.startDate || item.spec.endDate) {
+      if (
+        item.spec.frequency !== 'EVERY_PERIOD' ||
+        item.spec.startDate ||
+        item.spec.endDate
+      ) {
         ignored++;
         continue;
       }

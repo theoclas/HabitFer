@@ -72,9 +72,9 @@ function metrics(
     ? dec(extraRow.insurance).plus(extraRow.fees).plus(extraRow.lateInterest)
     : ZERO;
   const interest = sumDec(fut.map((r) => dec(r.interest))).plus(extraInterest);
-  const charges = sumDec(fut.map((r) => dec(r.insurance).plus(r.fees).plus(r.lateInterest))).plus(
-    extraCharges,
-  );
+  const charges = sumDec(
+    fut.map((r) => dec(r.insurance).plus(r.fees).plus(r.lateInterest)),
+  ).plus(extraCharges);
   const principal = extraRow
     ? dec(extraRow.closingBalance)
     : paid.length
@@ -104,10 +104,18 @@ export function compareExtraPayment(
   amountLike: DecLike,
 ): ExtraComparison {
   if (!isDateKey(date))
-    throw new EngineError('INVALID_DATE', 'La fecha del abono no es válida.', 'date');
+    throw new EngineError(
+      'INVALID_DATE',
+      'La fecha del abono no es válida.',
+      'date',
+    );
   const amount = cents(amountLike);
   if (amount.lte(0))
-    throw new EngineError('INVALID_INPUT', 'El abono debe ser mayor que cero.', 'amount');
+    throw new EngineError(
+      'INVALID_INPUT',
+      'El abono debe ser mayor que cero.',
+      'amount',
+    );
 
   let spec: LoanSpec = { ...loan, extraPayments: [] };
   const extraAssumptions: string[] = [];
@@ -130,7 +138,9 @@ export function compareExtraPayment(
       ...loan,
       system: 'CUSTOM',
       manualRows: undefined,
-      rate: probe.rate ? { percent: dec(probe.rate.ea).times(100), kind: 'EA' } : null,
+      rate: probe.rate
+        ? { percent: dec(probe.rate.ea).times(100), kind: 'EA' }
+        : null,
       dayCount: probe.rate && !loan.rate ? 'ACT_365' : loan.dayCount,
       customPayments: base.rows
         .filter((r) => r.kind === 'INSTALLMENT')
@@ -144,7 +154,9 @@ export function compareExtraPayment(
   }
   const before = buildSchedule(spec);
   if (before.rows.some((r) => r.kind === 'INSTALLMENT' && r.date === date))
-    extraAssumptions.push('Ese día también vence una cuota: el abono se aplica después de pagarla.');
+    extraAssumptions.push(
+      'Ese día también vence una cuota: el abono se aplica después de pagarla.',
+    );
   const last = before.rows[before.rows.length - 1];
   if (!last || date >= last.date)
     throw new EngineError(
@@ -162,21 +174,34 @@ export function compareExtraPayment(
   const coversPayoff = amount.gte(payoffAmount);
 
   // Si el abono cae el día de una cuota o el día en que arranca el crédito, la cuota siguiente ya refleja el abono.
-  const onDueDate = before.rows.some((r) => r.kind === 'INSTALLMENT' && r.date === date);
-  const loanStart = spec.startDate ?? dueDateAt(spec.firstDueDate, -1, spec.periodMonths ?? 1);
+  const onDueDate = before.rows.some(
+    (r) => r.kind === 'INSTALLMENT' && r.date === date,
+  );
+  const loanStart =
+    spec.startDate ?? dueDateAt(spec.firstDueDate, -1, spec.periodMonths ?? 1);
   const nextIndex = onDueDate || date === loanStart ? 0 : 1;
   const mBefore = metrics(before, date, nextIndex);
-  const scenario = (mode: 'REDUCE_TERM' | 'REDUCE_INSTALLMENT'): ExtraScenario => {
+  const scenario = (
+    mode: 'REDUCE_TERM' | 'REDUCE_INSTALLMENT',
+  ): ExtraScenario => {
     const s = buildSchedule({
       ...spec,
-      extraPayments: [{ date, amount: coversPayoff ? payoffAmount : amount, mode }],
+      extraPayments: [
+        { date, amount: coversPayoff ? payoffAmount : amount, mode },
+      ],
     });
     const m = metrics(s, date, nextIndex);
     const saved = mBefore.costs.minus(m.costs);
     const relief = dec(mBefore.nextInstallment).minus(m.nextInstallment);
-    const installmentsSaved = mBefore.remainingInstallments - m.remainingInstallments;
-    const futBefore = before.rows.filter((r) => r.kind === 'INSTALLMENT' && r.date > date);
-    const freeFrom = installmentsSaved > 0 ? (futBefore[m.remainingInstallments]?.date ?? null) : null;
+    const installmentsSaved =
+      mBefore.remainingInstallments - m.remainingInstallments;
+    const futBefore = before.rows.filter(
+      (r) => r.kind === 'INSTALLMENT' && r.date > date,
+    );
+    const freeFrom =
+      installmentsSaved > 0
+        ? (futBefore[m.remainingInstallments]?.date ?? null)
+        : null;
     return {
       principalOutstanding: m.principalOutstanding,
       nextInstallment: m.nextInstallment,
@@ -194,11 +219,15 @@ export function compareExtraPayment(
   };
 
   const supportsReduceInstallment =
-    (spec.system === 'FRENCH' || spec.system === 'ZERO_INTEREST' || spec.system === 'GERMAN') &&
+    (spec.system === 'FRENCH' ||
+      spec.system === 'ZERO_INTEREST' ||
+      spec.system === 'GERMAN') &&
     !!spec.periods;
   const reduceTerm = coversPayoff ? null : scenario('REDUCE_TERM');
   const reduceInstallment =
-    coversPayoff || !supportsReduceInstallment ? null : scenario('REDUCE_INSTALLMENT');
+    coversPayoff || !supportsReduceInstallment
+      ? null
+      : scenario('REDUCE_INSTALLMENT');
   const payoffScenario = scenario('REDUCE_TERM');
 
   const assumptions = [

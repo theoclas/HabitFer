@@ -10,7 +10,12 @@ export const NEVER_AMORTIZES_TEXT =
  * Sin redondear: quien la use decide cómo redondearla.
  */
 export function annuityPayment(principal: Dec, i: Dec, n: number): Dec {
-  if (n < 1) throw new EngineError('INVALID_INPUT', 'Debe haber al menos una cuota.', 'periods');
+  if (n < 1)
+    throw new EngineError(
+      'INVALID_INPUT',
+      'Debe haber al menos una cuota.',
+      'periods',
+    );
   if (i.isZero()) return principal.div(n);
   const f = ONE.plus(i).pow(n);
   return principal.times(i).times(f).div(f.minus(ONE));
@@ -18,7 +23,12 @@ export function annuityPayment(principal: Dec, i: Dec, n: number): Dec {
 
 /** Capital que se paga con `n` cuotas de `C`: P = C · (1 − (1+i)^−n) / i. Con tasa 0, C · n. */
 export function annuityPrincipal(payment: Dec, i: Dec, n: number): Dec {
-  if (n < 1) throw new EngineError('INVALID_INPUT', 'Debe haber al menos una cuota.', 'periods');
+  if (n < 1)
+    throw new EngineError(
+      'INVALID_INPUT',
+      'Debe haber al menos una cuota.',
+      'periods',
+    );
   if (i.isZero()) return payment.times(n);
   return payment.times(ONE.minus(ONE.plus(i).pow(-n))).div(i);
 }
@@ -29,11 +39,19 @@ export function annuityPrincipal(payment: Dec, i: Dec, n: number): Dec {
  */
 export function annuityPeriods(principal: Dec, i: Dec, payment: Dec): Dec {
   if (payment.lte(0))
-    throw new EngineError('INVALID_INPUT', 'La cuota debe ser mayor que cero.', 'installment');
+    throw new EngineError(
+      'INVALID_INPUT',
+      'La cuota debe ser mayor que cero.',
+      'installment',
+    );
   if (i.isZero()) return principal.div(payment);
   const interest = principal.times(i);
   if (payment.lte(interest))
-    throw new EngineError('NEVER_AMORTIZES', NEVER_AMORTIZES_TEXT, 'installment');
+    throw new EngineError(
+      'NEVER_AMORTIZES',
+      NEVER_AMORTIZES_TEXT,
+      'installment',
+    );
   return ONE.minus(interest.div(payment)).ln().neg().div(ONE.plus(i).ln());
 }
 
@@ -42,4 +60,3 @@ export function ceilPeriods(n: Dec): number {
   const rounded = n.toDecimalPlaces(9);
   return rounded.ceil().toNumber();
 }
-

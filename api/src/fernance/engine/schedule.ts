@@ -89,9 +89,18 @@ function money(
   try {
     v = decOrNull(value ?? null);
   } catch {
-    throw new EngineError('INVALID_INPUT', `${label} debe ser un número.`, field);
+    throw new EngineError(
+      'INVALID_INPUT',
+      `${label} debe ser un número.`,
+      field,
+    );
   }
-  if (v === null) throw new EngineError('MISSING_DATA', `Falta ${label.toLowerCase()}.`, field);
+  if (v === null)
+    throw new EngineError(
+      'MISSING_DATA',
+      `Falta ${label.toLowerCase()}.`,
+      field,
+    );
   if (!v.isFinite() || v.isNegative() || (!allowZero && v.isZero()))
     throw new EngineError(
       'INVALID_INPUT',
@@ -99,11 +108,19 @@ function money(
       field,
     );
   if (v.gt(MAX_MONEY))
-    throw new EngineError('INVALID_INPUT', `${label} es demasiado grande.`, field);
+    throw new EngineError(
+      'INVALID_INPUT',
+      `${label} es demasiado grande.`,
+      field,
+    );
   return cents(v);
 }
 
-function optionalMoney(value: DecLike | null | undefined, field: string, label: string): Dec {
+function optionalMoney(
+  value: DecLike | null | undefined,
+  field: string,
+  label: string,
+): Dec {
   if (value === null || value === undefined || value === '') return ZERO;
   return money(value, field, label, { allowZero: true });
 }
@@ -111,7 +128,11 @@ function optionalMoney(value: DecLike | null | undefined, field: string, label: 
 /** Valida y normaliza todo lo que entra. Lanza `EngineError` con un mensaje en español si algo no sirve. */
 export function prepareLoan(spec: LoanSpec): PreparedLoan {
   if (!(AMORTIZATION_SYSTEMS as readonly string[]).includes(spec.system))
-    throw new EngineError('INVALID_INPUT', 'El sistema de amortización no es válido.', 'system');
+    throw new EngineError(
+      'INVALID_INPUT',
+      'El sistema de amortización no es válido.',
+      'system',
+    );
   const periodMonths = spec.periodMonths ?? 1;
   if (!(PERIOD_MONTHS as readonly number[]).includes(periodMonths))
     throw new EngineError(
@@ -121,16 +142,28 @@ export function prepareLoan(spec: LoanSpec): PreparedLoan {
     );
   const dayCount = spec.dayCount ?? 'MONTHLY_UNIFORM';
   if (!(DAY_COUNTS as readonly string[]).includes(dayCount))
-    throw new EngineError('INVALID_INPUT', 'La convención de días no es válida.', 'dayCount');
+    throw new EngineError(
+      'INVALID_INPUT',
+      'La convención de días no es válida.',
+      'dayCount',
+    );
   if (!isDateKey(spec.firstDueDate))
-    throw new EngineError('INVALID_DATE', 'La fecha de la primera cuota no es válida.', 'firstDueDate');
+    throw new EngineError(
+      'INVALID_DATE',
+      'La fecha de la primera cuota no es válida.',
+      'firstDueDate',
+    );
   const firstDue = spec.firstDueDate;
   const assumedStart = dueDateAt(firstDue, -1, periodMonths);
   let start = assumedStart;
   let startAssumed = true;
   if (spec.startDate) {
     if (!isDateKey(spec.startDate))
-      throw new EngineError('INVALID_DATE', 'La fecha de inicio no es válida.', 'startDate');
+      throw new EngineError(
+        'INVALID_DATE',
+        'La fecha de inicio no es válida.',
+        'startDate',
+      );
     if (spec.startDate >= firstDue)
       throw new EngineError(
         'DATE_ORDER',
@@ -144,13 +177,23 @@ export function prepareLoan(spec: LoanSpec): PreparedLoan {
   let periods: number | null = null;
   if (spec.periods !== null && spec.periods !== undefined) {
     if (!Number.isInteger(spec.periods) || spec.periods < 1)
-      throw new EngineError('INVALID_INPUT', 'El número de cuotas debe ser un entero de 1 o más.', 'periods');
+      throw new EngineError(
+        'INVALID_INPUT',
+        'El número de cuotas debe ser un entero de 1 o más.',
+        'periods',
+      );
     if (spec.periods > MAX_PERIODS)
-      throw new EngineError('TOO_MANY_PERIODS', `El máximo es ${MAX_PERIODS} cuotas.`, 'periods');
+      throw new EngineError(
+        'TOO_MANY_PERIODS',
+        `El máximo es ${MAX_PERIODS} cuotas.`,
+        'periods',
+      );
     periods = spec.periods;
   }
   const installment =
-    spec.installment === null || spec.installment === undefined || spec.installment === ''
+    spec.installment === null ||
+    spec.installment === undefined ||
+    spec.installment === ''
       ? null
       : money(spec.installment, 'installment', 'La cuota');
   let rate: Rate | null = null;
@@ -167,30 +210,59 @@ export function prepareLoan(spec: LoanSpec): PreparedLoan {
     case 'GERMAN':
     case 'AMERICAN':
       if (!periods)
-        throw new EngineError('MISSING_DATA', 'Falta el número de cuotas.', 'periods');
+        throw new EngineError(
+          'MISSING_DATA',
+          'Falta el número de cuotas.',
+          'periods',
+        );
       break;
     case 'FRENCH':
     case 'ZERO_INTEREST':
       if (!periods && !installment)
-        throw new EngineError('MISSING_DATA', 'Falta el número de cuotas o el valor de la cuota.', 'periods');
+        throw new EngineError(
+          'MISSING_DATA',
+          'Falta el número de cuotas o el valor de la cuota.',
+          'periods',
+        );
       break;
     case 'CUSTOM':
       if (!spec.customPayments?.length && !spec.customDefault)
-        throw new EngineError('MISSING_DATA', 'Escribe cuánto vas a pagar en cada fecha.', 'customPayments');
+        throw new EngineError(
+          'MISSING_DATA',
+          'Escribe cuánto vas a pagar en cada fecha.',
+          'customPayments',
+        );
       break;
     case 'MANUAL':
       if (!spec.manualRows?.length)
-        throw new EngineError('MISSING_DATA', 'Escribe las cuotas del cronograma del banco.', 'manualRows');
+        throw new EngineError(
+          'MISSING_DATA',
+          'Escribe las cuotas del cronograma del banco.',
+          'manualRows',
+        );
       if (spec.manualRows.length > MAX_PERIODS)
-        throw new EngineError('TOO_MANY_PERIODS', `El máximo es ${MAX_PERIODS} cuotas.`, 'manualRows');
+        throw new EngineError(
+          'TOO_MANY_PERIODS',
+          `El máximo es ${MAX_PERIODS} cuotas.`,
+          'manualRows',
+        );
       break;
   }
 
   const custom = new Map<DateKey, Dec>();
   for (const [k, c] of (spec.customPayments ?? []).entries()) {
     if (!isDateKey(c.dueDate))
-      throw new EngineError('INVALID_DATE', `La fecha del pago ${k + 1} no es válida.`, `customPayments.${k}.dueDate`);
-    custom.set(c.dueDate, money(c.amount, `customPayments.${k}.amount`, `El pago ${k + 1}`, { allowZero: true }));
+      throw new EngineError(
+        'INVALID_DATE',
+        `La fecha del pago ${k + 1} no es válida.`,
+        `customPayments.${k}.dueDate`,
+      );
+    custom.set(
+      c.dueDate,
+      money(c.amount, `customPayments.${k}.amount`, `El pago ${k + 1}`, {
+        allowZero: true,
+      }),
+    );
   }
   if (custom.size) {
     const onGrid = new Set<DateKey>();
@@ -221,7 +293,11 @@ export function prepareLoan(spec: LoanSpec): PreparedLoan {
   const extras = (spec.extraPayments ?? [])
     .map((e, k) => {
       if (!isDateKey(e.date))
-        throw new EngineError('INVALID_DATE', 'La fecha del abono no es válida.', `extraPayments.${k}.date`);
+        throw new EngineError(
+          'INVALID_DATE',
+          'La fecha del abono no es válida.',
+          `extraPayments.${k}.date`,
+        );
       if (e.date < start)
         throw new EngineError(
           'DATE_ORDER',
@@ -230,8 +306,16 @@ export function prepareLoan(spec: LoanSpec): PreparedLoan {
         );
       const mode = e.mode ?? 'REDUCE_TERM';
       if (!(EXTRA_MODES as readonly string[]).includes(mode))
-        throw new EngineError('INVALID_INPUT', 'El tipo de abono no es válido.', `extraPayments.${k}.mode`);
-      return { date: e.date, amount: money(e.amount, `extraPayments.${k}.amount`, 'El abono'), mode };
+        throw new EngineError(
+          'INVALID_INPUT',
+          'El tipo de abono no es válido.',
+          `extraPayments.${k}.mode`,
+        );
+      return {
+        date: e.date,
+        amount: money(e.amount, `extraPayments.${k}.amount`, 'El abono'),
+        mode,
+      };
     })
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 
@@ -250,23 +334,42 @@ export function prepareLoan(spec: LoanSpec): PreparedLoan {
     original,
     charges: spec.charges ?? [],
     accrued: {
-      interest: optionalMoney(spec.accrued?.interest, 'accrued.interest', 'Los intereses causados'),
-      late: optionalMoney(spec.accrued?.late, 'accrued.late', 'Los intereses de mora'),
-      other: optionalMoney(spec.accrued?.other, 'accrued.other', 'Los otros cargos causados'),
+      interest: optionalMoney(
+        spec.accrued?.interest,
+        'accrued.interest',
+        'Los intereses causados',
+      ),
+      late: optionalMoney(
+        spec.accrued?.late,
+        'accrued.late',
+        'Los intereses de mora',
+      ),
+      other: optionalMoney(
+        spec.accrued?.other,
+        'accrued.other',
+        'Los otros cargos causados',
+      ),
     },
     custom,
     customDefault: spec.customDefault
-      ? money(spec.customDefault, 'customDefault', 'El pago de cada periodo', { allowZero: true })
+      ? money(spec.customDefault, 'customDefault', 'El pago de cada periodo', {
+          allowZero: true,
+        })
       : ZERO,
     manualRows: spec.manualRows ?? [],
     extras,
-    order: spec.allocationOrder ? validateOrder(spec.allocationOrder) : [...DEFAULT_ALLOCATION_ORDER],
+    order: spec.allocationOrder
+      ? validateOrder(spec.allocationOrder)
+      : [...DEFAULT_ALLOCATION_ORDER],
   };
 }
 
 /** Factor de intereses entre dos fechas: (1+i)^fracción − 1, según la convención de días. */
 export function accrualFactor(
-  prep: Pick<PreparedLoan, 'i' | 'rate' | 'dayCount' | 'firstDue' | 'periodMonths'>,
+  prep: Pick<
+    PreparedLoan,
+    'i' | 'rate' | 'dayCount' | 'firstDue' | 'periodMonths'
+  >,
   from: DateKey,
   to: DateKey,
   fullPeriod = false,
@@ -282,11 +385,17 @@ export function accrualFactor(
       return ONE.plus(prep.i).pow(f).minus(ONE);
     }
     case 'ACT_365':
-      return ONE.plus(prep.rate.ea).pow(new D(daysBetween(from, to)).div(365)).minus(ONE);
+      return ONE.plus(prep.rate.ea)
+        .pow(new D(daysBetween(from, to)).div(365))
+        .minus(ONE);
     case 'ACT_360':
-      return ONE.plus(prep.rate.ea).pow(new D(daysBetween(from, to)).div(360)).minus(ONE);
+      return ONE.plus(prep.rate.ea)
+        .pow(new D(daysBetween(from, to)).div(360))
+        .minus(ONE);
     case 'D30_360':
-      return ONE.plus(prep.rate.ea).pow(new D(days30E360(from, to)).div(360)).minus(ONE);
+      return ONE.plus(prep.rate.ea)
+        .pow(new D(days30E360(from, to)).div(360))
+        .minus(ONE);
   }
 }
 
@@ -334,9 +443,13 @@ export function buildFromPrepared(prep: PreparedLoan): ScheduleResult {
 
 function commonAssumptions(prep: PreparedLoan, assumptions: string[]) {
   if (prep.rate && prep.startAssumed)
-    assumptions.push('La primera cuota cobra un periodo completo de intereses (no diste la fecha del desembolso o del saldo).');
+    assumptions.push(
+      'La primera cuota cobra un periodo completo de intereses (no diste la fecha del desembolso o del saldo).',
+    );
   if (prep.rate && prep.dayCount === 'MONTHLY_UNIFORM')
-    assumptions.push('Cada cuota cobra un periodo completo de intereses, sin contar los días del mes (periodos uniformes).');
+    assumptions.push(
+      'Cada cuota cobra un periodo completo de intereses, sin contar los días del mes (periodos uniformes).',
+    );
   if (prep.rate && prep.dayCount !== 'MONTHLY_UNIFORM')
     assumptions.push(
       `Los intereses se cuentan por días reales (${prep.dayCount === 'ACT_365' ? 'base 365' : prep.dayCount === 'ACT_360' ? 'base 360' : '30/360'}).`,
@@ -346,10 +459,16 @@ function commonAssumptions(prep: PreparedLoan, assumptions: string[]) {
       `Los intereses ya causados (${fmtMoney(prep.accrued.interest)}) hacen parte de la próxima cuota: no se suman otra vez.`,
     );
   if (prep.charges.some((c) => decOrNull(c.accrued ?? null)?.gt(0)))
-    assumptions.push('Los seguros y cargos ya causados hacen parte de la próxima cuota: no se cobran dos veces.');
+    assumptions.push(
+      'Los seguros y cargos ya causados hacen parte de la próxima cuota: no se cobran dos veces.',
+    );
   if (prep.extras.length)
-    assumptions.push('Cada abono paga primero los intereses causados hasta ese día y lo demás va a capital.');
-  assumptions.push('Los valores se redondean a centavos y la última cuota se ajusta para que el saldo cierre en cero.');
+    assumptions.push(
+      'Cada abono paga primero los intereses causados hasta ese día y lo demás va a capital.',
+    );
+  assumptions.push(
+    'Los valores se redondean a centavos y la última cuota se ajusta para que el saldo cierre en cero.',
+  );
 }
 
 function buildRegular(
@@ -358,7 +477,11 @@ function buildRegular(
   assumptions: string[],
 ): { rows: Row[]; level: Dec | null; remaining: Dec } {
   commonAssumptions(prep, assumptions);
-  const charges = new ChargeSchedule(prep.charges, prep.original, prep.periodMonths);
+  const charges = new ChargeSchedule(
+    prep.charges,
+    prep.original,
+    prep.periodMonths,
+  );
   const structure = charges.regularStructure();
   const sys = prep.system;
   const french = sys === 'FRENCH' || sys === 'ZERO_INTEREST';
@@ -373,7 +496,10 @@ function buildRegular(
       userLevel = true;
     } else {
       level = cents(annuityPayment(prep.principal, i, prep.periods!));
-      if (i.gt(0)) assumptions.push('La cuota financiera sale de la fórmula del sistema francés (cuota fija).');
+      if (i.gt(0))
+        assumptions.push(
+          'La cuota financiera sale de la fórmula del sistema francés (cuota fija).',
+        );
     }
     if (userLevel && structure.ignored > 0)
       msgs.add(
@@ -383,8 +509,9 @@ function buildRegular(
         ),
       );
   }
-  let germanPart = sys === 'GERMAN' ? cents(prep.principal.div(prep.periods!)) : ZERO;
-  let contractN = prep.periods;
+  let germanPart =
+    sys === 'GERMAN' ? cents(prep.principal.div(prep.periods!)) : ZERO;
+  const contractN = prep.periods;
 
   const rows: Row[] = [];
   let B = prep.principal;
@@ -398,14 +525,15 @@ function buildRegular(
     if (remainingN < 1 || B.lte(0)) return;
     if (french)
       level = userLevel
-        ? cents(annuityPayment(B, i.plus(structure.pctBalanceIncluded), remainingN)).plus(
-            structure.fixedIncluded,
-          )
+        ? cents(
+            annuityPayment(B, i.plus(structure.pctBalanceIncluded), remainingN),
+          ).plus(structure.fixedIncluded)
         : cents(annuityPayment(B, i, remainingN));
     else if (sys === 'GERMAN') germanPart = cents(B.div(remainingN));
   };
   let lastCustomDate: DateKey | null = null;
-  for (const d of prep.custom.keys()) if (!lastCustomDate || d > lastCustomDate) lastCustomDate = d;
+  for (const d of prep.custom.keys())
+    if (!lastCustomDate || d > lastCustomDate) lastCustomDate = d;
 
   if (carryLate.gt(0))
     msgs.add(
@@ -427,7 +555,11 @@ function buildRegular(
       );
   }
 
-  const extraRow = (date: DateKey, opening: Dec, applied: Record<AllocationBucket, Dec>): Row => {
+  const extraRow = (
+    date: DateKey,
+    opening: Dec,
+    applied: Record<AllocationBucket, Dec>,
+  ): Row => {
     const payment = sumDec(Object.values(applied));
     return {
       kind: 'EXTRA',
@@ -460,7 +592,8 @@ function buildRegular(
       break;
     }
     const due = dueDateAt(prep.firstDue, k - 1, prep.periodMonths);
-    const periodStart = k === 1 ? prep.start : dueDateAt(prep.firstDue, k - 2, prep.periodMonths);
+    const periodStart =
+      k === 1 ? prep.start : dueDateAt(prep.firstDue, k - 2, prep.periodMonths);
     let lastDate = periodStart;
     let recalcNow = false;
 
@@ -473,7 +606,12 @@ function buildRegular(
       const before = B;
       const { applied, remaining } = allocate(
         e.amount,
-        { LATE_INTEREST: carryLate, INTEREST: carryInterest, FEES: carryOther, PRINCIPAL: B },
+        {
+          LATE_INTEREST: carryLate,
+          INTEREST: carryInterest,
+          FEES: carryOther,
+          PRINCIPAL: B,
+        },
         prep.order,
       );
       carryLate = carryLate.minus(applied.LATE_INTEREST);
@@ -495,7 +633,12 @@ function buildRegular(
         if (e.date === periodStart) recalcNow = true;
         else pendingRecalc = true;
       }
-      if (B.isZero() && carryInterest.isZero() && carryLate.isZero() && carryOther.isZero()) {
+      if (
+        B.isZero() &&
+        carryInterest.isZero() &&
+        carryLate.isZero() &&
+        carryOther.isZero()
+      ) {
         done = true;
         break;
       }
@@ -515,10 +658,16 @@ function buildRegular(
     const other = carryOther;
     carryLate = ZERO;
     carryOther = ZERO;
-    const insurance = sumDec(lines.filter((l) => l.bucket === 'insurance').map((l) => l.amount));
-    const feesCharges = sumDec(lines.filter((l) => l.bucket === 'fees').map((l) => l.amount));
+    const insurance = sumDec(
+      lines.filter((l) => l.bucket === 'insurance').map((l) => l.amount),
+    );
+    const feesCharges = sumDec(
+      lines.filter((l) => l.bucket === 'fees').map((l) => l.amount),
+    );
     const fees = feesCharges.plus(other);
-    const included = sumDec(lines.filter((l) => l.included).map((l) => l.amount));
+    const included = sumDec(
+      lines.filter((l) => l.included).map((l) => l.amount),
+    );
     const isLast = contractN !== null && k >= contractN;
 
     let principal = ZERO;
@@ -569,7 +718,13 @@ function buildRegular(
       const amount = prep.custom.get(due) ?? prep.customDefault;
       const { applied, remaining } = allocate(
         amount,
-        { LATE_INTEREST: late, INTEREST: interest, INSURANCE: insurance, FEES: fees, PRINCIPAL: B },
+        {
+          LATE_INTEREST: late,
+          INTEREST: interest,
+          INSURANCE: insurance,
+          FEES: fees,
+          PRINCIPAL: B,
+        },
         prep.order,
       );
       principal = applied.PRINCIPAL;
@@ -581,7 +736,10 @@ function buildRegular(
       carryInterest = unpaid;
       carryLate = late.minus(latePaid);
       carryOther = insurance.minus(insurancePaid).plus(fees.minus(feesPaid));
-      if (amount.gt(0) && amount.lt(interest.plus(insurance).plus(fees).plus(late)))
+      if (
+        amount.gt(0) &&
+        amount.lt(interest.plus(insurance).plus(fees).plus(late))
+      )
         msgs.add(
           warning(
             'PAYMENT_BELOW_COSTS',
@@ -591,11 +749,18 @@ function buildRegular(
         );
       if (remaining.gt(0) && B.minus(principal).isZero())
         msgs.add(
-          info('EXTRA_EXCEEDS', `En la última cuota sobran ${fmtMoney(remaining)}: ya no debes nada.`),
+          info(
+            'EXTRA_EXCEEDS',
+            `En la última cuota sobran ${fmtMoney(remaining)}: ya no debes nada.`,
+          ),
         );
     }
 
-    const payment = principal.plus(interestPaid).plus(insurancePaid).plus(feesPaid).plus(latePaid);
+    const payment = principal
+      .plus(interestPaid)
+      .plus(insurancePaid)
+      .plus(feesPaid)
+      .plus(latePaid);
     const closing = B.minus(principal);
     seq++;
     rows.push({
@@ -620,9 +785,14 @@ function buildRegular(
       pendingRecalc = false;
     }
 
-    const clear = B.isZero() && carryInterest.isZero() && carryLate.isZero() && carryOther.isZero();
+    const clear =
+      B.isZero() &&
+      carryInterest.isZero() &&
+      carryLate.isZero() &&
+      carryOther.isZero();
     if (clear) done = true;
-    else if (contractN !== null && k >= contractN && sys !== 'CUSTOM') done = true;
+    else if (contractN !== null && k >= contractN && sys !== 'CUSTOM')
+      done = true;
     else if (
       sys === 'CUSTOM' &&
       prep.customDefault.isZero() &&
@@ -633,7 +803,11 @@ function buildRegular(
       // Si la cuota que diste no cubre ni los intereses de un periodo normal, la deuda nunca baja.
       const nextInterest = cents(B.times(i));
       if (level.minus(userLevel ? included : ZERO).lte(nextInterest))
-        throw new EngineError('NEVER_AMORTIZES', NEVER_AMORTIZES_TEXT, 'installment');
+        throw new EngineError(
+          'NEVER_AMORTIZES',
+          NEVER_AMORTIZES_TEXT,
+          'installment',
+        );
     }
   }
 
@@ -665,18 +839,47 @@ function buildManual(
 ): { rows: Row[]; level: null; remaining: Dec } {
   const input = [...prep.manualRows].map((r, k) => {
     if (!isDateKey(r.dueDate))
-      throw new EngineError('INVALID_DATE', `La fecha de la cuota ${k + 1} no es válida.`, `manualRows.${k}.dueDate`);
+      throw new EngineError(
+        'INVALID_DATE',
+        `La fecha de la cuota ${k + 1} no es válida.`,
+        `manualRows.${k}.dueDate`,
+      );
     return {
       date: r.dueDate,
-      amount: money(r.amount, `manualRows.${k}.amount`, `El valor de la cuota ${k + 1}`, { allowZero: true }),
-      principal: r.principal === null || r.principal === undefined || r.principal === ''
-        ? null
-        : money(r.principal, `manualRows.${k}.principal`, `El capital de la cuota ${k + 1}`, { allowZero: true }),
-      interest: r.interest === null || r.interest === undefined || r.interest === ''
-        ? null
-        : money(r.interest, `manualRows.${k}.interest`, `Los intereses de la cuota ${k + 1}`, { allowZero: true }),
-      insurance: optionalMoney(r.insurance, `manualRows.${k}.insurance`, `El seguro de la cuota ${k + 1}`),
-      fees: optionalMoney(r.fees, `manualRows.${k}.fees`, `Los cargos de la cuota ${k + 1}`),
+      amount: money(
+        r.amount,
+        `manualRows.${k}.amount`,
+        `El valor de la cuota ${k + 1}`,
+        { allowZero: true },
+      ),
+      principal:
+        r.principal === null || r.principal === undefined || r.principal === ''
+          ? null
+          : money(
+              r.principal,
+              `manualRows.${k}.principal`,
+              `El capital de la cuota ${k + 1}`,
+              { allowZero: true },
+            ),
+      interest:
+        r.interest === null || r.interest === undefined || r.interest === ''
+          ? null
+          : money(
+              r.interest,
+              `manualRows.${k}.interest`,
+              `Los intereses de la cuota ${k + 1}`,
+              { allowZero: true },
+            ),
+      insurance: optionalMoney(
+        r.insurance,
+        `manualRows.${k}.insurance`,
+        `El seguro de la cuota ${k + 1}`,
+      ),
+      fees: optionalMoney(
+        r.fees,
+        `manualRows.${k}.fees`,
+        `Los cargos de la cuota ${k + 1}`,
+      ),
     };
   });
   input.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
@@ -684,13 +887,24 @@ function buildManual(
     ? dueDateAt(input[0].date, -1, prep.periodMonths)
     : prep.start;
   if (input[0].date <= start)
-    throw new EngineError('DATE_ORDER', 'Las cuotas deben ser después de la fecha de inicio.', 'manualRows');
+    throw new EngineError(
+      'DATE_ORDER',
+      'Las cuotas deben ser después de la fecha de inicio.',
+      'manualRows',
+    );
   for (let k = 1; k < input.length; k++)
     if (input[k].date === input[k - 1].date)
-      throw new EngineError('INVALID_DATE', `Hay dos cuotas el ${longDateEs(input[k].date)}.`, 'manualRows');
+      throw new EngineError(
+        'INVALID_DATE',
+        `Hay dos cuotas el ${longDateEs(input[k].date)}.`,
+        'manualRows',
+      );
 
   const allSplit = input.every((r) => r.principal !== null);
-  let calc: Pick<PreparedLoan, 'i' | 'rate' | 'dayCount' | 'firstDue' | 'periodMonths'> = {
+  let calc: Pick<
+    PreparedLoan,
+    'i' | 'rate' | 'dayCount' | 'firstDue' | 'periodMonths'
+  > = {
     i: prep.i,
     rate: prep.rate,
     dayCount: prep.dayCount,
@@ -700,25 +914,48 @@ function buildManual(
   if (!allSplit && !prep.rate) {
     const flows = [
       { date: start, amount: prep.principal },
-      ...input.map((r) => ({ date: r.date, amount: r.amount.minus(r.insurance).minus(r.fees).neg() })),
+      ...input.map((r) => ({
+        date: r.date,
+        amount: r.amount.minus(r.insurance).minus(r.fees).neg(),
+      })),
     ];
     const res = xirr(flows);
     const rate = normalizeRate({ percent: res.root.times(100), kind: 'EA' });
-    calc = { ...calc, rate, i: periodicRate(rate, prep.periodMonths), dayCount: 'ACT_365' };
+    calc = {
+      ...calc,
+      rate,
+      i: periodicRate(rate, prep.periodMonths),
+      dayCount: 'ACT_365',
+    };
     prep.rate = rate;
     prep.i = calc.i;
-    msgs.add(info('IMPLIED_RATE', 'Tasa implícita estimada a partir de los datos ingresados.', 'rate'));
+    msgs.add(
+      info(
+        'IMPLIED_RATE',
+        'Tasa implícita estimada a partir de los datos ingresados.',
+        'rate',
+      ),
+    );
     assumptions.push(
       'Como no diste la tasa, la estimé con los pagos del cronograma y sus fechas (TIR, días reales base 365).',
     );
     if (prep.startAssumed)
-      assumptions.push('Supuse que el crédito empezó un periodo antes de la primera cuota.');
+      assumptions.push(
+        'Supuse que el crédito empezó un periodo antes de la primera cuota.',
+      );
     if (res.multipleRates)
-      msgs.add(warning('MULTIPLE_RATES', 'Los pagos cambian de sentido más de una vez: podría haber más de una tasa posible.'));
+      msgs.add(
+        warning(
+          'MULTIPLE_RATES',
+          'Los pagos cambian de sentido más de una vez: podría haber más de una tasa posible.',
+        ),
+      );
   } else if (!allSplit) {
     commonAssumptions(prep, assumptions);
   } else {
-    assumptions.push('Usé el capital y los intereses de cada cuota tal como los escribiste.');
+    assumptions.push(
+      'Usé el capital y los intereses de cada cuota tal como los escribiste.',
+    );
   }
 
   const rows: Row[] = [];
@@ -731,7 +968,9 @@ function buildManual(
     let interest: Dec;
     if (r.principal !== null) {
       principal = r.principal;
-      interest = r.interest ?? r.amount.minus(principal).minus(r.insurance).minus(r.fees);
+      interest =
+        r.interest ??
+        r.amount.minus(principal).minus(r.insurance).minus(r.fees);
       if (interest.isNegative()) interest = ZERO;
       const parts = principal.plus(interest).plus(r.insurance).plus(r.fees);
       if (parts.minus(r.amount).abs().gt('0.01'))
@@ -743,7 +982,9 @@ function buildManual(
           ),
         );
     } else {
-      interest = carry.plus(cents(B.times(accrualFactor(calc, lastDate, r.date))));
+      interest = carry.plus(
+        cents(B.times(accrualFactor(calc, lastDate, r.date))),
+      );
       principal = r.amount.minus(interest).minus(r.insurance).minus(r.fees);
       carry = ZERO;
       if (principal.isNegative()) {
@@ -866,7 +1107,9 @@ function finish(
       totalLateInterest: moneyStr(totalLate),
       totalExtra: moneyStr(sum((r) => r.payment, extras)),
       totalPaid: moneyStr(sum((r) => r.payment)),
-      totalCost: moneyStr(totalInterest.plus(totalInsurance).plus(totalFees).plus(totalLate)),
+      totalCost: moneyStr(
+        totalInterest.plus(totalInsurance).plus(totalFees).plus(totalLate),
+      ),
       paidOff: remaining.abs().lte('0.01'),
       remainingBalance: moneyStr(remaining.gt(0) ? remaining : ZERO),
     },
@@ -876,4 +1119,3 @@ function finish(
     assumptions,
   };
 }
-

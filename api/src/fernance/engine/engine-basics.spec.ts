@@ -44,14 +44,22 @@ describe('motor: tasas', () => {
   });
 
   it('nominal mes vencido: periódica = N/12', () => {
-    const r = normalizeRate({ percent: 24, kind: 'NOMINAL', compoundingPerYear: 12 });
+    const r = normalizeRate({
+      percent: 24,
+      kind: 'NOMINAL',
+      compoundingPerYear: 12,
+    });
     close(r.em, '0.02');
     close(r.ea, '0.268241794562545');
     close(r.nominalMonthly, '0.24');
   });
 
   it('nominal trimestral y anticipada', () => {
-    const t = normalizeRate({ percent: 12, kind: 'NOMINAL', compoundingPerYear: 4 });
+    const t = normalizeRate({
+      percent: 12,
+      kind: 'NOMINAL',
+      compoundingPerYear: 4,
+    });
     close(t.ea, dec('1.03').pow(4).minus(1));
     const a = normalizeRate({ percent: 2, kind: 'EM', timing: 'ANTICIPADA' });
     close(a.em, dec('0.02').div('0.98'));
@@ -64,8 +72,12 @@ describe('motor: tasas', () => {
   });
 
   it('rechaza tasas negativas o absurdas', () => {
-    expect(() => normalizeRate({ percent: -1, kind: 'EA' })).toThrow(EngineError);
-    expect(() => normalizeRate({ percent: 2000, kind: 'EA' })).toThrow(/demasiado alta/);
+    expect(() => normalizeRate({ percent: -1, kind: 'EA' })).toThrow(
+      EngineError,
+    );
+    expect(() => normalizeRate({ percent: 2000, kind: 'EA' })).toThrow(
+      /demasiado alta/,
+    );
   });
 
   it('rateFromPeriodic devuelve la misma tasa mensual', () => {
@@ -81,7 +93,9 @@ describe('motor: cuota fija, plazo y capital', () => {
   });
 
   it('con tasa 0 la cuota es P/n', () => {
-    expect(annuityPayment(dec(1_200_000), dec(0), 12).toString()).toBe('100000');
+    expect(annuityPayment(dec(1_200_000), dec(0), 12).toString()).toBe(
+      '100000',
+    );
   });
 
   it('capital y plazo son el inverso de la cuota', () => {
@@ -95,9 +109,9 @@ describe('motor: cuota fija, plazo y capital', () => {
   });
 
   it('avisa con el texto pedido si la cuota no cubre los intereses', () => {
-    expect(() => annuityPeriods(dec(1_000_000), dec('0.02'), dec(20_000))).toThrow(
-      NEVER_AMORTIZES_TEXT,
-    );
+    expect(() =>
+      annuityPeriods(dec(1_000_000), dec('0.02'), dec(20_000)),
+    ).toThrow(NEVER_AMORTIZES_TEXT);
   });
 });
 
@@ -114,8 +128,12 @@ describe('motor: tasa implícita', () => {
   });
 
   it('sin solución si la cuota por el plazo no alcanza; cero si da exacto', () => {
-    expect(() => impliedPeriodicRate(dec(1_000_000), dec(80_000), 12)).toThrow(/no alcanzas/);
-    expect(impliedPeriodicRate(dec(1_200_000), dec(100_000), 12).root.isZero()).toBe(true);
+    expect(() => impliedPeriodicRate(dec(1_000_000), dec(80_000), 12)).toThrow(
+      /no alcanzas/,
+    );
+    expect(
+      impliedPeriodicRate(dec(1_200_000), dec(100_000), 12).root.isZero(),
+    ).toBe(true);
   });
 
   it('tasas cercanas a cero', () => {
@@ -155,7 +173,10 @@ describe('motor: fechas', () => {
     expect(gridPosition('2027-01-15', '2027-01-15', 1).toString()).toBe('0');
     expect(gridPosition('2027-03-15', '2027-01-15', 1).toString()).toBe('2');
     // 10 de 31 días del periodo 15 dic → 15 ene, antes de la primera cuota
-    close(gridPosition('2026-12-25', '2027-01-15', 1), dec(-1).plus(dec(10).div(31)));
+    close(
+      gridPosition('2026-12-25', '2027-01-15', 1),
+      dec(-1).plus(dec(10).div(31)),
+    );
   });
 
   it('30/360', () => {
@@ -195,7 +216,10 @@ describe('motor: créditos en curso', () => {
   });
 
   it('progreso del capital', () => {
-    expect(capitalProgress(10_000_000, 6_000_000)).toEqual({ amortized: '4000000.00', percent: '40' });
+    expect(capitalProgress(10_000_000, 6_000_000)).toEqual({
+      amortized: '4000000.00',
+      percent: '40',
+    });
     expect(capitalProgress(null, 6_000_000).percent).toBeNull();
   });
 });
@@ -216,12 +240,15 @@ describe('motor: dinero', () => {
 describe('motor: independiente', () => {
   it('solo importa decimal.js y sus propios archivos (nada de NestJS, Prisma ni la base)', () => {
     const dir = __dirname;
-    const files = readdirSync(dir).filter((f) => f.endsWith('.ts') && !f.endsWith('.spec.ts'));
+    const files = readdirSync(dir).filter(
+      (f) => f.endsWith('.ts') && !f.endsWith('.spec.ts'),
+    );
     expect(files.length).toBeGreaterThan(5);
     for (const f of files) {
       const src = readFileSync(join(dir, f), 'utf8');
       const imports = [...src.matchAll(/from\s+'([^']+)'/g)].map((m) => m[1]);
-      for (const imp of imports) expect(imp === 'decimal.js' || imp.startsWith('./')).toBe(true);
+      for (const imp of imports)
+        expect(imp === 'decimal.js' || imp.startsWith('./')).toBe(true);
     }
   });
 });

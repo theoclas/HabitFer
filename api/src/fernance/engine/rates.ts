@@ -68,7 +68,11 @@ export function normalizeRate(spec: RateSpec): Rate {
   try {
     percent = dec(spec.percent);
   } catch {
-    throw new EngineError('INVALID_INPUT', 'La tasa debe ser un número.', 'rate');
+    throw new EngineError(
+      'INVALID_INPUT',
+      'La tasa debe ser un número.',
+      'rate',
+    );
   }
   if (!percent.isFinite() || percent.isNegative())
     throw new EngineError(
@@ -91,9 +95,7 @@ export function normalizeRate(spec: RateSpec): Rate {
       break;
     case 'NOMINAL': {
       compounding = spec.compoundingPerYear ?? 12;
-      if (
-        !(NOMINAL_COMPOUNDINGS as readonly number[]).includes(compounding)
-      )
+      if (!(NOMINAL_COMPOUNDINGS as readonly number[]).includes(compounding))
         throw new EngineError(
           'INVALID_INPUT',
           'La capitalización de una tasa nominal debe ser mensual, bimestral, trimestral, semestral o anual.',
@@ -132,18 +134,14 @@ export function normalizeRate(spec: RateSpec): Rate {
 export function periodicRate(rate: Rate, periodMonths: number): Dec {
   if (periodMonths === 1) return rate.em;
   if (periodMonths === 12) return rate.ea;
-  return ONE.plus(rate.ea)
-    .pow(new D(periodMonths).div(12))
-    .minus(ONE);
+  return ONE.plus(rate.ea).pow(new D(periodMonths).div(12)).minus(ONE);
 }
 
 /** Una tasa a partir de la efectiva de un periodo (por ejemplo, la implícita que sale de la cuota). */
 export function rateFromPeriodic(periodic: Dec, periodMonths: number): Rate {
   if (periodMonths === 1)
     return normalizeRate({ percent: periodic.times(HUNDRED), kind: 'EM' });
-  const ea = ONE.plus(periodic)
-    .pow(new D(12).div(periodMonths))
-    .minus(ONE);
+  const ea = ONE.plus(periodic).pow(new D(12).div(periodMonths)).minus(ONE);
   return normalizeRate({ percent: ea.times(HUNDRED), kind: 'EA' });
 }
 

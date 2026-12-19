@@ -16,7 +16,9 @@ export interface RootResult {
 const TINY = new D('1e-36');
 
 function sameSign(a: Dec, b: Dec): boolean {
-  return (a.isNegative() && b.isNegative()) || (a.isPositive() && b.isPositive());
+  return (
+    (a.isNegative() && b.isNegative()) || (a.isPositive() && b.isPositive())
+  );
 }
 
 /** Método de Brent (como en Numerical Recipes), con aritmética decimal. Devuelve null si no converge. */
@@ -68,7 +70,11 @@ export function brent(
         const qq = fa.div(fc);
         const r = fb.div(fc);
         p = s.times(
-          xm.times(2).times(qq).times(qq.minus(r)).minus(b.minus(a).times(r.minus(ONE))),
+          xm
+            .times(2)
+            .times(qq)
+            .times(qq.minus(r))
+            .minus(b.minus(a).times(r.minus(ONE))),
         );
         q = qq.minus(ONE).times(r.minus(ONE)).times(s.minus(ONE));
       }
@@ -165,7 +171,11 @@ export function impliedPeriodicRate(
   n: number,
 ): RootResult {
   if (n < 1)
-    throw new EngineError('INVALID_INPUT', 'Debe haber al menos una cuota.', 'periods');
+    throw new EngineError(
+      'INVALID_INPUT',
+      'Debe haber al menos una cuota.',
+      'periods',
+    );
   const total = payment.times(n);
   if (total.lt(principal))
     throw new EngineError('NO_SOLUTION', NO_RATE_SOLUTION_TEXT, 'installment');
@@ -204,10 +214,17 @@ export function signChanges(flows: CashFlow[]): number {
  * Tasa interna de retorno de flujos con fechas (TIR / XIRR), como efectiva anual con base 365.
  * Si los flujos cambian de signo más de una vez puede haber varias tasas: lo avisa en `multipleRates`.
  */
-export function xirr(flows: CashFlow[]): RootResult & { multipleRates: boolean } {
+export function xirr(
+  flows: CashFlow[],
+): RootResult & { multipleRates: boolean } {
   if (flows.length < 2)
-    throw new EngineError('INVALID_INPUT', 'Se necesitan al menos dos pagos para calcular una tasa.');
-  const sorted = [...flows].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    throw new EngineError(
+      'INVALID_INPUT',
+      'Se necesitan al menos dos pagos para calcular una tasa.',
+    );
+  const sorted = [...flows].sort((a, b) =>
+    a.date < b.date ? -1 : a.date > b.date ? 1 : 0,
+  );
   const t0 = sorted[0].date;
   const times = sorted.map((fl) => new D(daysBetween(t0, fl.date)).div(365));
   // (1+r)^t = e^(t·ln(1+r)): el logaritmo se calcula una vez por tasa, no una vez por pago.
@@ -220,9 +237,18 @@ export function xirr(flows: CashFlow[]): RootResult & { multipleRates: boolean }
   };
   const changes = signChanges(sorted);
   if (changes === 0)
-    throw new EngineError('NO_SOLUTION', 'Todos los pagos van en el mismo sentido: no hay tasa que calcular.');
+    throw new EngineError(
+      'NO_SOLUTION',
+      'Todos los pagos van en el mismo sentido: no hay tasa que calcular.',
+    );
   const f0 = npv(ZERO);
-  if (f0.isZero()) return { root: ZERO, iterations: 0, method: 'brent', multipleRates: changes > 1 };
+  if (f0.isZero())
+    return {
+      root: ZERO,
+      iterations: 0,
+      method: 'brent',
+      multipleRates: changes > 1,
+    };
   // Se recorre una rejilla desde 0 hacia arriba (y si no, hacia abajo) y se toma el primer cambio de signo:
   // así, si hay varias tasas posibles, sale la más cercana a cero.
   const bracket = (points: string[]): [Dec, Dec] | null => {
@@ -239,12 +265,49 @@ export function xirr(flows: CashFlow[]): RootResult & { multipleRates: boolean }
     return null;
   };
   const found =
-    bracket(['0.02', '0.05', '0.1', '0.2', '0.35', '0.5', '0.75', '1', '1.5', '2', '3', '5', '10', '20', '50', '100', '1000']) ??
-    bracket(['-0.02', '-0.05', '-0.1', '-0.2', '-0.4', '-0.6', '-0.8', '-0.9', '-0.95', '-0.99']);
+    bracket([
+      '0.02',
+      '0.05',
+      '0.1',
+      '0.2',
+      '0.35',
+      '0.5',
+      '0.75',
+      '1',
+      '1.5',
+      '2',
+      '3',
+      '5',
+      '10',
+      '20',
+      '50',
+      '100',
+      '1000',
+    ]) ??
+    bracket([
+      '-0.02',
+      '-0.05',
+      '-0.1',
+      '-0.2',
+      '-0.4',
+      '-0.6',
+      '-0.8',
+      '-0.9',
+      '-0.95',
+      '-0.99',
+    ]);
   if (!found)
-    throw new EngineError('NO_SOLUTION', 'No encontré una tasa que cuadre con estos pagos: revisa los datos.');
+    throw new EngineError(
+      'NO_SOLUTION',
+      'No encontré una tasa que cuadre con estos pagos: revisa los datos.',
+    );
   if (found[0].eq(found[1]))
-    return { root: found[0], iterations: 0, method: 'brent', multipleRates: changes > 1 };
+    return {
+      root: found[0],
+      iterations: 0,
+      method: 'brent',
+      multipleRates: changes > 1,
+    };
   const r = solveRoot(npv, found[0], found[1]);
   return { ...r, multipleRates: changes > 1 };
 }

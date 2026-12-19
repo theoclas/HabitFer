@@ -18,7 +18,6 @@ import {
   normalizeRate,
   periodicRate,
   rateFromPeriodic,
-  rateOut,
   type Rate,
   type RateOut,
   type RateSpec,
@@ -33,7 +32,8 @@ import {
 } from './types';
 
 export type SolvableSystem = 'FRENCH' | 'GERMAN' | 'AMERICAN' | 'ZERO_INTEREST';
-export type SolveField = 'principal' | 'rate' | 'periods' | 'installment' | 'firstDueDate';
+export type SolveField =
+  'principal' | 'rate' | 'periods' | 'installment' | 'firstDueDate';
 export type RateSource = 'CONTRACT' | 'IMPLIED' | 'USER_ESTIMATE' | 'NONE';
 
 /** Lo que la persona sabe de su crédito. Lo que falte, el motor lo calcula si se puede. */
@@ -59,7 +59,8 @@ export interface SolveInput {
 
 export interface SolveResult {
   status: 'OK' | 'MISSING' | 'INCONSISTENT';
-  solvedFor: 'INSTALLMENT' | 'PERIODS' | 'PRINCIPAL' | 'RATE' | 'NOTHING' | null;
+  solvedFor:
+    'INSTALLMENT' | 'PERIODS' | 'PRINCIPAL' | 'RATE' | 'NOTHING' | null;
   rateSource: RateSource;
   values: {
     principal: string | null;
@@ -78,6 +79,8 @@ export interface SolveResult {
   /** Qué daría cada combinación cuando los datos no cuadran. */
   alternatives: { label: string; text: string }[];
   schedule: ScheduleResult | null;
+  /** Los datos con que se armó la tabla (para guardarlos o volver a armarla igual). */
+  spec: LoanSpec | null;
 }
 
 const FIELD_ES: Record<SolveField, string> = {
@@ -116,6 +119,7 @@ function missingResult(
     assumptions: [],
     alternatives: [],
     schedule: null,
+    spec: null,
     ...base,
   };
 }
@@ -148,10 +152,24 @@ export function solveLoan(input: SolveInput): SolveResult {
     input.noInterest === true ||
     input.system === 'ZERO_INTEREST' ||
     (!!input.rate && !rate);
-  if (P && P.lte(0)) throw new EngineError('INVALID_INPUT', 'El capital debe ser mayor que cero.', 'principal');
-  if (C && C.lte(0)) throw new EngineError('INVALID_INPUT', 'La cuota debe ser mayor que cero.', 'installment');
+  if (P && P.lte(0))
+    throw new EngineError(
+      'INVALID_INPUT',
+      'El capital debe ser mayor que cero.',
+      'principal',
+    );
+  if (C && C.lte(0))
+    throw new EngineError(
+      'INVALID_INPUT',
+      'La cuota debe ser mayor que cero.',
+      'installment',
+    );
   if (n !== null && (!Number.isInteger(n) || n < 1 || n > MAX_PERIODS))
-    throw new EngineError('INVALID_INPUT', `El número de cuotas debe estar entre 1 y ${MAX_PERIODS}.`, 'periods');
+    throw new EngineError(
+      'INVALID_INPUT',
+      `El número de cuotas debe estar entre 1 y ${MAX_PERIODS}.`,
+      'periods',
+    );
 
   let rateSource: RateSource = rate
     ? input.rateIsEstimate
@@ -212,6 +230,7 @@ export function solveLoan(input: SolveInput): SolveResult {
       assumptions: [...assumptions, ...schedule.assumptions],
       alternatives,
       schedule,
+      spec,
     };
   };
 
@@ -230,7 +249,12 @@ export function solveLoan(input: SolveInput): SolveResult {
       assumptions.push(
         'En este sistema la cuota cambia cada mes: no usé el valor de cuota que escribiste.',
       );
-    return done('INSTALLMENT', { ...base, system: input.system, principal: P!, periods: n });
+    return done('INSTALLMENT', {
+      ...base,
+      system: input.system,
+      principal: P!,
+      periods: n,
+    });
   }
 
   // Sin intereses: con dos de tres datos (capital, cuotas, cuota) sale el tercero.
@@ -240,7 +264,11 @@ export function solveLoan(input: SolveInput): SolveResult {
       const needed = Math.ceil(P.div(C).toNumber() - 1e-9);
       if (needed !== n)
         return {
-          ...done('NOTHING', { ...spec, principal: P, periods: n }, 'INCONSISTENT'),
+          ...done(
+            'NOTHING',
+            { ...spec, principal: P, periods: n },
+            'INCONSISTENT',
+          ),
           messages: [
             warning(
               'INCONSISTENT',
@@ -248,11 +276,24 @@ export function solveLoan(input: SolveInput): SolveResult {
             ),
           ],
         };
-      return done('NOTHING', { ...spec, principal: P, periods: n, installment: C });
+      return done('NOTHING', {
+        ...spec,
+        principal: P,
+        periods: n,
+        installment: C,
+      });
     }
-    if (P && n) return done('INSTALLMENT', { ...spec, principal: P, periods: n });
-    if (P && C) return done('PERIODS', { ...spec, principal: P, installment: C });
-    if (C && n) return done('PRINCIPAL', { ...spec, principal: cents(C.times(n)), periods: n, installment: C });
+    if (P && n)
+      return done('INSTALLMENT', { ...spec, principal: P, periods: n });
+    if (P && C)
+      return done('PERIODS', { ...spec, principal: P, installment: C });
+    if (C && n)
+      return done('PRINCIPAL', {
+        ...spec,
+        principal: cents(C.times(n)),
+        periods: n,
+        installment: C,
+      });
     const missing: SolveField[] = [];
     if (!P) missing.push('principal');
     if (!n) missing.push('periods');
@@ -269,9 +310,16 @@ export function solveLoan(input: SolveInput): SolveResult {
     const i = periodicRate(rate, periodMonths);
     const iTotal = i.plus(structure.pctBalanceIncluded);
     if (P && n && C) {
-      const calc = cents(annuityPayment(P, iTotal, n)).plus(structure.fixedIncluded);
+      const calc = cents(annuityPayment(P, iTotal, n)).plus(
+        structure.fixedIncluded,
+      );
       if (calc.minus(C).abs().lte(tolerance(C)))
-        return done('NOTHING', { ...spec, principal: P, periods: n, installment: C });
+        return done('NOTHING', {
+          ...spec,
+          principal: P,
+          periods: n,
+          installment: C,
+        });
       const alternatives: SolveResult['alternatives'] = [
         {
           label: 'Con tu tasa y tu plazo',
@@ -279,8 +327,15 @@ export function solveLoan(input: SolveInput): SolveResult {
         },
       ];
       try {
-        const implied = impliedPeriodicRate(P, C.minus(structure.fixedIncluded), n);
-        const r = rateFromPeriodic(implied.root.minus(structure.pctBalanceIncluded), periodMonths);
+        const implied = impliedPeriodicRate(
+          P,
+          C.minus(structure.fixedIncluded),
+          n,
+        );
+        const r = rateFromPeriodic(
+          implied.root.minus(structure.pctBalanceIncluded),
+          periodMonths,
+        );
         alternatives.push({
           label: 'Con tu cuota y tu plazo',
           text: `La tasa sería de unos ${fmtEA(r.ea)} (tasa implícita estimada).`,
@@ -288,7 +343,12 @@ export function solveLoan(input: SolveInput): SolveResult {
       } catch {
         // Sin tasa posible con esa cuota y ese plazo: no se ofrece esa alternativa.
       }
-      const result = done('NOTHING', { ...spec, principal: P, periods: n }, 'INCONSISTENT', alternatives);
+      const result = done(
+        'NOTHING',
+        { ...spec, principal: P, periods: n },
+        'INCONSISTENT',
+        alternatives,
+      );
       return {
         ...result,
         messages: [
@@ -301,15 +361,28 @@ export function solveLoan(input: SolveInput): SolveResult {
         ],
       };
     }
-    if (P && n) return done('INSTALLMENT', { ...spec, principal: P, periods: n });
-    if (P && C) return done('PERIODS', { ...spec, principal: P, installment: C });
+    if (P && n)
+      return done('INSTALLMENT', { ...spec, principal: P, periods: n });
+    if (P && C)
+      return done('PERIODS', { ...spec, principal: P, installment: C });
     if (C && n) {
       const fin = C.minus(structure.fixedIncluded);
       if (fin.lte(0))
-        throw new EngineError('INVALID_INPUT', 'Los cargos incluidos son más que la cuota.', 'installment');
+        throw new EngineError(
+          'INVALID_INPUT',
+          'Los cargos incluidos son más que la cuota.',
+          'installment',
+        );
       const principal = cents(annuityPrincipal(fin, iTotal, n));
-      assumptions.push('El capital sale de la cuota, la tasa y el plazo (fórmula del valor presente).');
-      return done('PRINCIPAL', { ...spec, principal, periods: n, installment: C });
+      assumptions.push(
+        'El capital sale de la cuota, la tasa y el plazo (fórmula del valor presente).',
+      );
+      return done('PRINCIPAL', {
+        ...spec,
+        principal,
+        periods: n,
+        installment: C,
+      });
     }
     const missing: SolveField[] = [];
     if (!P) missing.push('principal');
@@ -325,7 +398,11 @@ export function solveLoan(input: SolveInput): SolveResult {
   if (P && n && C) {
     const fin = C.minus(structure.fixedIncluded);
     if (fin.lte(0))
-      throw new EngineError('INVALID_INPUT', 'Los cargos incluidos son más que la cuota.', 'installment');
+      throw new EngineError(
+        'INVALID_INPUT',
+        'Los cargos incluidos son más que la cuota.',
+        'installment',
+      );
     const implied = impliedPeriodicRate(P, fin, n);
     const iFin = implied.root.minus(structure.pctBalanceIncluded);
     if (iFin.isNegative())
@@ -336,9 +413,17 @@ export function solveLoan(input: SolveInput): SolveResult {
       );
     rateSource = 'IMPLIED';
     const r = rateFromPeriodic(iFin, periodMonths);
-    messages.push(info('IMPLIED_RATE', 'Tasa implícita estimada a partir de los datos ingresados.', 'rate'));
+    messages.push(
+      info(
+        'IMPLIED_RATE',
+        'Tasa implícita estimada a partir de los datos ingresados.',
+        'rate',
+      ),
+    );
     if (structure.fixedIncluded.gt(0) || structure.pctBalanceIncluded.gt(0))
-      assumptions.push('Antes de estimar la tasa descontamos de la cuota los seguros y cargos incluidos.');
+      assumptions.push(
+        'Antes de estimar la tasa descontamos de la cuota los seguros y cargos incluidos.',
+      );
     if (input.accrued?.interest || input.startDate)
       assumptions.push(
         'La tasa implícita supone periodos iguales; la primera cuota con días de más no cambia la estimación.',
@@ -347,7 +432,13 @@ export function solveLoan(input: SolveInput): SolveResult {
       percent: periodMonths === 1 ? r.em.times(100) : r.ea.times(100),
       kind: periodMonths === 1 ? 'EM' : 'EA',
     };
-    return done('RATE', { ...spec, rate: rateSpec, principal: P, periods: n, installment: C });
+    return done('RATE', {
+      ...spec,
+      rate: rateSpec,
+      principal: P,
+      periods: n,
+      installment: C,
+    });
   }
   const missing: SolveField[] = ['rate'];
   if (!P) missing.push('principal');
@@ -360,4 +451,3 @@ export function solveLoan(input: SolveInput): SolveResult {
       : `Sin la tasa, puedo estimarla si me das el valor, la cuota y el número de cuotas. Falta ${listEs(missing.filter((f) => f !== 'rate').map((f) => FIELD_ES[f]))}.`,
   );
 }
-

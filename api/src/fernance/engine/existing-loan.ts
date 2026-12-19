@@ -82,10 +82,14 @@ export function estimateRemainingPeriods(input: {
   periodMonths?: number;
 }): { remaining: number; elapsed: number; assumption: string } | null {
   const p = input.periodMonths ?? 1;
-  if (!isDateKey(input.disbursementDate) || !isDateKey(input.nextDueDate)) return null;
+  if (!isDateKey(input.disbursementDate) || !isDateKey(input.nextDueDate))
+    return null;
   if (input.nextDueDate <= input.disbursementDate) return null;
   const firstContractDue = addMonthsKey(input.disbursementDate, p);
-  const elapsed = Math.max(0, Math.floor(monthsBetween(firstContractDue, input.nextDueDate) / p));
+  const elapsed = Math.max(
+    0,
+    Math.floor(monthsBetween(firstContractDue, input.nextDueDate) / p),
+  );
   const remaining = input.originalTermPeriods - elapsed;
   if (remaining < 1) return null;
   return {
@@ -96,7 +100,10 @@ export function estimateRemainingPeriods(input: {
 }
 
 /** Cuánto capital se ha pagado (capital original − capital pendiente) y qué porcentaje es. */
-export function capitalProgress(original: DecLike | null, current: DecLike | null) {
+export function capitalProgress(
+  original: DecLike | null,
+  current: DecLike | null,
+) {
   const o = decOrNull(original ?? null);
   const c = decOrNull(current ?? null);
   if (!o || !c || o.lte(0)) return { amortized: null, percent: null };
