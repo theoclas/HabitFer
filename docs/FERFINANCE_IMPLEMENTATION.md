@@ -11,7 +11,7 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
 
 | Fase | Qué trae | Estado |
 |---|---|---|
-| 1 | Motor financiero y créditos con intereses | Hecha en la rama `ferfinance`; sin desplegar |
+| 1 | Motor financiero y créditos con intereses | En producción desde el 18 dic 2026 (2c08708) |
 | 2 | Pagos de verdad: pagos con reparto, abonos reales, reversar, refinanciar | Espera su «arranca» |
 | 3 | Tarjetas, varias monedas, planes de pago y lo recurrente (quincenas) | Espera su «arranca» |
 | 4 | Planear: proyección, escenarios, salud financiera, estrategias, objetivos, deslizador de «Tu camino sin deudas» | Espera su «arranca» |
@@ -133,7 +133,22 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
 - La web se arma en un solo archivo de unos 2,7 MB (pasaba antes de esta fase); separarlo por apps queda para la
   fase 5 (rendimiento).
 
-## Cómo desplegar (cuando la persona diga «sí»)
+## Despliegue de la fase 1 (18 dic 2026)
+
+- Entró solo esta fase (el servidor estaba en f2eecbc, igual que `main`).
+- Diff en seco contra producción idéntico al de local: 30 `ADD COLUMN`, 2 `CREATE TABLE`, 1 `CREATE INDEX` y 3 llaves
+  foráneas; ninguna sentencia peligrosa.
+- Respaldo justo antes de encender, en `~/backups/` del servidor (`habitfer-antes-ff-creditos-f1-*.sql`).
+- La API aplicó el esquema al arrancar, sin reinicios ni errores. Los conteos de créditos, cuotas, cuentas,
+  movimientos y usuarios dieron igual antes y después, y los créditos de antes quedaron en modo `SIMPLE`.
+- Lecciones para el próximo despliegue:
+  - Un guion que se manda por `ssh … 'bash -s' < guion.sh` se corta si adentro corre `docker compose run` o
+    `exec`, porque esos comandos se comen la entrada. Hay que copiar el guion al servidor y correrlo con
+    `< /dev/null`.
+  - El respaldo con `mysqldump` se hace con el usuario de la app (`MYSQL_USER` del contenedor `db`): la clave de
+    `root` que guarda el contenedor ya no sirve.
+
+## Cómo desplegar (cada fase, con el «sí» de la persona)
 
 1. Revisar qué más trae `main` desde el último despliegue.
 2. Fusionar `ferfinance` en `main`.
