@@ -58,10 +58,11 @@ export const FINANCE_BACKUP_APP = 'FerFinance';
  * qué cambiaron las condiciones y lo que los pagos cubrieron de cada cuota. 5 = tarjetas (datos, extractos y compras a
  * cuotas), tasas de cambio, lo que llegó en otra moneda en cada transferencia, lo que se repite (con cada vez confirmada
  * o saltada) y los planes de pago. 6 = planear: los ajustes (rangos de la carga, valores del mes y la estrategia), los
- * escenarios guardados, las metas y qué fijos son responsabilidad familiar.
+ * escenarios guardados, las metas y qué fijos son responsabilidad familiar. 7 = las compras guardadas y los días y la
+ * hora de los avisos (los canales de los avisos no se copian prendidos).
  */
-export const FINANCE_BACKUP_VERSION = 6;
-const ACCEPTED_VERSIONS = [1, 2, 3, 4, 5, 6];
+export const FINANCE_BACKUP_VERSION = 7;
+const ACCEPTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7];
 const HEX = /^#[0-9A-Fa-f]{6}$/;
 
 export type FinanceImportReport = {
@@ -88,6 +89,7 @@ export type FinanceImportReport = {
   planningSettings: number;
   scenarios: number;
   goals: number;
+  purchases: number;
 };
 
 const TX_TYPES = [
@@ -554,6 +556,7 @@ export class FinanceExportService {
       planningSettings: 0,
       scenarios: 0,
       goals: 0,
+      purchases: 0,
     };
 
     const accountMap = await this.importAccounts(userId, body.accounts, report);

@@ -18,6 +18,11 @@ import {
 } from './fernance-forecast.service';
 import { MAX_GOALS } from './fernance-goals.service';
 import {
+  MAX_PURCHASES,
+  parseInputs,
+  purchaseFromBackup,
+} from './fernance-purchases.service';
+import {
   instant,
   intIn,
   isObj,
@@ -30,6 +35,10 @@ import {
 } from './finance-backup.utils';
 
 /**
+ * Respaldo v7 (fase 5): las compras guardadas de «¿Puedo permitirme esta compra?» y los días y la hora de los avisos.
+ * Por seguridad, al importar los avisos por notificación, correo y WhatsApp quedan apagados (y sin cifras): los prendes
+ * tú en «Cómo te aviso», así un archivo nunca manda tu información a otro lado sin que lo escojas.
+ *
  * Respaldo v6: lo de la fase 4 de FerFinance. Los ajustes de planear (rangos de la carga, valores del mes y la
  * estrategia), los escenarios guardados y las metas. Importar suma lo que falta y nunca cambia lo que ya existe: si ya
  * tienes ajustes, se quedan los tuyos; un escenario o una meta con el mismo nombre no se repite.
@@ -39,6 +48,7 @@ export type ForecastImportReport = {
   planningSettings: number;
   scenarios: number;
   goals: number;
+  purchases: number;
 };
 
 const date = (v: unknown) => validDateKey(v, MAX_DATE);
@@ -46,19 +56,26 @@ const pct = (v: unknown): number | null =>
   typeof v === 'number' && Number.isFinite(v) && v >= 1 && v <= 100
     ? Math.round(v * 100) / 100
     : null;
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+const timeOf = (v: unknown): string | null =>
+  typeof v === 'string' && TIME.test(v) ? v : null;
 const keysOf = (json: unknown): string[] =>
   Array.isArray(json)
     ? json.filter((k): k is string => typeof k === 'string')
     : [];
 
 export async function exportForecast(prisma: PrismaService, userId: string) {
-  const [settings, scenarios, goals] = await Promise.all([
+  const [settings, scenarios, goals, purchases] = await Promise.all([
     prisma.financePlanningSettings.findUnique({ where: { userId } }),
     prisma.financeScenario.findMany({
       where: { userId },
       orderBy: { createdAt: 'asc' },
     }),
     prisma.financeGoal.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'asc' },
+    }),
+    prisma.financePurchase.findMany({
       where: { userId },
       orderBy: { createdAt: 'asc' },
     }),
@@ -77,6 +94,14 @@ export async function exportForecast(prisma: PrismaService, userId: string) {
           minSavingsMonthly: num(settings.minSavingsMonthly),
           reserveMonthly: num(settings.reserveMonthly),
           strategy: parseStrategy(settings.strategy),
+          alerts: {
+            push: settings.alertsPush,
+            email: settings.alertsEmail,
+            whatsapp: settings.alertsWhatsapp,
+            detail: settings.alertsDetail,
+            daysBefore: settings.alertsDaysBefore,
+            time: settings.alertsTime,
+          },
         }
       : null,
     scenarios: scenarios.map((s) => ({
@@ -104,6 +129,11 @@ export async function exportForecast(prisma: PrismaService, userId: string) {
       note: g.note,
       achievedAt: g.achievedAt?.toISOString() ?? null,
       archivedAt: g.archivedAt?.toISOString() ?? null,
+    })),
+    purchases: purchases.map((p) => ({
+      name: p.name,
+      inputs: parseInputs(p.inputs),
+      createdAt: p.createdAt.toISOString(),
     })),
   };
 }
@@ -148,6 +178,7 @@ export async function importForecast(
   await importSettings(prisma, userId, body.planningSettings, maps, report);
   await importScenarios(prisma, userId, body.scenarios, maps, report);
   await importGoals(prisma, userId, body.goals, maps, report);
+  await importPurchases(prisma, userId, body.purchases, report);
 }
 
 async function importSettings(
@@ -175,6 +206,7 @@ async function importSettings(
     ranges.high = 40;
   }
   const strategy = strategyFrom(value.strategy, maps);
+  const alerts = isObj(value.alerts) ? value.alerts : {};
   await prisma.financePlanningSettings.create({
     data: {
       userId,
@@ -189,9 +221,47 @@ async function importSettings(
       minSavingsMonthly: moneyOrZero(value.minSavingsMonthly),
       reserveMonthly: moneyOrZero(value.reserveMonthly),
       strategy: strategy ?? Prisma.DbNull,
+      // Los canales y las cifras quedan apagados (ver arriba); solo vuelven los días y la hora.
+      alertsDaysBefore: intIn(alerts.daysBefore, 1, 30) ?? 5,
+      alertsTime: timeOf(alerts.time) ?? '08:00',
     },
   });
   report.planningSettings++;
+}
+
+/** Las compras guardadas: las que pasan la misma revisión de cuando se escriben; el mismo nombre no se repite. */
+async function importPurchases(
+  prisma: PrismaService,
+  userId: string,
+  value: unknown,
+  report: ForecastImportReport,
+) {
+  const rows = list(value).filter(isObj);
+  if (!rows.length) return;
+  const mine = await prisma.financePurchase.findMany({
+    where: { userId },
+    select: { name: true },
+  });
+  const names = new Set(mine.map((p) => normTitle(p.name)));
+  let count = mine.length;
+  for (const r of rows) {
+    if (count >= MAX_PURCHASES) break;
+    const name = cleanText(r.name, 80);
+    if (!name || names.has(normTitle(name))) continue;
+    const inputs = purchaseFromBackup(name, r.inputs);
+    if (!inputs) continue;
+    await prisma.financePurchase.create({
+      data: {
+        userId,
+        name,
+        inputs,
+        createdAt: instant(r.createdAt) ?? undefined,
+      },
+    });
+    names.add(normTitle(name));
+    count++;
+    report.purchases++;
+  }
 }
 
 /** Los cambios de un escenario del respaldo: los que se pueden revisar y cuyas deudas llegaron. */

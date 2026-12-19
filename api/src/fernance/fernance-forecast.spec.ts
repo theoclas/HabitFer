@@ -795,7 +795,12 @@ describe('Respaldo v6', () => {
         ]),
       },
     };
-    const report = { planningSettings: 0, scenarios: 0, goals: 0 };
+    const report = {
+      planningSettings: 0,
+      scenarios: 0,
+      goals: 0,
+      purchases: 0,
+    };
     await importForecast(
       prisma as never,
       'u1',
@@ -845,7 +850,12 @@ describe('Respaldo v6', () => {
       },
       report,
     );
-    expect(report).toEqual({ planningSettings: 0, scenarios: 1, goals: 1 });
+    expect(report).toEqual({
+      planningSettings: 0,
+      scenarios: 1,
+      goals: 1,
+      purchases: 0,
+    });
     const scenario = created.find((c) => c.model === 'scenario')?.data;
     expect(scenario?.changes).toEqual([
       expect.objectContaining({

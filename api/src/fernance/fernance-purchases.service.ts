@@ -12,6 +12,7 @@ import {
   altDownOf,
   checkPurchase,
   fmtMoney,
+  MAX_PURCHASE_TERM,
   moneyStr,
   PURCHASE_VARIANT_NAMES,
   PURCHASE_VARIANTS,
@@ -79,6 +80,44 @@ export function parseInputs(json: unknown): PurchaseInputs {
     horizonMonths:
       horizon === 12 || horizon === 24 || horizon === 36 ? horizon : 24,
   };
+}
+
+const MAX_MONEY = 999_999_999_999;
+const isMoney = (v: number | null | undefined) =>
+  v === null ||
+  v === undefined ||
+  (v >= 0 && v <= MAX_MONEY && Math.abs(v * 100 - Math.round(v * 100)) < 1e-6);
+
+/**
+ * Una compra de un respaldo: se revisa como si la escribieras (montos, tasa, plazo y que cuadre). Devuelve lo que se
+ * guarda, o null si no pasa (esa compra se salta).
+ */
+export function purchaseFromBackup(
+  name: string,
+  raw: unknown,
+): Prisma.InputJsonValue | null {
+  const x = parseInputs(raw);
+  if (!MONEY_FIELDS.every((k) => isMoney(x[k]))) return null;
+  if (
+    x.eaPercent !== null &&
+    x.eaPercent !== undefined &&
+    (x.eaPercent < 0 || x.eaPercent > 1000)
+  )
+    return null;
+  if (
+    x.termMonths !== null &&
+    x.termMonths !== undefined &&
+    (!Number.isInteger(x.termMonths) ||
+      x.termMonths < 1 ||
+      x.termMonths > MAX_PURCHASE_TERM)
+  )
+    return null;
+  try {
+    checkPurchase(engineInput(name, x));
+  } catch {
+    return null;
+  }
+  return inputsJson({ name, ...x });
 }
 
 function engineInput(name: string, x: PurchaseInputs): PurchaseInput {

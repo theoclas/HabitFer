@@ -28,6 +28,7 @@ import {
   parseInputs,
 } from './fernance-purchases.service';
 import { fileSlug, FernanceXlsxService } from './fernance-xlsx.service';
+import { exportForecast, importForecast } from './finance-backup-forecast';
 
 /**
  * Fase 5 (API): avisos, «¿Puedo permitirme esta compra?», las gráficas de un crédito y Excel. Números genéricos: nada
@@ -883,5 +884,199 @@ describe('Excel', () => {
     const file = await xlsx.creditsList('u1');
     expect(file.filename).toBe(`ferfinance-creditos-${TODAY}.xlsx`);
     expect(file.buffer.subarray(0, 2).toString()).toBe('PK');
+  });
+});
+
+describe('Respaldo v7', () => {
+  it('lleva las compras guardadas y los días y la hora de los avisos', async () => {
+    const prisma = {
+      financePlanningSettings: {
+        findUnique: jest.fn(async () => ({
+          loadLow: 20,
+          loadModerate: 30,
+          loadHigh: 40,
+          cardAlertPct: 80,
+          capacityLimitPct: 35,
+          variableMonthly: 0,
+          essentialMonthly: 0,
+          familyMonthly: 0,
+          minSavingsMonthly: 0,
+          reserveMonthly: 0,
+          strategy: null,
+          alertsPush: true,
+          alertsEmail: false,
+          alertsWhatsapp: true,
+          alertsDetail: false,
+          alertsDaysBefore: 7,
+          alertsTime: '06:30',
+        })),
+      },
+      financeScenario: { findMany: jest.fn(async () => []) },
+      financeGoal: { findMany: jest.fn(async () => []) },
+      financePurchase: {
+        findMany: jest.fn(async () => [
+          {
+            name: 'Moto',
+            inputs: {
+              price: 9_000_000,
+              downPayment: 1_000_000,
+              eaPercent: 26,
+              termMonths: 36,
+              horizonMonths: 24,
+            },
+            createdAt: new Date('2026-12-01T15:00:00Z'),
+          },
+        ]),
+      },
+    };
+    const out = await exportForecast(prisma as never, 'u1');
+    expect(out.planningSettings?.alerts).toEqual({
+      push: true,
+      email: false,
+      whatsapp: true,
+      detail: false,
+      daysBefore: 7,
+      time: '06:30',
+    });
+    expect(out.purchases).toEqual([
+      expect.objectContaining({
+        name: 'Moto',
+        inputs: expect.objectContaining({
+          price: 9_000_000,
+          eaPercent: 26,
+          termMonths: 36,
+          insurance: null,
+        }),
+      }),
+    ]);
+  });
+
+  it('al importar, los avisos quedan apagados y solo entran las compras que cuadran', async () => {
+    const created: { model: string; data: Record<string, unknown> }[] = [];
+    const make =
+      (model: string) => async (args: { data: Record<string, unknown> }) => {
+        created.push({ model, data: args.data });
+        return { id: `${model}-new` };
+      };
+    const prisma = {
+      financePlanningSettings: {
+        findUnique: jest.fn(async () => null),
+        create: jest.fn(make('settings')),
+      },
+      financeScenario: {
+        findMany: jest.fn(async () => []),
+        create: jest.fn(make('scenario')),
+      },
+      financeGoal: {
+        findMany: jest.fn(async () => []),
+        create: jest.fn(make('goal')),
+      },
+      financeAccount: { findMany: jest.fn(async () => []) },
+      financePurchase: {
+        findMany: jest.fn(async () => [{ name: 'Computador' }]),
+        create: jest.fn(make('purchase')),
+      },
+    };
+    const report = {
+      planningSettings: 0,
+      scenarios: 0,
+      goals: 0,
+      purchases: 0,
+    };
+    await importForecast(
+      prisma as never,
+      'u1',
+      {
+        planningSettings: {
+          loadLow: 20,
+          loadModerate: 30,
+          loadHigh: 40,
+          alerts: {
+            push: true,
+            email: true,
+            whatsapp: true,
+            detail: true,
+            daysBefore: 9,
+            time: '07:30',
+          },
+        },
+        purchases: [
+          {
+            name: 'computador',
+            inputs: { price: 4_500_000, downPayment: 4_500_000 },
+          }, // ya existe
+          {
+            name: 'Moto',
+            inputs: {
+              price: 9_000_000,
+              downPayment: 1_000_000,
+              eaPercent: 26,
+              termMonths: 36,
+            },
+          },
+          {
+            name: 'Sin tasa',
+            inputs: {
+              price: 9_000_000,
+              downPayment: 1_000_000,
+              termMonths: 36,
+            },
+          }, // falta la tasa
+          {
+            name: 'Inicial alta',
+            inputs: { price: 1_000_000, downPayment: 2_000_000 },
+          }, // no cuadra
+          {
+            name: 'Gigante',
+            inputs: {
+              price: 5e15,
+              downPayment: 0,
+              eaPercent: 10,
+              termMonths: 12,
+            },
+          }, // se pasa
+          {
+            name: 'Plazo raro',
+            inputs: {
+              price: 1_000_000,
+              downPayment: 0,
+              eaPercent: 10,
+              termMonths: 2.5,
+            },
+          },
+        ],
+      },
+      { accountMap: new Map(), creditMap: new Map() },
+      report,
+    );
+    expect(report).toEqual({
+      planningSettings: 1,
+      scenarios: 0,
+      goals: 0,
+      purchases: 1,
+    });
+    const settings = created.find((c) => c.model === 'settings')?.data;
+    expect(settings).toMatchObject({
+      alertsDaysBefore: 9,
+      alertsTime: '07:30',
+    });
+    for (const k of [
+      'alertsPush',
+      'alertsEmail',
+      'alertsWhatsapp',
+      'alertsDetail',
+    ])
+      expect(settings?.[k]).toBeUndefined();
+    const purchase = created.find((c) => c.model === 'purchase')?.data;
+    expect(purchase).toMatchObject({
+      name: 'Moto',
+      inputs: expect.objectContaining({
+        price: 9_000_000,
+        downPayment: 1_000_000,
+        eaPercent: 26,
+        termMonths: 36,
+        horizonMonths: 24,
+      }),
+    });
   });
 });

@@ -386,9 +386,7 @@ export function buildAlerts(f: AlertFacts): FinanceAlert[] {
       text: `El pago presupuestado de ${b.name} (${fmtMoney(b.planned)}) es inferior al mínimo (${fmtMoney(b.required)}) del ${longDateEs(b.date)}.`,
       privateText: 'Un pago presupuestado es menor que el mínimo.',
       link:
-        b.kind === 'credit'
-          ? `/credits/${b.id}?tab=proyeccion`
-          : '/plan?tab=planes',
+        b.kind === 'credit' ? `/credits/${b.id}?tab=plan` : '/plan?tab=planes',
       date: b.date,
       fingerprint: alertPrint([
         'BELOW',
@@ -449,7 +447,7 @@ export function buildAlerts(f: AlertFacts): FinanceAlert[] {
       title: `Un abono a ${tip.name}`,
       text: `Si abonas ${fmtMoney(tip.amount)} adicionales a ${tip.name}, terminarías ${plural(tip.monthsSaved, 'mes', 'meses')} antes y te ahorrarías ${fmtMoney(tip.interestSaved)} de intereses (estimado).`,
       privateText: 'Hay un abono que te haría terminar antes un crédito.',
-      link: `/credits/${tip.creditId}?tab=simular`,
+      link: `/credits/${tip.creditId}?tab=abono`,
       date: tip.newEndDate,
       fingerprint: alertPrint([
         'TIP',
