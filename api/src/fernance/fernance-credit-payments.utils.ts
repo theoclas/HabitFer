@@ -6,7 +6,7 @@ import {
   type CreditAllocationPart,
   type CreditExtraStrategy,
 } from '@prisma/client';
-import { toDateKey } from '../common/date.utils';
+import { localDateKey, toDateKey } from '../common/date.utils';
 import {
   ALLOCATION_BUCKETS,
   cents,
@@ -235,6 +235,20 @@ export function notBeforeOf(
     for (const k of scheduleDates)
       if (k < firstStored && (!last || k > last)) last = k;
   return last;
+}
+
+/**
+ * Desde qué día se puede anotar un pago con estas condiciones: desde que rigen, o desde el día en que se anotaron si
+ * empiezan más adelante (se cambiaron después de pagar por adelantado la cuota del periodo). Un pago de antes ya está
+ * incluido en ellas: lo que debías al anotarlas.
+ */
+export function paymentsFromOf(terms: {
+  effectiveFrom: Date;
+  createdAt: Date;
+}): DateKey {
+  const from = toDateKey(terms.effectiveFrom);
+  const recorded = localDateKey(terms.createdAt);
+  return recorded < from ? recorded : from;
 }
 
 /**

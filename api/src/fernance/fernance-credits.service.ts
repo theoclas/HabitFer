@@ -33,7 +33,10 @@ import {
   roundPesos,
 } from './fernance.utils';
 import { FernanceAccountsService } from './fernance-accounts.service';
-import { creditPaymentStats } from './fernance-credit-payments.utils';
+import {
+  creditPaymentStats,
+  paymentsFromOf,
+} from './fernance-credit-payments.utils';
 
 type Tx = Prisma.TransactionClient;
 
@@ -166,6 +169,8 @@ export function serializeTerms(t: TermsRow) {
     /** Por qué cambiaron: al crearlo, refinanciación, cambio de tasa, corrección u otro (null en las de antes). */
     reason: t.reason ?? null,
     effectiveFrom: toDateKey(t.effectiveFrom),
+    /** Desde qué día se puede anotar un pago (antes de que rijan, si se cambiaron con la cuota del periodo ya pagada). */
+    paymentsFrom: paymentsFromOf(t),
     system: t.system,
     periodMonths: t.periodMonths,
     dayCount: t.dayCount,

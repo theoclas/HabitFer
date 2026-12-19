@@ -54,6 +54,7 @@ import {
   notBeforeOf,
   openInstallments,
   paymentTotals,
+  paymentsFromOf,
   serializePayment,
   stateTokenOf,
 } from './fernance-credit-payments.utils';
@@ -145,19 +146,20 @@ export class FernanceCreditPaymentsService {
           .map((r) => r.date),
       ),
       effectiveFrom: toDateKey(parts.termsRow.effectiveFrom),
+      paymentsFrom: paymentsFromOf(parts.termsRow),
     };
   }
 
   private assertDate(
     date: string,
-    ctx: { effectiveFrom: string },
+    ctx: { paymentsFrom: string },
     today: string,
   ) {
     if (daysBetween(today, date) > 1)
       throw new BadRequestException('La fecha del pago no puede ser futura.');
-    if (date < ctx.effectiveFrom)
+    if (date < ctx.paymentsFrom)
       throw new BadRequestException(
-        `Ese día es de antes de las condiciones vigentes (rigen desde el ${longDateEs(ctx.effectiveFrom)}). Si el pago es de antes, las condiciones ya cuentan con él.`,
+        `Ese día es de antes de las condiciones vigentes (cuentan desde el ${longDateEs(ctx.paymentsFrom)}). Si el pago es de antes, las condiciones ya cuentan con él.`,
       );
   }
 
@@ -175,6 +177,7 @@ export class FernanceCreditPaymentsService {
         open: ctx.open,
         loan: ctx.spec,
         notBefore: ctx.notBefore,
+        startsOn: ctx.effectiveFrom,
       }),
     );
   }
@@ -566,7 +569,10 @@ export class FernanceCreditPaymentsService {
       this.prisma.creditPayment.findMany({
         where: { creditId, userId },
         orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
-        include: { allocations: true },
+        include: {
+          allocations: true,
+          terms: { select: { effectiveFrom: true, createdAt: true } },
+        },
       }),
       this.prisma.creditInstallment.findMany({
         where: { creditId },
@@ -624,6 +630,8 @@ export class FernanceCreditPaymentsService {
         canEditDate:
           isActivePayment(p) &&
           !(p.extraDate && dec(p.extraAmount.toString()).gt(0)),
+        /** Desde qué día puede ir su fecha: el de las condiciones con que se repartió. */
+        dateFrom: p.terms ? paymentsFromOf(p.terms) : null,
       })),
       legacy: legacy.map((i) => ({
         installmentId: i.id,
@@ -698,9 +706,9 @@ export class FernanceCreditPaymentsService {
           throw new BadRequestException(
             'La fecha del pago no puede ser futura.',
           );
-        if (payment.terms && newDate < toDateKey(payment.terms.effectiveFrom))
+        if (payment.terms && newDate < paymentsFromOf(payment.terms))
           throw new BadRequestException(
-            `Ese día es de antes de las condiciones con que se repartió el pago (rigen desde el ${longDateEs(toDateKey(payment.terms.effectiveFrom))}).`,
+            `Ese día es de antes de las condiciones con que se repartió el pago (cuentan desde el ${longDateEs(paymentsFromOf(payment.terms))}).`,
           );
       }
       const note = dto.note === undefined ? undefined : dto.note.trim() || null;

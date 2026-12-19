@@ -277,6 +277,57 @@ describe('motor: pagos de verdad', () => {
     expect(p.assumptions.some((a) => a.includes('ya está pagada'))).toBe(true);
   });
 
+  it('si las condiciones empiezan después del día del pago, cuenta desde que empiezan', () => {
+    // Pasa al cambiar las condiciones con la cuota del periodo ya pagada: rigen desde que vence esa cuota.
+    const open = openFrom(base, '2027-01-15');
+    const p = planPayment({
+      kind: 'EXTRA',
+      date: '2026-12-10',
+      amount: 500_000,
+      open,
+      loan,
+      startsOn: '2026-12-15',
+    });
+    expect(p.extra!.date).toBe('2026-12-15');
+    expect(p.extra!.interest).toBe('0.00');
+    expect(p.extra!.principal).toBe('500000.00');
+    expect(
+      p.assumptions.some((a) =>
+        a.includes('cuando empiezan las condiciones vigentes'),
+      ),
+    ).toBe(true);
+    // Cancelar antes de que empiecen es pagar el capital, sin intereses.
+    const off = planPayment({
+      kind: 'PAYOFF',
+      date: '2026-12-10',
+      amount: 10_000_000,
+      open,
+      loan,
+      startsOn: '2026-12-15',
+    });
+    expect(off.paysOff).toBe(true);
+    expect(off.payoffAmount).toBe('10000000.00');
+  });
+
+  it('un pago de antes de un abono ya registrado cuenta desde ese abono, y lo dice', () => {
+    const withExtra: LoanSpec = {
+      ...loan,
+      extraPayments: [{ date: '2028-03-20', amount: 1_000_000 }],
+    };
+    const p = planPayment({
+      kind: 'EXTRA',
+      date: '2028-03-18',
+      amount: 500_000,
+      open: openFrom(buildSchedule(withExtra), '2028-04-15'),
+      loan: withExtra,
+    });
+    expect(p.extra!.date).toBe('2028-03-20');
+    expect(
+      p.assumptions.some((a) => a.includes('el día de tu último abono')),
+    ).toBe(true);
+    expect(p.assumptions.some((a) => a.includes('ya está pagada'))).toBe(false);
+  });
+
   it('con un abono anterior: el nuevo parte del capital que dejó ese abono', () => {
     const withExtra: LoanSpec = {
       ...loan,

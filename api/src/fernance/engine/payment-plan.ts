@@ -74,6 +74,12 @@ export interface PaymentInput {
    * pago es antes, lo que va a capital cuenta desde ese día (justo después de esa cuota).
    */
   notBefore?: DateKey | null;
+  /**
+   * Desde qué día rigen las condiciones: lo que va a capital no cuenta antes, porque lo de antes ya está incluido en
+   * ellas. Pasa cuando cambian las condiciones después de pagar por adelantado la cuota del periodo: rigen desde que
+   * vence esa cuota, y un pago de hoy cuenta desde ese día.
+   */
+  startsOn?: DateKey | null;
   order?: readonly AllocationBucket[];
 }
 
@@ -250,7 +256,10 @@ export function planPayment(input: PaymentInput): PaymentPlan {
     if (kind === 'PAYOFF') {
       // Cancelar es pagar todo: también lo que queda antes del día desde el que cuenta (una cuota ya pagada más
       // adelante o un abono anterior).
-      let cutoff: DateKey = latest(date, input.notBefore);
+      let cutoff: DateKey = latest(
+        latest(date, input.notBefore),
+        input.startsOn,
+      );
       for (const e of existing) cutoff = latest(cutoff, e.date);
       for (const t of targets) cutoff = latest(cutoff, t.dueDate);
       targets = open.filter((i) => i.dueDate <= cutoff || i.partial);
@@ -377,11 +386,24 @@ export function planPayment(input: PaymentInput): PaymentPlan {
     );
 
   // Lo que sobre va a capital desde el último de estos días: el del pago, la última cuota que cubre, la última
-  // cuota ya pagada y el último abono (un abono no puede cambiar una cuota pagada ni un abono anterior).
+  // cuota ya pagada, el día en que empiezan las condiciones y el último abono (un abono no puede cambiar una cuota
+  // pagada, lo que ya incluyen las condiciones ni un abono anterior).
   let extraDate: DateKey = date;
   for (const t of targets) extraDate = latest(extraDate, t.dueDate);
   extraDate = latest(extraDate, input.notBefore);
+  extraDate = latest(extraDate, input.startsOn);
   for (const e of existing) extraDate = latest(extraDate, e.date);
+  /** Por qué lo que va a capital cuenta desde un día posterior al del pago (lo que lo corrió hasta ahí). */
+  const whyLater = (when: DateKey): string => {
+    const d = longDateEs(when);
+    if (targets.some((t) => t.dueDate === when))
+      return `Lo que pasa de la cuota se abona a capital el ${d}, justo después de pagarla.`;
+    if (input.notBefore === when)
+      return `Lo que va a capital cuenta desde el ${d}: la cuota de ese día ya está pagada con sus intereses, así que el abono baja las cuotas siguientes.`;
+    if (existing.some((e) => e.date === when))
+      return `Lo que va a capital cuenta desde el ${d}, el día de tu último abono: un pago no puede ir antes de un abono ya registrado.`;
+    return `Lo que va a capital cuenta desde el ${d}, cuando empiezan las condiciones vigentes: lo de antes ya está incluido en ellas.`;
+  };
 
   // Un cronograma del banco no sabe de abonos: para cancelar se calcula como pagos fijos en sus fechas.
   const calcLoan =
@@ -535,12 +557,7 @@ export function planPayment(input: PaymentInput): PaymentPlan {
         fees: moneyStr(parts.FEES),
         principal: moneyStr(parts.PRINCIPAL),
       };
-      if (extraDate > date)
-        assumptions.push(
-          targets.some((t) => t.dueDate === extraDate)
-            ? `Lo que pasa de la cuota se abona a capital el ${longDateEs(extraDate)}, justo después de pagarla.`
-            : `Lo que va a capital cuenta desde el ${longDateEs(extraDate)}: la cuota de ese día ya está pagada con sus intereses, así que el abono baja las cuotas siguientes.`,
-        );
+      if (extraDate > date) assumptions.push(whyLater(extraDate));
       if (parts.INTEREST.gt(0))
         assumptions.push(
           'El abono paga primero los intereses causados hasta ese día; lo demás baja el capital.',
