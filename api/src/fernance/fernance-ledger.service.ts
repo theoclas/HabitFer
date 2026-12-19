@@ -27,6 +27,9 @@ export type Scope = {
  * El libro mayor de FerFinance: qué cuentas se miran (una, un libro o todas), cuánto tiene cada una y los nombres
  * para mostrar los movimientos.
  */
+/** Un día en milisegundos. */
+const DAY_MS = 86_400_000;
+
 @Injectable()
 export class FernanceLedgerService {
   constructor(private prisma: PrismaService) {}
@@ -150,11 +153,31 @@ export class FernanceLedgerService {
           _sum: { toAmount: true },
         }),
         // Las cuotas pagadas con «Pagar» de antes. Las pagadas con «Registrar pago» cuentan por el pago (una vez).
+        // La base solo trae las de estas cuentas y hasta ese día (con margen); la cuenta exacta se hace abajo.
         this.prisma.creditInstallment.findMany({
           where: {
             status: InstallmentStatus.PAID,
             paidByPayments: false,
             credit: { userId },
+            AND: [
+              {
+                OR: [
+                  { paidAccountId: { in: ids } },
+                  { paidAccountId: null, credit: { accountId: { in: ids } } },
+                ],
+              },
+              {
+                OR: [
+                  { paidDate: { lte: until } },
+                  // Sin fecha de pago cuenta el día (en Colombia) en que se marcó: dos días de margen.
+                  {
+                    paidDate: null,
+                    paidAt: { lt: new Date(until.getTime() + 2 * DAY_MS) },
+                  },
+                  { paidDate: null, paidAt: null, dueDate: { lte: until } },
+                ],
+              },
+            ],
           },
           select: {
             amount: true,
@@ -167,8 +190,9 @@ export class FernanceLedgerService {
             credit: { select: { accountId: true } },
           },
         }),
-        // Los pagos de créditos: cada uno sale una sola vez de su cuenta, por todo lo que se pagó.
-        this.prisma.creditPayment.findMany({
+        // Los pagos de créditos: cada uno sale una sola vez de su cuenta, por todo lo que se pagó (sumados en la base).
+        this.prisma.creditPayment.groupBy({
+          by: ['accountId'],
           where: {
             userId,
             status: CreditPaymentStatus.ACTIVE,
@@ -182,7 +206,7 @@ export class FernanceLedgerService {
                 }
               : { date: { lte: until } }),
           },
-          select: { accountId: true, amount: true },
+          _sum: { amount: true },
         }),
       ]);
     const wanted = new Set(ids);
@@ -198,7 +222,7 @@ export class FernanceLedgerService {
     for (const p of payments)
       installmentsPaid.push({
         accountId: p.accountId,
-        amount: decimalToNumber(p.amount),
+        amount: decimalToNumber(p._sum.amount),
       });
     return combineBalances(
       accounts.map((a) => ({

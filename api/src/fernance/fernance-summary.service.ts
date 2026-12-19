@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import {
   CreditMode,
   CreditPaymentStatus,
+  InstallmentStatus,
   type FinanceAccountType,
 } from '@prisma/client';
 import { localTodayKey, parseDateKey, toDateKey } from '../common/date.utils';
@@ -56,7 +57,10 @@ export class FernanceSummaryService {
       this.prisma.credit.findMany({
         where: { userId },
         include: {
-          installments: true,
+          // Las reemplazadas (SKIPPED) no cuentan en el resumen: no se leen.
+          installments: {
+            where: { status: { not: InstallmentStatus.SKIPPED } },
+          },
           payments: {
             where: { status: CreditPaymentStatus.ACTIVE },
             include: { allocations: true },
