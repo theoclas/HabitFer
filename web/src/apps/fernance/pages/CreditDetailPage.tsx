@@ -1,6 +1,6 @@
-import { ArrowLeftOutlined, CheckOutlined, DeleteOutlined, EditOutlined, FileDoneOutlined, RedoOutlined, StopOutlined, SwapOutlined, UndoOutlined } from "@ant-design/icons";
+import { ArrowLeftOutlined, CheckOutlined, DeleteOutlined, EditOutlined, FileDoneOutlined, PlusOutlined, RedoOutlined, StopOutlined, SwapOutlined, UndoOutlined } from "@ant-design/icons";
 import { App, Button, Segmented, Skeleton } from "antd";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { todayKey } from "../../../utils/dates";
 import { apiErrorMessage } from "../../habitfer/format";
@@ -9,7 +9,9 @@ import { CreditStatusChip, EmptyState, longDate } from "../components/bits";
 import { AmortizationTable } from "../components/credit/AmortizationTable";
 import { CompleteFinancialInfo } from "../components/credit/CompleteFinancialInfo";
 import { CreditConditions } from "../components/credit/CreditConditions";
+import { CreditPaymentsPanel } from "../components/credit/CreditPaymentsPanel";
 import { ExtraPaymentSimulator } from "../components/credit/ExtraPaymentSimulator";
+import { RegisterPaymentSheet, type PaymentIntent } from "../components/credit/RegisterPaymentSheet";
 import { CreditFormModal } from "../components/CreditFormModal";
 import { FfHelp } from "../components/FfHelp";
 import { InstallmentEditModal } from "../components/InstallmentEditModal";
@@ -23,7 +25,7 @@ import type { Credit, CreditInstallment, CreditScheduleResponse } from "../types
 
 const BASE = "/app/fernance";
 
-type Tab = "resumen" | "amortizacion" | "condiciones" | "abono";
+type Tab = "resumen" | "pagos" | "amortizacion" | "condiciones" | "abono";
 
 const REPLACED_LABELS = {
   REPLACED_BY_TERMS: "Reemplazada por condiciones nuevas",
@@ -39,6 +41,7 @@ export function CreditDetailPage() {
   const [credit, setCredit] = useState<Credit | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [payTarget, setPayTarget] = useState<PayTarget | null>(null);
+  const [payIntent, setPayIntent] = useState<PaymentIntent | null>(null);
   const [editInst, setEditInst] = useState<CreditInstallment | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [replanOpen, setReplanOpen] = useState(false);
@@ -64,10 +67,20 @@ export function CreditDetailPage() {
 
   const financial = credit?.mode === "FINANCIAL";
   const changeable = Boolean(credit && credit.status === "ACTIVE" && credit.pendingCount > 0);
-  const tabs: { value: Tab; label: string }[] = financial
+  const tabs: { value: Tab; label: ReactNode }[] = financial
     ? [
         { value: "resumen", label: "Resumen" },
-        { value: "amortizacion", label: "Amortización" },
+        { value: "pagos", label: "Pagos" },
+        {
+          value: "amortizacion",
+          // Con cinco pestañas, en un teléfono angosto «Amortización» no cabe: ahí se lee «Tabla».
+          label: (
+            <>
+              <span className="ff-tab-long">Amortización</span>
+              <span className="ff-tab-short">Tabla</span>
+            </>
+          ),
+        },
         { value: "condiciones", label: "Condiciones" },
         ...(changeable ? [{ value: "abono" as const, label: "Simular abono" }] : []),
       ]
@@ -141,6 +154,8 @@ export function CreditDetailPage() {
   const cancelled = credit.status === "CANCELLED";
   const tags = creditTags(credit);
   const openFinancial = changeable ? () => setFinancialOpen(true) : null;
+  // En un crédito con tasa se paga con «Registrar pago»: el botón va en la cuota más vieja por pagar.
+  const firstPendingId = credit.installments.find((i) => i.status === "PENDING")?.id ?? null;
 
   const toggleCancel = () => {
     if (cancelled) {
@@ -294,6 +309,11 @@ export function CreditDetailPage() {
         )}
 
         <div className="ff-actions">
+          {financial && changeable && (
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => setPayIntent({ kind: "INSTALLMENT" })}>
+              Registrar pago
+            </Button>
+          )}
           <Button icon={<EditOutlined />} onClick={() => setEditOpen(true)}>
             Editar
           </Button>
@@ -327,6 +347,8 @@ export function CreditDetailPage() {
             {credit.installments.map((inst, idx) => {
               const k = idx + 1;
               const paid = inst.status === "PAID";
+              const byPayments = paid && inst.paidByPayments === true;
+              const covered = paid ? 0 : (inst.coveredAmount ?? 0);
               const late = !paid && !cancelled && inst.dueDate < today;
               const parts = inst.principalPart !== null || inst.interestPart !== null;
               return (
@@ -343,13 +365,19 @@ export function CreditDetailPage() {
                         <>
                           <span className="ff-chip ff-chip--ok">Pagada</span>
                           el {longDate(inst.paidDate ?? inst.dueDate, today)}
-                          {inst.paidAmount !== null && inst.paidAmount !== inst.amount ? <> · pagaste {formatMoney(inst.paidAmount)}</> : null}
+                          {!byPayments && inst.paidAmount !== null && inst.paidAmount !== inst.amount ? <> · pagaste {formatMoney(inst.paidAmount)}</> : null}
                           {inst.paidAccountId ? <> · desde {accountName(inst.paidAccountId)}</> : null}
                         </>
                       ) : (
                         <>
                           <span className={`ff-chip ${late ? "ff-chip--late" : cancelled ? "" : "ff-chip--gold"}`}>{cancelled ? "No cuenta" : dueLabel(inst.dueDate, today)}</span>
                           vence el {longDate(inst.dueDate, today)}
+                          {covered > 0 && (
+                            <>
+                              {" "}
+                              · <span className="ff-chip">Pagada en parte</span> faltan {formatMoney(inst.remaining ?? inst.amount - covered)}
+                            </>
+                          )}
                         </>
                       )}
                     </span>
@@ -370,7 +398,11 @@ export function CreditDetailPage() {
                     )}
                   </span>
                   <span className="ff-inst__end">
-                    {paid ? (
+                    {byPayments ? (
+                      <Button size="small" onClick={() => setTab("pagos")}>
+                        Ver pagos
+                      </Button>
+                    ) : paid ? (
                       <>
                         <Button size="small" onClick={() => setPayTarget(payTargetOf(inst))}>
                           Cambiar pago
@@ -384,6 +416,12 @@ export function CreditDetailPage() {
                           Revertir
                         </Button>
                       </>
+                    ) : financial ? (
+                      inst.id === firstPendingId && changeable ? (
+                        <Button size="small" type={late ? "primary" : "default"} onClick={() => setPayIntent({ kind: "INSTALLMENT" })}>
+                          Pagar
+                        </Button>
+                      ) : null
                     ) : (
                       <>
                         <Button size="small" type={late ? "primary" : "default"} onClick={() => setPayTarget(payTargetOf(inst))}>
@@ -428,6 +466,15 @@ export function CreditDetailPage() {
         </section>
       )}
 
+      {tab === "pagos" && financial && (
+        <section className="ff-card" aria-labelledby="ff-pay-title">
+          <h2 id="ff-pay-title" className="ff-section-title">
+            Pagos
+          </h2>
+          <CreditPaymentsPanel credit={credit} canPay={changeable} onPay={() => setPayIntent({ kind: "INSTALLMENT" })} onChanged={updated} />
+        </section>
+      )}
+
       {tab === "amortizacion" && financial && (
         <section className="ff-card" aria-labelledby="ff-amort-title">
           <h2 id="ff-amort-title" className="ff-section-title">
@@ -452,11 +499,17 @@ export function CreditDetailPage() {
           <h2 id="ff-sim-title" className="ff-section-title ff-help-label">
             Simular un abono <FfHelp term="abono" />
           </h2>
-          <ExtraPaymentSimulator creditId={credit.id} today={today} from={credit.terms?.effectiveFrom ?? null} />
+          <ExtraPaymentSimulator
+            creditId={credit.id}
+            today={today}
+            from={credit.terms?.effectiveFrom ?? null}
+            onRegister={(amount, date) => setPayIntent({ kind: "EXTRA", amount, date })}
+          />
         </section>
       )}
 
       <PayInstallmentModal target={payTarget} onClose={() => setPayTarget(null)} onDone={updated} />
+      {financial && <RegisterPaymentSheet intent={payIntent} credit={credit} onClose={() => setPayIntent(null)} onDone={updated} onStale={load} />}
       <InstallmentEditModal installment={editInst} onClose={() => setEditInst(null)} onDone={updated} />
       <CreditFormModal open={editOpen} credit={credit} onClose={() => setEditOpen(false)} onDone={updated} />
       <ReplanModal open={replanOpen} credit={credit} onClose={() => setReplanOpen(false)} onDone={updated} />

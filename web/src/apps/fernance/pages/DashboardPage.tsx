@@ -78,8 +78,8 @@ export function DashboardPage() {
   }
 
   const openMovement = (m: MovementItem) => {
-    if (m.kind === "installment") {
-      if (m.creditId) navigate(`${BASE}/credits/${m.creditId}`);
+    if (m.kind !== "tx") {
+      if (m.creditId) navigate(`${BASE}/credits/${m.creditId}${m.kind === "payment" ? "?tab=pagos" : ""}`);
     } else openQuickAdd({ edit: m });
   };
 

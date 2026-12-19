@@ -39,6 +39,7 @@ export function BackupCard({ onImported }: { onImported: () => void }) {
           [r.shortcuts, "de «lo de siempre»"],
           [r.credits, "créditos"],
           [r.installments, "cuotas"],
+          [r.creditPayments ?? 0, "pagos de créditos"],
         ] as const
       )
         .filter(([n]) => n > 0)

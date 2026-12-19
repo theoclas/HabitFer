@@ -9,7 +9,7 @@ import { applyFinancial, engineSolve, previewFinancial } from "../../api";
 import { useFinanceContext } from "../../context/FinanceContext";
 import { buildTermsPayload, LEGACY_MEANING_LABELS, termsFormFromCredit, type TermsForm } from "../../credit-form";
 import { formatCop, formatMoney, fullDate } from "../../money";
-import type { CompleteFinancialPayload, Credit, FinancialPreview, LegacyTotalMeaning, OverdueAction, SolveResponse } from "../../types";
+import { TERMS_REASON_LABELS, type CompleteFinancialPayload, type Credit, type CreditTermsReason, type FinancialPreview, type LegacyTotalMeaning, type OverdueAction, type SolveResponse } from "../../types";
 import { SolvePreview } from "./SolvePreview";
 import { TermsFields } from "./TermsFields";
 import { useLiveApi } from "./useLiveApi";
@@ -26,6 +26,14 @@ type Props = {
 };
 
 const LEGACY_ORDER: LegacyTotalMeaning[] = ["TOTAL_TO_PAY", "PRINCIPAL", "CURRENT_BALANCE", "UNKNOWN"];
+
+/** Por qué cambian las condiciones: queda con la versión nueva, en el historial. */
+const REASON_ORDER: { value: Exclude<CreditTermsReason, "INITIAL">; text: string }[] = [
+  { value: "REFINANCE", text: "El banco te dio un crédito nuevo para pagar este (otra tasa, otro plazo o más plata)." },
+  { value: "RATE_CHANGE", text: "Cambió la tasa (por ejemplo, una tasa variable) y el banco recalculó la cuota." },
+  { value: "CORRECTION", text: "Los datos que anotaste estaban mal y los corriges con los del extracto." },
+  { value: "OTHER", text: "Cambió otra cosa: el plazo, la fecha de pago, los seguros…" },
+];
 
 export function CompleteFinancialInfo({ open, credit, mode, onClose, onDone, onStale }: Props) {
   const isMobile = useIsMobile();
@@ -60,6 +68,7 @@ function Body({ credit, mode, onClose, onDone, onStale }: Omit<Props, "open">) {
   const [terms, setTerms] = useState<TermsForm>(() => termsFormFromCredit(credit, todayKey()));
   const [advanced, setAdvanced] = useState(() => Boolean(credit.terms && (credit.terms.system !== "FRENCH" || credit.charges.length > 0 || credit.terms.periodMonths !== 1)));
   const [overdueAction, setOverdueAction] = useState<OverdueAction | null>(null);
+  const [reason, setReason] = useState<CreditTermsReason | null>(null);
   const [saving, setSaving] = useState(false);
   const formStep = mode === "complete" ? 1 : 0;
 
@@ -69,9 +78,10 @@ function Body({ credit, mode, onClose, onDone, onStale }: Omit<Props, "open">) {
       expectedVersion: credit.terms?.version ?? 0,
       ...(mode === "complete" && legacy ? { legacyTotalMeaning: legacy } : {}),
       ...(overdueAction ? { overdueAction } : {}),
+      ...(mode === "change" && reason ? { reason } : {}),
       terms: termsPayload,
     }),
-    [credit.terms?.version, mode, legacy, overdueAction, termsPayload],
+    [credit.terms?.version, mode, legacy, overdueAction, reason, termsPayload],
   );
   // Mientras se escriben los datos, una línea con la cuota; en la revisión, el antes y después completo.
   const quick = useLiveApi(step === formStep ? termsPayload : null, engineSolve, 450);
@@ -79,7 +89,7 @@ function Body({ credit, mode, onClose, onDone, onStale }: Omit<Props, "open">) {
   const preview = useLiveApi(step === reviewStep ? payload : null, fetchPreview, 250);
   const p = preview.data;
 
-  const canNext = step === 0 && mode === "complete" ? Boolean(legacy) : true;
+  const canNext = step === 0 ? (mode === "complete" ? Boolean(legacy) : Boolean(reason)) : true;
   const canApply = Boolean(p && p.status === "OK" && p.after && p.versionMatches && !preview.error && !preview.loading && (!p.needsOverdueAction || overdueAction));
 
   const apply = async () => {
@@ -137,6 +147,23 @@ function Body({ credit, mode, onClose, onDone, onStale }: Omit<Props, "open">) {
           </section>
         )}
 
+        {step === formStep && mode === "change" && (
+          <fieldset className="ff-pay__strategy" aria-describedby="cf-reason-hint">
+            <legend className="ff-terms__title">¿Por qué cambian?</legend>
+            <Radio.Group className="ff-choices" value={reason} onChange={(e) => setReason(e.target.value as CreditTermsReason)}>
+              {REASON_ORDER.map((r) => (
+                <Radio key={r.value} value={r.value} className="ff-choice">
+                  <strong>{TERMS_REASON_LABELS[r.value]}</strong>
+                  <span>{r.text}</span>
+                </Radio>
+              ))}
+            </Radio.Group>
+            <p id="cf-reason-hint" className="ff-hint">
+              Queda anotado con las condiciones nuevas. Los pagos ya hechos no cambian.
+            </p>
+          </fieldset>
+        )}
+
         {step === formStep && (
           <section className="ff-wizard__form" aria-label={steps[formStep]}>
             <p className="ff-hint">
@@ -163,6 +190,7 @@ function Body({ credit, mode, onClose, onDone, onStale }: Omit<Props, "open">) {
                 Las condiciones de este crédito cambiaron mientras tanto. Cierra y vuelve a abrirlo para ver lo último.
               </p>
             )}
+            {p?.savings && <SavingsLine s={p.savings} />}
             {p?.after && <Comparison p={p} />}
             {p?.needsOverdueAction && <OverdueChoice p={p} value={overdueAction} onChange={setOverdueAction} />}
             <SolvePreview result={p} loading={preview.loading} error={preview.error} />
@@ -211,6 +239,41 @@ function QuickLine({ data, loading, error }: { data: SolveResponse | null; loadi
       {s.endDate ? ` · termina el ${fullDate(s.endDate)}` : ""}
       {data.rateSource === "IMPLIED" ? " · tasa estimada" : ""}
     </p>
+  );
+}
+
+/** Lo que cambia con las condiciones nuevas, en una frase: intereses y cargos que faltan, cuota, cuotas y fecha de fin. */
+function SavingsLine({ s }: { s: NonNullable<FinancialPreview["savings"]> }) {
+  const plural = (n: number, one: string, many: string) => (n === 1 ? one : `${n} ${many}`);
+  const extras = [
+    s.installment > 0 ? `la cuota baja ${formatMoney(s.installment)}` : s.installment < 0 ? `la cuota sube ${formatMoney(-s.installment)}` : null,
+    s.installmentsLess > 0
+      ? plural(s.installmentsLess, "1 cuota menos", "cuotas menos")
+      : s.installmentsLess < 0
+        ? plural(-s.installmentsLess, "1 cuota más", "cuotas más")
+        : null,
+    s.endDateAfter && s.endDateBefore && s.endDateAfter !== s.endDateBefore ? `terminas el ${fullDate(s.endDateAfter)} (antes el ${fullDate(s.endDateBefore)})` : null,
+  ].filter(Boolean);
+  const head =
+    s.costs > 0 ? (
+      <>
+        Con las condiciones nuevas pagas <strong>{formatMoney(s.costs)} menos</strong> en intereses y cargos
+      </>
+    ) : s.costs < 0 ? (
+      <>
+        Con las condiciones nuevas pagas <strong>{formatMoney(-s.costs)} más</strong> en intereses y cargos
+      </>
+    ) : (
+      <>Los intereses y cargos que faltan quedan iguales</>
+    );
+  return (
+    <>
+      <p className={`ff-savings${s.costs < 0 ? " is-cost" : ""}`} role="status">
+        {head}
+        {extras.length ? `: ${extras.join(", ")}.` : "."}
+      </p>
+      <p className="ff-hint">Si el banco cobra algo por el cambio (estudio de crédito, comisión), agrégalo como cargo para que la comparación sea justa.</p>
+    </>
   );
 }
 

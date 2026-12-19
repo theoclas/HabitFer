@@ -7,7 +7,7 @@ import type { CreditInstallment, CreditScheduleResponse, ScheduleRow } from "../
 import { FfHelp } from "../FfHelp";
 import { PartHead } from "./SolvePreview";
 
-type RowStatus = "PAID" | "OVERDUE" | "PENDING" | "PAST" | "EXTRA" | "PLAN";
+type RowStatus = "PAID" | "PARTIAL" | "OVERDUE" | "PENDING" | "PAST" | "EXTRA" | "PLAN";
 
 type RowView = {
   key: string;
@@ -26,6 +26,7 @@ type RowView = {
 
 const STATUS_LABELS: Record<RowStatus, string> = {
   PAID: "Pagada",
+  PARTIAL: "Pagada en parte",
   OVERDUE: "Vencida",
   PENDING: "Pendiente",
   PAST: "Tomada como pagada",
@@ -35,6 +36,7 @@ const STATUS_LABELS: Record<RowStatus, string> = {
 
 const STATUS_TONE: Record<RowStatus, string> = {
   PAID: "ff-chip--ok",
+  PARTIAL: "ff-chip--gold",
   OVERDUE: "ff-chip--late",
   PENDING: "ff-chip--gold",
   PAST: "",
@@ -110,7 +112,8 @@ export function AmortizationTable({ data, today }: Props) {
         const inst = r.seq !== null ? bySeq.get(r.seq) : undefined;
         if (!inst) return { status: "PAST", paidDate: null };
         if (inst.status === "PAID") return { status: "PAID", paidDate: inst.paidDate };
-        return { status: inst.dueDate < today ? "OVERDUE" : "PENDING", paidDate: null };
+        if (inst.dueDate < today) return { status: "OVERDUE", paidDate: null };
+        return { status: (inst.coveredAmount ?? 0) > 0 ? "PARTIAL" : "PENDING", paidDate: null };
       }),
     [data.contract.rows, bySeq, today],
   );
@@ -129,7 +132,7 @@ export function AmortizationTable({ data, today }: Props) {
       if (year !== "ALL" && !r.date.startsWith(year)) return false;
       if (view === "contract" && statusFilter !== "ALL") {
         if (statusFilter === "PAID" && r.status !== "PAID" && r.status !== "PAST") return false;
-        if (statusFilter === "PENDING" && r.status !== "PENDING" && r.status !== "OVERDUE") return false;
+        if (statusFilter === "PENDING" && r.status !== "PENDING" && r.status !== "PARTIAL" && r.status !== "OVERDUE") return false;
         if (statusFilter === "OVERDUE" && r.status !== "OVERDUE") return false;
       }
       if (q) {
@@ -248,6 +251,21 @@ export function AmortizationTable({ data, today }: Props) {
           </div>
         )}
       </dl>
+
+      {view === "contract" && (data.stats.extraPrincipal ?? 0) > 0 && (
+        <p className="ff-savings" role="note">
+          Abonaste <strong>{formatMoney(data.stats.extraPrincipal ?? 0)}</strong> a capital por fuera de las cuotas
+          {(data.stats.interestSaved ?? 0) > 0 ? (
+            <>
+              : te ahorras unos <strong>{formatMoney(data.stats.interestSaved ?? 0)}</strong> en {data.charges.length > 0 ? "intereses y seguros" : "intereses"}
+              {(data.stats.installmentsSaved ?? 0) > 0 ? ` y ${data.stats.installmentsSaved === 1 ? "1 cuota" : `${data.stats.installmentsSaved} cuotas`}` : ""} frente a la tabla sin abonos.
+            </>
+          ) : (
+            "."
+          )}{" "}
+          Los abonos salen en la tabla como filas «Abono».
+        </p>
+      )}
 
       {view === "contract" && pastCount > 0 && (
         <p className="ff-hint">

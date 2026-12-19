@@ -8,6 +8,10 @@ import type {
   CreateFinancialPayload,
   Credit,
   CreditPayload,
+  CreditPayment,
+  CreditPaymentHistory,
+  CreditPaymentInput,
+  CreditPaymentResult,
   CreditScheduleResponse,
   CreditsOverview,
   CreditUpdate,
@@ -29,6 +33,7 @@ import type {
   MovementsQuery,
   MovementsResponse,
   ParseResult,
+  PaymentPreview,
   PayPayload,
   QuickData,
   ReconcileResult,
@@ -272,6 +277,40 @@ export async function applyFinancial(id: string, payload: CompleteFinancialPaylo
 /** ¿Qué pasa si abono? Antes, reducir plazo, reducir cuota y cancelar todo. No guarda nada. */
 export async function simulateExtraPayment(id: string, payload: { date: string; amount: number }, signal?: AbortSignal) {
   const { data } = await api.post<ExtraComparison>("/fernance/credits/" + id + "/simulate/extra-payment", payload, { signal });
+  return data;
+}
+
+/* ---------- Pagos de verdad (fase 2) ---------- */
+
+/** Cómo se repartiría un pago (cuota, abono o cancelar) y qué le pasa a la tabla. No guarda nada. */
+export async function previewCreditPayment(id: string, payload: CreditPaymentInput, signal?: AbortSignal) {
+  const { data } = await api.post<PaymentPreview>("/fernance/credits/" + id + "/payments/preview", payload, { signal });
+  return data;
+}
+
+/**
+ * Registra el pago. `idempotencyKey` es la misma en los reintentos (doble clic, red): el pago se guarda una vez.
+ * Con `stateToken` (de la vista previa), si el crédito cambió mientras tanto responde 409.
+ */
+export async function createCreditPayment(id: string, payload: CreditPaymentInput & { idempotencyKey: string; stateToken?: string; note?: string }) {
+  const { data } = await api.post<CreditPaymentResult>("/fernance/credits/" + id + "/payments", payload);
+  return data;
+}
+
+export async function fetchCreditPayments(id: string) {
+  const { data } = await api.get<CreditPaymentHistory>("/fernance/credits/" + id + "/payments");
+  return data;
+}
+
+/** Corrige la cuenta, el día (si no tiene abono) o la nota de un pago. */
+export async function updateCreditPayment(paymentId: string, payload: { accountId?: string; date?: string; note?: string }) {
+  const { data } = await api.patch<{ payment: CreditPayment; credit: Credit }>("/fernance/credit-payments/" + paymentId, payload);
+  return data;
+}
+
+/** Reversa el último pago: las cuotas vuelven a como estaban y la plata vuelve a la cuenta. */
+export async function reverseCreditPayment(paymentId: string, reason?: string) {
+  const { data } = await api.post<{ payment: CreditPayment; credit: Credit }>("/fernance/credit-payments/" + paymentId + "/reverse", reason ? { reason } : {});
   return data;
 }
 

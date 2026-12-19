@@ -1221,3 +1221,47 @@ dl.ff-kv { margin: 0; }
   .ff-quick,
   .ff-sim .is-loading { transition: none; }
 }
+
+/* ---------- Pagos de verdad (fase 2) ---------- */
+.ff-kv .ff-kv__sub { font-size: 0.78rem; font-weight: 500; text-transform: none; letter-spacing: 0; line-height: 1.35; color: var(--ff-muted); }
+.ff-form-stack { display: grid; gap: 12px; }
+.ff-pay__kindhint { margin-top: -8px; display: flex; align-items: center; gap: 2px; flex-wrap: wrap; }
+.ff-pay__check { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.ff-pay__strategy { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 8px; }
+.ff-pay__strategy legend { margin-bottom: 8px; }
+.ff-pay__preview { display: grid; gap: 10px; min-width: 0; border-top: 1px solid var(--ff-line); padding-top: 14px; }
+.ff-pay__preview > div { display: grid; gap: 10px; min-width: 0; }
+.ff-pay__preview .is-loading { opacity: 0.6; transition: opacity 0.2s; }
+.ff-pay__preview .ff-note { display: grid; gap: 8px; justify-items: start; }
+.ff-pay__preview .ff-note p { margin: 0; }
+.ff-pay__parts { list-style: none; margin: 0; padding: 8px 12px; display: grid; background: var(--ff-sunk); border-radius: 12px; }
+.ff-pay__parts li { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 5px 0; color: var(--ff-body); }
+.ff-pay__parts li > span { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.ff-pay__parts b { font-variant-numeric: tabular-nums; color: var(--ff-ink); white-space: nowrap; }
+.ff-pay__parts .ff-pay__total { border-top: 1px solid var(--ff-line); margin-top: 4px; padding-top: 9px; font-weight: 700; color: var(--ff-ink); }
+.ff-pay__insts { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.ff-pay__insts li { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 0.9rem; color: var(--ff-body); }
+.ff-pay__extra { display: grid; gap: 8px; min-width: 0; }
+.ff-payhist { display: grid; gap: 14px; min-width: 0; }
+.ff-payhist__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.ff-payhist__item { border: 1px solid var(--ff-line); border-radius: 14px; padding: 10px 12px; display: grid; gap: 6px; background: var(--ff-surface); min-width: 0; }
+.ff-payhist__item.is-reversed { border-style: dashed; background: transparent; }
+.ff-payhist__item.is-reversed .ff-row__title { color: var(--ff-muted); }
+.ff-payhist__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px 12px; flex-wrap: wrap; }
+.ff-payhist__head .ff-row__main { min-width: 0; flex: 1 1 220px; }
+.ff-payhist__actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.ff-payhist__detail summary { cursor: pointer; color: var(--ff-muted); font-weight: 600; font-size: 0.86rem; width: fit-content; }
+.ff-payhist__detail summary:focus-visible { outline: 2px solid var(--ff-oro-fill); outline-offset: 2px; border-radius: 6px; }
+.ff-payhist__detail ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 3px; font-size: 0.86rem; color: var(--ff-muted); }
+.ff-savings { margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--ff-esmeralda-soft); color: var(--ff-ink); font-size: 0.92rem; }
+.ff-savings.is-cost { background: var(--ff-cobre-soft); }
+@media (prefers-reduced-motion: reduce) {
+  .ff-pay__preview .is-loading { transition: none; }
+}
+.ff-mrow__parts { display: inline-flex; flex-wrap: wrap; gap: 2px 10px; font-variant-numeric: tabular-nums; }
+.ff-mrow__parts > span { display: inline-flex; align-items: center; gap: 4px; }
+.ff-tab-short { display: none; }
+@media (max-width: 430px) {
+  .ff-tab-long { display: none; }
+  .ff-tab-short { display: inline; }
+}

@@ -15,7 +15,7 @@ import { MovementRow } from "../components/MovementRow";
 import { PeriodPicker } from "../components/PeriodPicker";
 import { ScopeSelector } from "../components/ScopeSelector";
 import { monthLabel, rangeLabel, useFinanceContext } from "../context/FinanceContext";
-import { formatCop, formatCopSigned } from "../money";
+import { formatCop, formatCopSigned, formatMoney } from "../money";
 import { categoryLabel, categoryTree, dayHeading, firstReconciled, groupByDay } from "../movements";
 import { MOVEMENT_TYPE_LABELS, type CategoryKind, type MovementItem, type MovementType, type MovementsResponse } from "../types";
 
@@ -107,9 +107,10 @@ export function MovementsPage() {
       return next;
     });
 
+  // Las cuotas y los pagos de un crédito se ven (y se corrigen) en su crédito.
   const open = (m: MovementItem) => {
-    if (m.kind === "installment") {
-      if (m.creditId) navigate(`${BASE}/credits/${m.creditId}`);
+    if (m.kind !== "tx") {
+      if (m.creditId) navigate(`${BASE}/credits/${m.creditId}${m.kind === "payment" ? "?tab=pagos" : ""}`);
     } else openQuickAdd({ edit: m });
   };
 
@@ -270,6 +271,11 @@ export function MovementsPage() {
           {data.totals.adjustments !== 0 && (
             <span>
               Ajustes <b>{formatCopSigned(data.totals.adjustments)}</b>
+            </span>
+          )}
+          {(data.totals.creditPrincipal ?? 0) + (data.totals.creditCost ?? 0) > 0 && (
+            <span title="De lo pagado a créditos con su reparto: lo que bajó la deuda y lo que costó (intereses, seguros y cargos).">
+              A créditos: capital <b>{formatMoney(data.totals.creditPrincipal ?? 0)}</b> · intereses y cargos <b>{formatMoney(data.totals.creditCost ?? 0)}</b>
             </span>
           )}
           <span className="ff-totals__net">

@@ -1,5 +1,5 @@
 import { Checkbox } from "antd";
-import { formatCop } from "../money";
+import { formatCop, formatMoney } from "../money";
 import type { MovementItem } from "../types";
 import { Money } from "./Money";
 
@@ -26,6 +26,10 @@ export function MovementRow({ m, onOpen, selectable = false, selected = false, o
   const where =
     m.type === "TRANSFER" ? `${m.accountName} → ${m.toAccountName ?? "Cuenta"}` : m.accountName;
   const category = m.categoryName && m.categoryName !== m.title ? m.categoryName : null;
+  // Lo pagado a un crédito, por partes (si se sabe): cuánto bajó la deuda y cuánto fue costo.
+  const b = m.breakdown;
+  const principal = b ? b.principal : 0;
+  const cost = b ? Math.round((b.interest + b.charges + b.other) * 100) / 100 : 0;
   const amountLabel =
     m.effect === 0 ? `${formatCop(m.amount)}, entre tus cuentas` : `${m.effect > 0 ? "entró" : "salió"} ${formatCop(Math.abs(m.effect))}`;
 
@@ -51,6 +55,20 @@ export function MovementRow({ m, onOpen, selectable = false, selected = false, o
             <span className="ff-dot" style={{ background: m.accountColor ?? undefined }} />
             <span>{where}</span>
             {m.type === "ADJUSTMENT" && <span className="ff-chip">Cuadre</span>}
+            {b && (principal > 0 || cost > 0) && (
+              <span className="ff-mrow__parts">
+                {principal > 0 && (
+                  <span>
+                    <i className="ff-swatch ff-swatch--capital" aria-hidden="true" /> capital {formatMoney(principal)}
+                  </span>
+                )}
+                {cost > 0 && (
+                  <span>
+                    <i className="ff-swatch ff-swatch--interest" aria-hidden="true" /> intereses y cargos {formatMoney(cost)}
+                  </span>
+                )}
+              </span>
+            )}
             {m.source === "TEXT" && (
               <span className="ff-chip" title="Lo escribiste como hablas">
                 Escrito
@@ -62,7 +80,7 @@ export function MovementRow({ m, onOpen, selectable = false, selected = false, o
           {m.effect === 0 ? (
             <span className="ff-amount ff-amount--muted">↔ {formatCop(m.amount)}</span>
           ) : (
-            <Money value={m.effect} signed tone={m.effect > 0 ? "in" : "out"} />
+            <Money value={m.effect} signed tone={m.effect > 0 ? "in" : "out"} cents={m.kind === "payment"} />
           )}
         </span>
       </button>

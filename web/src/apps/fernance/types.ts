@@ -50,9 +50,13 @@ export type FinanceCategory = {
   uses: number;
 };
 
+/** En qué se fue lo pagado a un crédito (si se sabe). `waived` no es plata: lo que el banco no cobró. */
+export type MovementBreakdown = { principal: number; interest: number; charges: number; other: number; waived: number };
+
 export type MovementItem = {
   id: string;
-  kind: "tx" | "installment";
+  /** `payment`: un pago de «Registrar pago» (sale una vez de su cuenta, con su reparto). */
+  kind: "tx" | "installment" | "payment";
   type: MovementType;
   date: string;
   /** Positivo, salvo en los ajustes. */
@@ -75,6 +79,10 @@ export type MovementItem = {
   creditId: string | null;
   creditName: string | null;
   createdAt: string | null;
+  /** Lo pagado a un crédito: capital, intereses, seguros y cargos (si se sabe). */
+  breakdown?: MovementBreakdown | null;
+  /** Solo en los pagos: cuota, abono o cancelación. */
+  paymentKind?: CreditPaymentKind | null;
 };
 
 export type MovementTotals = {
@@ -86,6 +94,9 @@ export type MovementTotals = {
   adjustments: number;
   net: number;
   count: number;
+  /** De lo pagado a créditos con reparto conocido: lo que bajó la deuda y lo que costó. */
+  creditPrincipal?: number;
+  creditCost?: number;
 };
 
 export type MovementsResponse = {
@@ -136,6 +147,15 @@ export type CreditInstallment = {
   /** Cuota reemplazada por condiciones nuevas (se guarda, ya no se paga). */
   supersededAt: string | null;
   supersededReason: SupersededReason | null;
+  /** Qué la reemplazó: un abono, un pago reversado o cancelar el crédito. */
+  supersededCause?: "EXTRA_PAYMENT" | "PAYMENT_REVERSED" | "PAID_OFF" | null;
+  supersededPaymentId?: string | null;
+  /** Pagada con «Registrar pago» (no con «Pagar» de antes). */
+  paidByPayments?: boolean;
+  /** Lo que los pagos ya cubrieron (si va pagada en parte). */
+  coveredAmount?: number;
+  /** Lo que falta de esta cuota. */
+  remaining?: number;
 };
 
 /* ---------- Créditos con tasa (fase 1) ---------- */
@@ -174,10 +194,27 @@ export type OverdueAction = "PAID" | "INCLUDED_IN_BALANCE";
 export type SolveField = "principal" | "rate" | "periods" | "installment" | "firstDueDate";
 
 /** Condiciones vigentes de un crédito con tasa (con su versión: también es el historial de tasas). */
+export type CreditTermsReason = "INITIAL" | "REFINANCE" | "RATE_CHANGE" | "CORRECTION" | "OTHER";
+
+export const TERMS_REASON_LABELS: Record<CreditTermsReason, string> = {
+  INITIAL: "Al registrarlo",
+  REFINANCE: "Refinanciación",
+  RATE_CHANGE: "Cambio de tasa",
+  CORRECTION: "Corrección de datos",
+  OTHER: "Otro motivo",
+};
+
 export type CreditTerms = {
   id: string;
   version: number;
+  /** Por qué cambiaron (null en las de antes de la fase 2). */
+  reason?: CreditTermsReason | null;
   effectiveFrom: string;
+  /**
+   * Desde qué día se puede anotar un pago: desde que rigen o, si empiezan más adelante (se cambiaron con la cuota del
+   * periodo ya pagada), desde el día en que se anotaron.
+   */
+  paymentsFrom?: string;
   system: AmortizationSystem;
   periodMonths: number;
   dayCount: DayCount;
@@ -266,7 +303,13 @@ export type Credit = {
   pendingTotal: number;
   overdueCount: number;
   overdueTotal: number;
-  nextDue: { id: string; dueDate: string; amount: number; daysLate: number } | null;
+  nextDue: { id: string; dueDate: string; amount: number; remaining?: number; daysLate: number } | null;
+  /** Pagos de «Registrar pago» (activos). */
+  paymentsCount?: number;
+  paymentsTotal?: number;
+  extraPrincipalTotal?: number;
+  interestPaidByPayments?: number;
+  lastPaymentDate?: string | null;
 };
 
 /** Un aviso del motor, en español claro. `field` dice qué dato revisar. */
@@ -427,6 +470,11 @@ export type CreditScheduleResponse = {
     overdueCount: number;
     endDate: string | null;
     pastNotRecorded: number;
+    /** Abonado a capital con pagos de verdad y cuántos pagos. `interestSaved`: lo que te ahorras con los abonos (intereses, seguros y cargos). */
+    extraPrincipal?: number;
+    paymentsCount?: number;
+    interestSaved?: number;
+    installmentsSaved?: number;
   };
   plan: PlannedPaymentPlan | null;
 };
@@ -451,6 +499,15 @@ export type FinancialPreview = SolveResponse & {
     nextDueDate: string | null;
   };
   after: { count: number; total: string; interest: string; charges: string; endDate: string | null; typicalPayment: string; firstDueDate: string } | null;
+  /** Al cambiar condiciones de un crédito con tasa: cuánto cambia lo que falta (positivo = ahorras). */
+  savings?: {
+    total: number;
+    costs: number;
+    installment: number;
+    installmentsLess: number;
+    endDateBefore: string | null;
+    endDateAfter: string | null;
+  } | null;
   overdue: { id: string; dueDate: string; amount: number }[];
   needsOverdueAction: boolean;
   replacedCount: number;
@@ -542,6 +599,8 @@ export type CreateFinancialPayload = GeneralInfoPayload & { mode: "FINANCIAL"; a
 export type CompleteFinancialPayload = GeneralInfoPayload & {
   /** La versión de condiciones que viste (0 si no tenía): si cambió mientras tanto, la API responde 409. */
   expectedVersion: number;
+  /** Por qué cambian las condiciones (refinanciación, cambio de tasa…). */
+  reason?: CreditTermsReason;
   legacyTotalMeaning?: LegacyTotalMeaning;
   overdueAction?: OverdueAction;
   terms: LoanTermsPayload;
@@ -709,6 +768,8 @@ export type FinanceImportReport = {
   shortcuts: number;
   credits: number;
   installments: number;
+  /** Pagos de créditos con su reparto (respaldo v4). */
+  creditPayments?: number;
 };
 
 /** Los libros. */
@@ -784,3 +845,137 @@ export const INSTITUTIONS = [
   "Global66",
   "Dale!",
 ];
+
+/* ---------- Pagos de verdad (fase 2) ---------- */
+
+export type CreditPaymentKind = "INSTALLMENT" | "EXTRA" | "PAYOFF";
+export type CreditExtraStrategy = "REDUCE_TERM" | "REDUCE_INSTALLMENT";
+export type CreditPaymentStatus = "ACTIVE" | "REVERSED";
+export type CreditAllocationPart = "LATE_INTEREST" | "INTEREST" | "INSURANCE" | "FEES" | "PRINCIPAL" | "OTHER" | "WAIVED";
+
+export const PAYMENT_KIND_LABELS: Record<CreditPaymentKind, string> = {
+  INSTALLMENT: "Cuota",
+  EXTRA: "Abono a capital",
+  PAYOFF: "Cancelar el crédito",
+};
+
+export const ALLOCATION_PART_LABELS: Record<CreditAllocationPart, string> = {
+  LATE_INTEREST: "Mora",
+  INTEREST: "Intereses",
+  INSURANCE: "Seguros",
+  FEES: "Cargos",
+  PRINCIPAL: "Capital",
+  OTHER: "Cobrado de más",
+  WAIVED: "No cobrado",
+};
+
+/** Lo de un pago por concepto. `extraPrincipal` = capital abonado por fuera de las cuotas. */
+export type PaymentTotals = { principal: number; extraPrincipal: number; interest: number; charges: number; other: number; waived: number };
+
+export type CreditPaymentAllocation = {
+  installmentId: string | null;
+  seq: number | null;
+  dueDate: string | null;
+  part: CreditAllocationPart;
+  amount: number;
+};
+
+export type CreditPayment = {
+  id: string;
+  kind: CreditPaymentKind;
+  status: CreditPaymentStatus;
+  date: string;
+  amount: number;
+  accountId: string;
+  termsId: string | null;
+  extraAmount: number;
+  extraDate: string | null;
+  extraStrategy: CreditExtraStrategy | null;
+  note: string | null;
+  createdAt: string;
+  reversedAt: string | null;
+  reversalReason: string | null;
+  totals: PaymentTotals;
+  allocations: CreditPaymentAllocation[];
+};
+
+export type CreditPaymentInput = {
+  kind: CreditPaymentKind;
+  date: string;
+  amount: number;
+  strategy?: CreditExtraStrategy;
+  bankCharged?: boolean;
+  accountId?: string;
+};
+
+/** Lo que pasa con una cuota: lo que debía, lo que paga este pago y lo que le queda. */
+export type InstallmentEffect = {
+  id: string;
+  seq: number | null;
+  dueDate: string;
+  amount: string;
+  owedBefore: string;
+  paidNow: string;
+  owedAfter: string;
+  completes: boolean;
+  waived: string;
+  charged: string;
+};
+
+export type PaymentPreview = {
+  kind: CreditPaymentKind;
+  date: string;
+  amount: number;
+  accountId: string;
+  allocations: CreditPaymentAllocation[];
+  installments: InstallmentEffect[];
+  totals: PaymentTotals;
+  /** Lo que se debe de las cuotas que cubre y, al cancelar, todo lo que se necesita. */
+  due: string;
+  needed: string;
+  extra: { amount: string; date: string; mode: CreditExtraStrategy; interest: string; lateInterest: string; insurance: string; fees: string; principal: string } | null;
+  payoffAmount: string | null;
+  paysOff: boolean;
+  excess: string;
+  waived: string;
+  charged: string;
+  /** Antes y después del abono (null si no hay abono). */
+  comparison: ExtraComparison | null;
+  supportsReduceInstallment: boolean;
+  overdueCount: number;
+  messages: EngineMessage[];
+  assumptions: string[];
+  /** Con ella la API sabe si el crédito cambió desde esta vista previa. */
+  stateToken: string;
+};
+
+export type CreditPaymentResult = { duplicate: boolean; payment: CreditPayment; credit: Credit };
+
+export type CreditPaymentHistory = {
+  /** `dateFrom`: desde qué día puede ir su fecha (el de las condiciones con que se repartió). */
+  payments: (CreditPayment & { canReverse: boolean; canEditDate: boolean; dateFrom?: string | null })[];
+  /** Cuotas pagadas con «Pagar» de antes. */
+  legacy: {
+    installmentId: string;
+    seq: number | null;
+    dueDate: string;
+    date: string | null;
+    amount: number;
+    accountId: string;
+    principalPart: number | null;
+    interestPart: number | null;
+  }[];
+  summary: {
+    /** Lo mínimo para quedar al día: lo vencido y la cuota de este periodo. */
+    minimumDue: number;
+    nextDueDate: string | null;
+    minimumPayment: number | null;
+    plannedPayment: number | null;
+    paidThisMonth: number;
+    extraPrincipalTotal: number;
+    paymentsTotal: number;
+    paymentsCount: number;
+    lastPaymentDate: string | null;
+    overdueCount: number;
+  };
+};

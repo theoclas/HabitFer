@@ -59,6 +59,22 @@ export const GLOSSARY = {
     title: "Intereses ya causados",
     text: "Los intereses que se han ido acumulando desde tu último pago hasta hoy. Van en la próxima cuota: no se cobran dos veces.",
   },
+  cancelar: {
+    title: "Cancelar el crédito",
+    text: "Pagar todo lo que debes en un día: lo vencido, el capital y los intereses causados hasta ese día. El crédito queda en cero y no hay más cuotas.",
+  },
+  cobroBanco: {
+    title: "Lo que cobró el banco",
+    text: "A veces el banco cobra unos pesos más o menos que la cuota (un redondeo, un seguro que cambió). Si marcas que te cobró ese valor, la cuota queda pagada y la diferencia queda anotada aparte, sin tocar el capital.",
+  },
+  reversar: {
+    title: "Reversar un pago",
+    text: "Deshacer un pago anotado por error: la plata vuelve a la cuenta y las cuotas vuelven a como estaban, y queda el rastro de lo que pasó. Se reversa del último pago hacia atrás.",
+  },
+  minimo: {
+    title: "Lo mínimo de este periodo",
+    text: "Lo que falta de las cuotas vencidas y de la cuota de este periodo: lo que debes pagar para no quedar en mora. Los abonos que planeas son voluntarios: si un mes no abonas, nada queda vencido mientras pagues la cuota.",
+  },
 } as const;
 
 export type GlossaryKey = keyof typeof GLOSSARY;

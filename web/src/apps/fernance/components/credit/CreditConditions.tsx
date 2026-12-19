@@ -17,7 +17,7 @@ import {
   SYSTEM_LABELS,
 } from "../../credit-form";
 import { formatCop, formatMoney, formatRateInput, fullDate } from "../../money";
-import type { Credit, CreditCharge, CreditTerms } from "../../types";
+import { TERMS_REASON_LABELS, type Credit, type CreditCharge, type CreditTerms } from "../../types";
 import { FfHelp } from "../FfHelp";
 
 function Item({ label, children }: { label: ReactNode; children: ReactNode }) {
@@ -79,7 +79,8 @@ export function CreditConditions({ credit: c, onFinancial, onEdit }: Props) {
                 Condiciones vigentes
               </h3>
               <span className="ff-chip">
-                Versión {t.version} · desde {fullDate(t.effectiveFrom)}
+                Versión {t.version}
+                {t.reason && t.reason !== "INITIAL" ? ` · ${TERMS_REASON_LABELS[t.reason].toLowerCase()}` : ""} · desde {fullDate(t.effectiveFrom)}
               </span>
             </div>
             <dl className="ff-deflist">

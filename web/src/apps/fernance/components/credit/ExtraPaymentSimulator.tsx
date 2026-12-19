@@ -1,4 +1,4 @@
-import { DatePicker } from "antd";
+import { Button, DatePicker } from "antd";
 import dayjs from "dayjs";
 import { useMemo, useState } from "react";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -12,7 +12,13 @@ import { Assumptions, EngineNote } from "./SolvePreview";
 import { useLiveApi } from "./useLiveApi";
 
 /** `from`: el día en que empiezan las condiciones vigentes (un abono no se puede simular antes). */
-type Props = { creditId: string; today: string; from: string | null };
+type Props = {
+  creditId: string;
+  today: string;
+  from: string | null;
+  /** Si ya lo hiciste: abre «Registrar pago» con ese abono (solo hoy o antes: un pago no puede ser futuro). */
+  onRegister?: (amount: number, date: string) => void;
+};
 
 /** Las tres líneas: sin abono (gris de contexto), reducir plazo (esmeralda) y reducir cuota (oro). */
 const SERIES = [
@@ -81,13 +87,13 @@ function metricRows(c: ExtraComparison) {
       values: [b.endDate ? fullDate(b.endDate) : "—", t?.endDate ? fullDate(t.endDate) : "—", q?.endDate ? fullDate(q.endDate) : "—"],
     },
     { label: "Total futuro", values: [money(b, (m) => m.futureTotal), money(t, (m) => m.futureTotal), money(q, (m) => m.futureTotal)] },
-    { label: "Intereses ahorrados", values: ["—", t ? formatMoney(t.interestSaved) : "—", q ? formatMoney(q.interestSaved) : "—"], strong: true },
+    { label: charges ? "Intereses y seguros ahorrados" : "Intereses ahorrados", values: ["—", t ? formatMoney(t.interestSaved) : "—", q ? formatMoney(q.interestSaved) : "—"], strong: true },
     { label: "Liquidez recuperada", values: ["—", relief(t), relief(q)] },
   ];
 }
 
 /** ¿Qué pasa si abono? Antes, reducir el plazo y reducir la cuota, lado a lado. No guarda nada. */
-export function ExtraPaymentSimulator({ creditId, today, from }: Props) {
+export function ExtraPaymentSimulator({ creditId, today, from, onRegister }: Props) {
   const minDate = from && from > today ? from : today;
   const [amount, setAmount] = useState<number | null>(null);
   const [picked, setDate] = useState(minDate);
@@ -187,6 +193,16 @@ export function ExtraPaymentSimulator({ creditId, today, from }: Props) {
             </>
           )}
           {better && !c.coversPayoff && <p className="ff-hint">{better}</p>}
+          {onRegister && amount && date <= today && (
+            <div className="ff-cta">
+              <p>
+                <strong>¿Ya hiciste este abono?</strong> Regístralo: baja el saldo de tu cuenta, la deuda y las cuotas que faltan.
+              </p>
+              <Button type="primary" onClick={() => onRegister(amount, date)}>
+                Registrar este abono
+              </Button>
+            </div>
+          )}
 
           {points.length > 1 && (
             <figure className="ff-chart">
