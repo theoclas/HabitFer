@@ -760,6 +760,17 @@ describe('buildBalance: mensajes con cuidado', () => {
     );
   });
 
+  it('en pesos, las frases van sin centavos (como el resto del Balance)', () => {
+    const b = buildBalance(
+      input({
+        transactions: [tx('x1', 'EXPENSE', '2026-12-02', 90_000.6, 'nequi')],
+      }),
+    );
+    expect(b.insights.find((i) => i.key === 'daily-top')?.text).toBe(
+      '$ 90.001 de tu día a día no tiene categoría (100 %): ponles una y verás en qué se va tu plata.',
+    );
+  });
+
   it('no compara un «te quedó» negativo (ya lo dice «salió más de lo que entró»)', () => {
     const b = buildBalance(
       input({

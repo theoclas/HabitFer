@@ -7,6 +7,7 @@ import { useIsMobile } from "../../../hooks/useIsMobile";
 import { todayKey } from "../../../utils/dates";
 import { apiErrorMessage } from "../../habitfer/format";
 import { bulkTransactions, downloadXlsx, fetchMovements } from "../api";
+import { BalanceTabs } from "../components/balance/BalanceTabs";
 import { EmptyState, longDate } from "../components/bits";
 import { CategoryPickerModal } from "../components/CategoryPicker";
 import { Money } from "../components/Money";
@@ -39,7 +40,8 @@ export function MovementsPage() {
   const [exporting, setExporting] = useState(false);
   const [q, setQ] = useState("");
   const type = readType(params.get("tipo"));
-  const [categoryId, setCategoryId] = useState<string | null>(null);
+  // Desde el Balance se llega con la categoría ya escogida (?categoria=…).
+  const [categoryId, setCategoryId] = useState<string | null>(() => params.get("categoria") || null);
   const [min, setMin] = useState<number | null>(null);
   const [max, setMax] = useState<number | null>(null);
   const [allDates, setAllDates] = useState(false);
@@ -64,6 +66,16 @@ export function MovementsPage() {
     if (t) next.set("tipo", t);
     else next.delete("tipo");
     setParams(next, { replace: true });
+  };
+
+  /** Al cambiar la categoría a mano, la del enlace sale de la dirección (así recargar no la trae de vuelta). */
+  const pickCategory = (id: string | null) => {
+    setCategoryId(id);
+    if (params.has("categoria")) {
+      const next = new URLSearchParams(params);
+      next.delete("categoria");
+      setParams(next, { replace: true });
+    }
   };
 
   const request = useMemo(
@@ -179,7 +191,7 @@ export function MovementsPage() {
           showSearch
           placeholder="Todas"
           value={categoryId ?? undefined}
-          onChange={(v: string | undefined) => setCategoryId(v ?? null)}
+          onChange={(v: string | undefined) => pickCategory(v ?? null)}
           optionFilterProp="label"
           options={[
             ...(["EXPENSE", "INCOME"] as CategoryKind[]).map((k) => ({
@@ -211,7 +223,7 @@ export function MovementsPage() {
       {activeFilters > 0 && (
         <Button
           onClick={() => {
-            setCategoryId(null);
+            pickCategory(null);
             setMin(null);
             setMax(null);
             setAllDates(false);
@@ -225,6 +237,7 @@ export function MovementsPage() {
 
   return (
     <div className="ff-page">
+      {isMobile && <BalanceTabs current="movements" />}
       <div className="ff-pagehead">
         <div>
           <h1 className="ff-title">Movimientos</h1>

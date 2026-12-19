@@ -3,6 +3,11 @@ import { Button, DatePicker, Segmented } from "antd";
 import dayjs from "dayjs";
 import { monthLabel, rangeLabel, useFinanceContext, type PeriodMode } from "../context/FinanceContext";
 
+/** «Diciembre de 2026»: solo la primera letra en mayúscula (no «Diciembre De 2026»). */
+function upperFirst(text: string) {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 /** Mes (con flechas) o un rango de fechas. */
 export function PeriodPicker() {
   const { periodMode, year, month, bounds, shiftMonth, setPeriodMode, setCustomRange } = useFinanceContext();
@@ -23,7 +28,7 @@ export function PeriodPicker() {
         <>
           <Button shape="circle" icon={<LeftOutlined />} onClick={() => shiftMonth(-1)} aria-label="Mes anterior" />
           <span className="ff-period__label" aria-live="polite">
-            {monthLabel(year, month)}
+            {upperFirst(monthLabel(year, month))}
           </span>
           <Button shape="circle" icon={<RightOutlined />} onClick={() => shiftMonth(1)} aria-label="Mes siguiente" />
         </>

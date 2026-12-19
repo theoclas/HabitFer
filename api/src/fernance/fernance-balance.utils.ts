@@ -420,7 +420,12 @@ export function buildBalance(input: BalanceInput) {
   const hasFuture = range.to >= today;
   const curOf = (id: string) => accounts.get(id)?.currency ?? 'COP';
   const nameOf = (id: string) => accounts.get(id)?.name ?? 'Cuenta';
-  const fm = (d: Dec | number) => fmtMoney(d, input.currency);
+  // En pesos, sin centavos (como se ve todo el Balance); en otras monedas, con centavos.
+  const fm = (d: Dec | number) =>
+    fmtMoney(
+      input.currency === 'COP' ? dec(d).toDecimalPlaces(0) : d,
+      input.currency,
+    );
   const view = (amount: number, accountId: string, date: DateKey) => {
     const v = input.toView(amount, curOf(accountId), date);
     return v === null ? null : dec(v);

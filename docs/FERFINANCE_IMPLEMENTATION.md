@@ -24,6 +24,10 @@ Después de las cinco fases llegó un módulo aparte, **Responsabilidades**: el 
 y los pasajes, por grupos, con lo pagado y lo que falta del mes. Está en producción desde el 19 dic 2026 (5045807).
 El detalle está en [Responsabilidades: qué se puede hacer](#responsabilidades-qué-se-puede-hacer).
 
+Luego llegó la pantalla **Balance**: qué entró, qué salió, cuándo y en qué, con gráficas, para ver el orden de la vida
+económica y no solo los créditos. No cambia la base de datos. Está en la rama `ferfinance` y espera el «sí» para
+producción. El detalle está en [Balance: qué se puede hacer](#balance-qué-se-puede-hacer).
+
 ## Informe final (sección 35)
 
 Resume las cinco fases. El detalle de cada una está más abajo y en los documentos enlazados. Ningún documento lleva
@@ -543,6 +547,64 @@ proyección, la salud financiera, el presupuesto y «¿Puedo permitirme esta com
   - «vence hoy», «vence mañana» o «vence en N días» sale según los días de anticipación;
   - el botón del aviso dice «Pagar» y abre la confirmación de ese pago.
 
+## Balance: qué se puede hacer
+
+Un estado de cuenta que se ve: lo que entró y lo que salió, cuándo y de qué. La API hace todas las cuentas con
+decimales exactos (`GET /api/fernance/balance`) y la web solo dibuja. No cambia la base de datos: lee los movimientos,
+los pagos a créditos, las responsabilidades y los ingresos fijos que ya existen.
+
+- **Dónde está**:
+  - en el computador, «Balance» en el menú de arriba, después de Resumen;
+  - en el teléfono, «Balance» toma el lugar de «Movimientos» en la barra de abajo. Arriba de las dos pantallas hay dos
+    pestañas, «Balance | Movimientos», para pasar de una a otra.
+- **El periodo**: el mismo selector de Movimientos, por mes o por rango, y el selector de cuentas. Un periodo llega
+  hasta un año (366 días). Por día hasta dos meses, por semana hasta medio año y si no por mes. Un periodo que todavía
+  no empieza muestra un aviso con «Ver Planear», porque lo que viene está en Planear.
+- **Así va el mes** (o «Así fue», si ya terminó):
+  - tres cifras: «Entró», «Salió» y «Te quedó» (verde si quedó, cobre si salió más de lo que entró). Debajo de cada
+    una, lo que falta por entrar o salir (proyectado) o la comparación con el periodo anterior a la misma altura;
+  - una franja «Proyectado»: si todo sale como está planeado, con cuánto terminaría el periodo y cuánto más o menos
+    que al empezar. Dice siempre que no cuenta el día a día que aún no se anota y cuándo hay valores aproximados;
+  - el cuadre: con cuánto empezó, cuánto hay hoy (o con cuánto terminó), y aparte las transferencias con otros libros
+    y los cuadres con el banco;
+  - «De cada $ 100 que entraron» (o «que salieron», si salió más): una barra con fijos, capital de deudas, intereses y
+    seguros, cuotas sin desglose, día a día y lo que quedó.
+- **Cuándo entra y cuándo sale**: barras por día, semana o mes. Lo que entró va hacia arriba y lo que salió hacia
+  abajo, por grupos; lo proyectado va rayado y la zona de lo que viene, sombreada, con la línea «Hoy». Tocar una barra
+  muestra el detalle de ese día (cada movimiento con su cuenta y, en las cuotas, capital e intereses) o de esa semana
+  o mes (por grupos), con el saldo al final. Se puede recorrer con las flechas del teclado. «Ver tabla» trae todo en
+  una tabla.
+- **La plata en tus cuentas, día a día** (o semana a semana, o mes a mes): una línea del saldo real y, punteada, la
+  proyectada. Marca el punto más bajo, el de hoy, el más bajo que se espera y el del final.
+- **De dónde entra**: los ingresos por categoría, con lo que llegó y lo que falta por llegar (rayado), y sus fechas.
+  Si todavía no llega nada de una, se ve lo que se espera, atenuado.
+- **En qué se va**, por grupos, y cada grupo lleva a sus movimientos:
+  - Fijos: cada responsabilidad con lo pagado y lo que falta. Si todavía no se paga, se ve lo que se espera, atenuado.
+    Lleva a Responsabilidades;
+  - Deudas: cada crédito con su capital y sus intereses y seguros por separado, y «sin desglose» cuando el crédito no
+    tiene tasa (nunca se inventa el reparto). Lleva a las cuotas pagadas y a los intereses y cargos en Movimientos, y
+    cada crédito a su detalle;
+  - Día a día: por categoría, con cuántos movimientos y qué parte del día a día. Cada categoría abre Movimientos con
+    ese filtro.
+- **El mapa de tu plata** (solo en el computador): de dónde entró cada peso y a dónde se fue, hasta hoy. Si salió más de
+  lo que entró, la diferencia sale de «De lo que ya tenías».
+- **Mes a mes**: los últimos seis meses, lo que entró y lo que salió por grupos, y lo que quedó. El mes en curso va
+  hasta hoy.
+- **Lo que te dice tu balance**: hasta cinco frases que salen de los movimientos con reglas fijas, sin inteligencia
+  artificial. Por ejemplo: si salió más de lo que entró, si el saldo proyectado baja mucho, en qué categoría se va más
+  el día a día (o que no hay gastos anotados), el punto más bajo, lo que quedó frente al periodo anterior, si los
+  intereses vienen bajando o subiendo, qué cuotas no tienen desglose y lo que falta antes del final del periodo. Las
+  que tienen acción traen su botón (anotar un gasto, ver el crédito, ver Créditos o Responsabilidades).
+- **Reglas, para no contar nada dos veces** (las mismas del Resumen):
+  - una transferencia solo cuenta si sale o entra de lo que se mira; pagar una tarjeta es pasar plata entre cuentas,
+    porque la compra ya contó el día que se hizo;
+  - lo pagado a un crédito cuenta el día real del pago, por lo que se pagó y en la cuenta de donde salió, una sola vez;
+  - un gasto anotado a mano con la categoría de una responsabilidad activa cuenta como fijo;
+  - lo proyectado son las responsabilidades, los ingresos fijos y las cuotas que faltan, de hoy al final del periodo.
+    Nunca cambia los saldos reales;
+  - lo que está en otra moneda se suma en pesos: cada movimiento con la tasa de su fecha y los saldos con la más
+    reciente. Si falta una tasa, eso no se suma y la pantalla lo avisa.
+
 ## Archivos
 
 **API** (`api/`):
@@ -813,6 +875,32 @@ compras admiten 300, como las del motor.
   - `components/alerts/AlertsCard.tsx`: «Pagar» en los avisos que llevan a pagar.
 - `types.ts`, `api.ts`, `theme/ferfinance.css` y `src/router.tsx`.
 
+**Balance, API** (`api/src/fernance/`):
+
+- `fernance-balance.utils.ts` (nuevo, puro y con sus pruebas): todo el cálculo. Los grupos, los tramos por día, semana
+  o mes, los saldos día a día (reales y proyectados), de dónde entra, en qué se va, mes a mes, la comparación con el
+  periodo anterior, el reparto de cada $ 100, las frases y las notas.
+- `fernance-balance.service.ts` y `fernance-balance.controller.ts` (nuevos): `GET /api/fernance/balance` con `from`,
+  `to` y el selector de cuentas (`accountId` o `book`), con sesión y siempre filtrado por el usuario. Responde 400 si
+  el periodo pasa de un año o si todavía no empieza.
+- `fernance.module.ts`: registra lo nuevo.
+
+**Balance, web** (`web/src/apps/fernance/`):
+
+- `pages/BalancePage.tsx` (nuevo): la pantalla, con su carga, sus errores y sus estados vacíos.
+- `components/balance/*` (nuevos): `BalanceHero` (las cifras, lo proyectado, el cuadre y cada $ 100),
+  `BalanceFlows` (las barras, la línea del saldo y el detalle del día), `BalanceSources`, `BalanceSpending`,
+  `BalanceMap`, `BalanceMonths`, `BalanceInsights`, `BalanceTabs` y `parts.tsx` (muestras de color, barras, «Ver
+  tabla»).
+- `balance.ts` (nuevo, con sus pruebas): fechas y textos, escalas de las gráficas, montos (también los cortos de los
+  ejes) y la forma del mapa. Junta «$» con la cifra para que nunca queden en renglones distintos.
+- Otras pantallas que cambian:
+  - `layouts/FernanceShell.tsx`: «Balance» en el menú y en la barra del teléfono, y la página empieza arriba al cambiar
+    de pantalla;
+  - `pages/MovementsPage.tsx`: las pestañas del teléfono y el filtro `?categoria=` en la dirección;
+  - `components/PeriodPicker.tsx`: «Diciembre de 2026» en vez de «Diciembre De 2026».
+- `types.ts`, `api.ts`, `theme/ferfinance.css` y `src/router.tsx`.
+
 ## Decisiones
 
 - **El motor va dentro de la API**, sin NestJS ni Prisma, para poder sacarlo a un paquete después.
@@ -1071,6 +1159,20 @@ compras admiten 300, como las del motor.
 - El encabezado del teléfono tiene un botón más. Por debajo de 400 px los botones se achican un poco, y por debajo de
   340 px el nombre «FerFinance» se oculta y queda el logo.
 
+**Balance:**
+
+- En el teléfono, la barra de abajo cambia «Movimientos» por «Balance». Movimientos sigue a un toque, en la pestaña de
+  arriba, y la barra marca «Balance» mientras se está en cualquiera de las dos.
+- Con siete entradas, el menú del computador va en dos filas hasta 1.359 px (antes, hasta 1.099 px), con un poco menos
+  de aire entre ellas para que quepan en 768 px. Con una sola fila ya no cabían «Anotar» y los botones entre 1.100 y
+  unos 1.300 px. La columna fija del Resumen baja lo mismo en ese rango.
+- Al cambiar de pantalla, la página empieza arriba. Antes conservaba la altura de la pantalla anterior; los filtros de
+  la dirección (`?tipo=…`) no la mueven.
+- Movimientos lee `?categoria=` de la dirección, como ya leía `?tipo=`, y lo quita al cambiar el filtro a mano.
+- Las mayúsculas de los meses: el selector de periodo decía «Diciembre De 2026», y los días de Movimientos y los
+  meses de la proyección del Resumen ponían en mayúscula cada palabra. Ahora solo va en mayúscula la primera letra:
+  «Diciembre de 2026», «Lunes 2 de noviembre».
+
 ## Pruebas y verificación
 
 - **API**: 154 pruebas en `src/fernance` (motor, propiedades con 500 créditos al azar, servicios con Prisma simulado:
@@ -1292,6 +1394,39 @@ compras admiten 300, como las del motor.
   - la pantalla vacía y la tarjeta vacía del Resumen, con una cuenta de prueba sin responsabilidades;
   - a 360 px, 375 px, 845 px y 1280 px, en claro y oscuro: nada se desborda y la barra de abajo se ve.
 
+**Balance:**
+
+- **API**: 761 pruebas en toda la API, todas bien (una suite se salta sin el archivo privado de casos reales).
+  `fernance-balance.utils.spec.ts` trae 26 nuevas:
+  - lo que entró y lo que salió, por grupo y una sola vez; el saldo de hoy es el inicial más lo real, y lo proyectado
+    no lo toca;
+  - lo proyectado: los fijos, el sueldo y las cuotas que faltan, con lo vencido en hoy;
+  - día por día con el punto más bajo; el reparto de cada $ 100 (sobre lo que entró, o sobre lo que salió si salió
+    más); de dónde entra; en qué se va (fijos, capital e intereses, día a día); mes a mes; la comparación con el mes
+    pasado a la misma altura;
+  - las frases: sin inventar, sin comparar un «te quedó» negativo, la invitación a anotar gastos o a ponerles
+    categoría, y en pesos sin centavos;
+  - los movimientos de cada día (lo real primero, lo vencido del más viejo al más nuevo);
+  - una transferencia que sale de un libro o una cuenta va aparte y no es un gasto;
+  - un mes que ya terminó no proyecta y cierra con el saldo real del último día;
+  - un gasto anotado a mano con la categoría de una responsabilidad activa cuenta como fijo (una pausada, no);
+  - otras monedas: cada movimiento con la tasa de su fecha y los saldos con la más reciente;
+  - lo ya pagado de una cuota cubrió primero los intereses y cargos;
+  - los tramos: por día, semana o mes; semanas de lunes a domingo recortadas al periodo; el periodo anterior y desde
+    cuándo se lee para «Mes a mes».
+- **Web**: 176 pruebas con `node:test`; las 6 nuevas, de `balance.test.ts`, revisan los textos de fechas, las escalas
+  de las barras y de la línea, las etiquetas de los ejes, los montos (también los cortos y el espacio que no parte el
+  renglón) y la forma del mapa. `tsc` no da errores en la API ni en la web, y `vite build` arma la web.
+- **Esquema**: no cambia.
+- **Navegador, en local**, con datos de prueba:
+  - el mes en curso, un mes que ya terminó, tres meses (por semana) y el año (por mes), y un mes que no ha empezado;
+  - tocar una barra y ver el detalle del día o de la semana; las ayudas al pasar el mouse por las barras y la línea;
+  - las pestañas «Balance | Movimientos», y los enlaces de «En qué se va» a Movimientos con su filtro y a
+    Responsabilidades;
+  - a 375 px, 768 px, 1100 px, 1280 px, 1300 px y 1360 px, en claro y oscuro: nada se desborda, el menú de arriba cabe y
+    la barra de abajo se ve;
+  - la consola, en una carga limpia, solo muestra el aviso de antd que ya estaba (`destroyOnClose`).
+
 ## Pendientes y limitaciones conocidas
 
 - **Fase 2:**
@@ -1347,6 +1482,14 @@ compras admiten 300, como las del motor.
     Planear.
   - Cambiar el valor de una responsabilidad no cambia los pagos ya hechos, porque son movimientos normales que se
     corrigen en Movimientos.
+- **Balance:**
+  - Lo proyectado no adivina el día a día: solo cuenta las responsabilidades, los ingresos fijos y las cuotas que
+    faltan, y lo dice en la pantalla.
+  - El periodo llega hasta un año. Lo que viene después de hoy, mes a mes, está en Planear.
+  - «El mapa de tu plata» solo se ve en el computador (desde 860 px): en el teléfono no se lee bien.
+  - La comparación con el periodo anterior sale solo para periodos de hasta tres meses.
+  - El calendario del rango (el mismo de Movimientos) muestra dos meses y en el teléfono se sale un poco por la derecha.
+    Pasaba antes en Movimientos.
 - Importar un respaldo crea los créditos con ids nuevos y reconoce uno que ya existe por su id o por su nombre en la
   misma cuenta. Si se importan dos respaldos de fechas distintas en una cuenta nueva de HabitFer y entre uno y otro el
   crédito cambió de cuenta, queda duplicado. Pasaba igual antes de esta fase.

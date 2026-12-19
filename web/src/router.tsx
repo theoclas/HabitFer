@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes } from "react-router-dom";
 import { FernanceShell } from "./apps/fernance/layouts/FernanceShell";
 import { DashboardPage } from "./apps/fernance/pages/DashboardPage";
+import { BalancePage } from "./apps/fernance/pages/BalancePage";
 import { AccountsPage } from "./apps/fernance/pages/AccountsPage";
 import { CategoriesPage } from "./apps/fernance/pages/CategoriesPage";
 import { MovementsPage } from "./apps/fernance/pages/MovementsPage";
@@ -96,6 +97,7 @@ export function AppRouter() {
         )}
         <Route path="/app/fernance" element={<FernanceShell />}>
           <Route index element={<DashboardPage />} />
+          <Route path="balance" element={<BalancePage />} />
           <Route path="accounts" element={<AccountsPage />} />
           <Route path="categories" element={<CategoriesPage />} />
           <Route path="movements" element={<MovementsPage />} />

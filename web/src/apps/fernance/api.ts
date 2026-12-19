@@ -23,6 +23,7 @@ import type {
   SolveResponse,
   FinanceAccount,
   FinanceAccountType,
+  FinanceBalance,
   FinanceCategory,
   FinanceImportReport,
   FinanceKeyword,
@@ -364,6 +365,12 @@ export async function reverseCreditPayment(paymentId: string, reason?: string) {
 
 export async function fetchFinanceSummary(params?: ScopeParams & { from?: string; to?: string }) {
   const { data } = await api.get<FinanceSummary>("/fernance/summary", { params });
+  return data;
+}
+
+/** El balance del periodo: qué entró, qué salió, cuándo y en qué, con lo que se espera hasta el final. */
+export async function fetchFinanceBalance(params: ScopeParams & { from: string; to: string }) {
+  const { data } = await api.get<FinanceBalance>("/fernance/balance", { params });
   return data;
 }
 

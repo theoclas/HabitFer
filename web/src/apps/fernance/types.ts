@@ -2184,3 +2184,173 @@ export type PurchasePreview = {
 };
 
 export type SavedPurchase = { id: string; name: string; inputs: PurchaseInputs; createdAt: string; updatedAt: string };
+
+/* ---------- Balance: qué entró, qué salió, cuándo y en qué (todo lo calcula la API) ---------- */
+
+/** Los grupos de lo que sale: fijos (responsabilidades), deudas (capital, intereses y seguros, sin desglose) y día a día. */
+export type BalanceGroup = "fixed" | "capital" | "costs" | "unsplit" | "daily";
+export type BalanceGroups = Record<BalanceGroup, number>;
+export type BalanceGranularity = "day" | "week" | "month";
+
+/** Un tramo de la gráfica (un día, una semana o un mes). Lo proyectado va aparte de lo que ya pasó. */
+export type BalanceBucket = {
+  key: string;
+  from: string;
+  to: string;
+  income: number;
+  outflow: number;
+  groups: BalanceGroups;
+  transfers: number;
+  adjustments: number;
+  count: number;
+  projectedIncome: number;
+  projectedOutflow: number;
+  projectedGroups: BalanceGroups;
+  projectedCount: number;
+  /** El saldo de tus cuentas al final del tramo (null después de hoy). */
+  balance: number | null;
+  /** El saldo esperado al final del tramo (null antes de hoy o si el periodo ya terminó). */
+  projectedBalance: number | null;
+};
+
+/** Una fila de «De dónde entra» o «En qué se va». */
+export type BalanceRow = {
+  key: string;
+  label: string;
+  icon: string | null;
+  categoryId: string | null;
+  recurringId: string | null;
+  creditId: string | null;
+  amount: number;
+  projected: number;
+  count: number;
+  projectedCount: number;
+  dates: string[];
+  projectedDates: string[];
+};
+
+export type BalanceDebtRow = BalanceRow & {
+  capital: number;
+  costs: number;
+  unsplit: number;
+  projectedCapital: number;
+  projectedCosts: number;
+  projectedUnsplit: number;
+};
+
+export type BalanceMovement = {
+  id: string;
+  source: "tx" | "payment" | "installment" | "recurring" | "pending";
+  date: string;
+  section: "income" | "fixed" | "debts" | "daily" | "transfer" | "adjustment";
+  title: string;
+  icon: string | null;
+  accountName: string;
+  /** + entró, − salió, 0 se movió entre tus cuentas. */
+  effect: number;
+  amount: number;
+  groups: BalanceGroups;
+  projected: boolean;
+  late: boolean;
+  estimated: boolean;
+  creditId: string | null;
+  recurringId: string | null;
+};
+
+export type BalanceInsight = {
+  key: string;
+  tone: "good" | "warn" | "info";
+  text: string;
+  action?: { kind: "add" | "credits" | "credit" | "responsibilities"; id?: string; label: string };
+};
+
+export type BalanceMonth = {
+  month: string;
+  income: number;
+  outflow: number;
+  groups: BalanceGroups;
+  left: number;
+  leftPct: number | null;
+  /** El mes va en curso. */
+  partial: boolean;
+  count: number;
+};
+
+export type FinanceBalance = {
+  from: string;
+  to: string;
+  today: string;
+  currency: string;
+  granularity: BalanceGranularity;
+  /** El periodo llega a hoy o después: hay una parte proyectada. */
+  hasFuture: boolean;
+  accountId: string | null;
+  book: FinanceAccountType | null;
+  missingRates: string[];
+  totals: {
+    income: number;
+    outflow: number;
+    groups: BalanceGroups;
+    left: number;
+    leftPct: number | null;
+    transfersIn: number;
+    transfersOut: number;
+    adjustments: number;
+    count: number;
+    opening: number;
+    today: number | null;
+    closing: number | null;
+    projected: {
+      income: number;
+      outflow: number;
+      groups: BalanceGroups;
+      transfers: number;
+      count: number;
+      late: number;
+      estimated: boolean;
+      closing: number;
+    } | null;
+  };
+  previous: {
+    from: string;
+    to: string;
+    partial: boolean;
+    month: string | null;
+    income: number;
+    outflow: number;
+    left: number;
+    leftPct: number | null;
+    incomeChange: number | null;
+    outflowChange: number | null;
+  } | null;
+  share: {
+    base: "income" | "outflow";
+    total: number;
+    parts: { key: BalanceGroup | "left"; label: string; amount: number; pct: number }[];
+    shortfall: number;
+  } | null;
+  buckets: BalanceBucket[];
+  lowest: { date: string; balance: number } | null;
+  lowestProjected: { date: string; balance: number } | null;
+  incomes: BalanceRow[];
+  outflows: {
+    fixed: { total: number; projected: number; items: BalanceRow[] };
+    debts: {
+      total: number;
+      capital: number;
+      costs: number;
+      unsplit: number;
+      projected: number;
+      projectedCapital: number;
+      projectedCosts: number;
+      projectedUnsplit: number;
+      items: BalanceDebtRow[];
+    };
+    daily: { total: number; items: (BalanceRow & { pct: number | null })[] };
+  };
+  months: BalanceMonth[];
+  /** Solo cuando se mira por días. */
+  movements: BalanceMovement[];
+  insights: BalanceInsight[];
+  notes: string[];
+};

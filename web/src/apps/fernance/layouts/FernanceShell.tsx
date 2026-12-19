@@ -1,5 +1,6 @@
 import {
   BankOutlined,
+  BarChartOutlined,
   BulbOutlined,
   CalendarOutlined,
   CreditCardOutlined,
@@ -27,16 +28,22 @@ import "../theme/ferfinance.css";
 const BASE = "/app/fernance";
 const NAV = [
   { key: BASE, label: "Resumen", icon: <PieChartOutlined /> },
+  { key: `${BASE}/balance`, label: "Balance", icon: <BarChartOutlined /> },
   { key: `${BASE}/movements`, label: "Movimientos", icon: <UnorderedListOutlined /> },
   { key: `${BASE}/credits`, label: "Créditos", icon: <CreditCardOutlined /> },
   { key: `${BASE}/plan`, label: "Planear", icon: <CalendarOutlined /> },
   { key: `${BASE}/responsibilities`, label: "Responsabilidades", icon: <ScheduleOutlined /> },
   { key: `${BASE}/accounts`, label: "Cuentas", icon: <BankOutlined /> },
 ];
-/** En el teléfono, Cuentas y Responsabilidades van arriba (un ícono cada una) para que la barra de abajo quepa. */
+/**
+ * En el teléfono, Cuentas y Responsabilidades van arriba (un ícono cada una) para que la barra de abajo quepa, y
+ * Movimientos comparte botón con Balance (arriba de las dos páginas se escoge cuál ver).
+ */
 const ACCOUNTS = `${BASE}/accounts`;
 const RESPONSIBILITIES = `${BASE}/responsibilities`;
-const MOBILE_NAV = NAV.filter((n) => n.key !== ACCOUNTS && n.key !== RESPONSIBILITIES);
+const BALANCE = `${BASE}/balance`;
+const MOVEMENTS = `${BASE}/movements`;
+const MOBILE_NAV = NAV.filter((n) => n.key !== ACCOUNTS && n.key !== RESPONSIBILITIES && n.key !== MOVEMENTS);
 
 const NEXT_PREF: Record<FfThemePref, FfThemePref> = { auto: "light", light: "dark", dark: "auto" };
 const PREF_LABEL: Record<FfThemePref, string> = {
@@ -71,6 +78,12 @@ function ShellBody({ pref, setPref }: { pref: FfThemePref; setPref: (p: FfThemeP
     setLastApp("fernance");
   }, []);
 
+  // Al pasar a otra pantalla, se empieza arriba (los enlaces del Balance están lejos del principio de la página).
+  // Solo cambia con la ruta: los filtros de la dirección (?tipo=…) no mueven la página.
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [location.pathname]);
+
   // En el computador, la tecla «n» abre «Anotar» (si no se está escribiendo en un campo).
   useEffect(() => {
     if (isMobile) return;
@@ -93,6 +106,8 @@ function ShellBody({ pref, setPref }: { pref: FfThemePref; setPref: (p: FfThemeP
       ? `${BASE}/credits`
       : location.pathname;
   const current = NAV.find((n) => n.key !== BASE && path.startsWith(n.key))?.key ?? BASE;
+  // En la barra de abajo, Movimientos vive dentro de Balance.
+  const mobileCurrent = current === MOVEMENTS ? BALANCE : current;
   const themeIcon = pref === "auto" ? <BulbOutlined /> : pref === "light" ? <SunOutlined /> : <MoonOutlined />;
   const add = () => openQuickAdd(accountId ? { accountId } : {});
 
@@ -171,7 +186,7 @@ function ShellBody({ pref, setPref }: { pref: FfThemePref; setPref: (p: FfThemeP
       {isMobile && (
         <nav className="ff-tabbar" aria-label="Secciones de FerFinance">
           {MOBILE_NAV.slice(0, 2).map((item) => (
-            <button key={item.key} type="button" className="ff-tab" aria-current={current === item.key ? "page" : undefined} onClick={() => navigate(item.key)}>
+            <button key={item.key} type="button" className="ff-tab" aria-current={mobileCurrent === item.key ? "page" : undefined} onClick={() => navigate(item.key)}>
               {item.icon}
               {item.label}
             </button>
@@ -181,7 +196,7 @@ function ShellBody({ pref, setPref }: { pref: FfThemePref; setPref: (p: FfThemeP
             <span>Anotar</span>
           </button>
           {MOBILE_NAV.slice(2).map((item) => (
-            <button key={item.key} type="button" className="ff-tab" aria-current={current === item.key ? "page" : undefined} onClick={() => navigate(item.key)}>
+            <button key={item.key} type="button" className="ff-tab" aria-current={mobileCurrent === item.key ? "page" : undefined} onClick={() => navigate(item.key)}>
               {item.icon}
               {item.label}
             </button>
