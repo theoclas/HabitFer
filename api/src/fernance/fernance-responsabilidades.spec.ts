@@ -298,7 +298,9 @@ describe('Avisos de las responsabilidades', () => {
         }),
       ]),
     );
-    expect(a.text).toContain('(aproximado)');
+    expect(a.text).toMatch(
+      /^En 3 días \(22 de diciembre de 2026\) vence el pago de Luz: \$\s?150\.000 \(aproximado\)\.$/,
+    );
     expect(a.text).not.toContain('estimado');
   });
 

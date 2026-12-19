@@ -278,7 +278,10 @@ export function buildAlerts(f: AlertFacts): FinanceAlert[] {
           code: 'DUE_SOON',
           level: days <= 1 ? 'warning' : 'info',
           title: `${next.name}: vence ${days <= 1 ? when.toLowerCase() : `en ${plural(days, 'día', 'días')}`}`,
-          text: `${when} vence ${subject}: ${fmtMoney(next.amount, cur)}${approx(next)} (${longDateEs(next.dueDate)}).`,
+          // Con «(estimado)» o «(aproximado)», la fecha va antes para no juntar dos paréntesis.
+          text: approx(next)
+            ? `${when} (${longDateEs(next.dueDate)}) vence ${subject}: ${fmtMoney(next.amount, cur)}${approx(next)}.`
+            : `${when} vence ${subject}: ${fmtMoney(next.amount, cur)} (${longDateEs(next.dueDate)}).`,
           privateText:
             days <= 0
               ? 'Hoy vence un pago.'
