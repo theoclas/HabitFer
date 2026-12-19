@@ -47,6 +47,8 @@ export type DebtMeta = {
   /** De dónde sale el pago: la del plan, o la del crédito / la de pago de la tarjeta. */
   fromAccountId: string | null;
   ownership: string;
+  /** Compartida: el % que es tuyo (null = no se dijo). */
+  sharePct: number | null;
   balance: number;
   rateLabel: string | null;
   /** El pago mensual que anotaste (el del crédito o el de la tarjeta): sin él, en una tarjeta el plan dice el pago del mes. */
@@ -269,6 +271,7 @@ export class FernancePlansService {
         accountId: c.accountId,
         fromAccountId: fromFor(key, plan, c.accountId),
         ownership: c.ownership,
+        sharePct: c.ownSharePct ?? null,
         balance,
         rateLabel: rate === null ? null : fmtEM(rate),
         plannedPayment: c.plannedPayment ?? null,
@@ -292,6 +295,7 @@ export class FernancePlansService {
       name: c.name,
       currency: c.currency,
       debt: c.debt,
+      limit: c.limit,
     }));
     for (const card of built) {
       const key = `card:${card.id}`;
@@ -337,6 +341,7 @@ export class FernancePlansService {
         accountId: card.id,
         fromAccountId: fromFor(key, plan, profile?.payFromAccountId ?? null),
         ownership: 'OWN',
+        sharePct: null,
         balance: card.debt,
         rateLabel: profile?.rate?.labels.em ?? null,
         plannedPayment:
@@ -393,9 +398,11 @@ export class FernancePlansService {
    * Lo que «Tu camino» necesita: las tarjetas (con lo que se debe en pesos) y cuándo termina cada deuda según su plan.
    * Si algo falla, devuelve null y «Tu camino» sigue como antes (sin tarjetas).
    */
-  async pathInputs(
-    userId: string,
-  ): Promise<{ cards: OverviewCard[]; plans: OverviewPlan[] } | null> {
+  async pathInputs(userId: string): Promise<{
+    cards: OverviewCard[];
+    plans: OverviewPlan[];
+    rateOf: (currency: string) => number | null;
+  } | null> {
     try {
       const [{ projection, cards }, fx] = await Promise.all([
         this.projectAll(userId),
@@ -416,6 +423,10 @@ export class FernancePlansService {
           freedMonthly: d.freed ? Number(d.freed.monthly) : null,
           hasPlan: d.hasPlan,
         })),
+        rateOf: (currency) => {
+          const r = fx.reference(currency);
+          return r ? Number(r.rate) : null;
+        },
       };
     } catch (e) {
       this.logger.warn(

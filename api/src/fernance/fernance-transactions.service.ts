@@ -72,6 +72,12 @@ function legacyBreakdown(i: {
   };
 }
 
+/**
+ * La categoría «Intereses y cargos» (no es una categoría guardada): los pagos de créditos que llevan intereses, mora,
+ * seguros o comisiones. Lo que se le paga al capital no es un gasto: es deuda que baja.
+ */
+export const CREDIT_COSTS_CATEGORY = 'credit-costs';
+
 /** Lo más que se lee de una vez para sumar (un año largo de movimientos). */
 const MAX_ROWS = 5000;
 const DEFAULT_LIMIT = 500;
@@ -458,8 +464,9 @@ export class FernanceTransactionsService {
     if (from && to && from > to)
       throw new BadRequestException('La fecha «desde» va después de «hasta».');
 
+    const creditCosts = q.categoryId === CREDIT_COSTS_CATEGORY;
     let categoryIds: string[] | null = null;
-    if (q.categoryId) {
+    if (q.categoryId && !creditCosts) {
       const cats = await this.prisma.financeCategory.findMany({
         where: {
           userId,
@@ -476,7 +483,7 @@ export class FernanceTransactionsService {
     const amountMatch = numeric !== null && numeric >= 1 ? numeric : null;
 
     const txRows =
-      q.type === 'INSTALLMENT' || !ids.length
+      q.type === 'INSTALLMENT' || !ids.length || creditCosts
         ? []
         : await this.prisma.financeTransaction.findMany({
             where: {
@@ -596,6 +603,7 @@ export class FernanceTransactionsService {
         )
           continue;
         const t = paymentTotals(p.allocations);
+        if (creditCosts && t.interest + t.charges + t.other <= 0) continue;
         payments.push({
           id: p.id,
           creditId: p.creditId,
@@ -620,6 +628,12 @@ export class FernanceTransactionsService {
         for (const i of c.installments) {
           const key = paidKeyOf(i);
           if (!key || (from && key < from) || (to && key > to)) continue;
+          const breakdown = legacyBreakdown(i);
+          if (
+            creditCosts &&
+            (!breakdown || breakdown.interest + breakdown.charges <= 0)
+          )
+            continue;
           const accountId = i.paidAccountId ?? c.accountId;
           if (!scope.ids.has(accountId)) continue;
           const amount = decimalToNumber(i.paidAmount ?? i.amount);
@@ -641,7 +655,7 @@ export class FernanceTransactionsService {
             dateKey: key,
             amount,
             accountId,
-            breakdown: legacyBreakdown(i),
+            breakdown,
           });
         }
       }

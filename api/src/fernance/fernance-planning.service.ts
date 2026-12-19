@@ -39,11 +39,11 @@ import {
 import { toMovementTx } from './fernance-transactions.service';
 import { decimalToNumber, paidKeyOf, roundMoney } from './fernance.utils';
 
-const isCardAccount = (a: { kind: FinanceAccountKind }) =>
+export const isCardAccount = (a: { kind: FinanceAccountKind }) =>
   a.kind === FinanceAccountKind.CREDIT_CARD;
 
 /** Pasa un valor de una moneda a otra con las tasas (vía pesos). null = falta una tasa. */
-function converter(
+export function converter(
   rows: FxRateRow[],
   target: string,
   mode: 'REFERENCE' | 'BUDGET',
@@ -71,7 +71,7 @@ function converter(
 }
 
 /** La moneda en que se muestran varias cuentas: la de todas si es una sola; si se mezclan, pesos. */
-function viewCurrency(accounts: FinanceAccount[]) {
+export function viewCurrency(accounts: FinanceAccount[]) {
   const set = new Set(accounts.map((a) => a.currency));
   return set.size === 1 ? [...set][0] : 'COP';
 }
@@ -484,6 +484,19 @@ export class FernancePlanningService {
       });
     }
 
+    // Una tarjeta que se paga con un fijo (una transferencia que se repite): su pago ya está en ese fijo.
+    const cardsPaidByRecurring = new Set(
+      recurrings
+        .filter(
+          (r) =>
+            r.type === FinanceTxType.TRANSFER &&
+            ids.has(r.accountId) &&
+            !!r.toAccountId &&
+            !!byId.get(r.toAccountId) &&
+            isCardAccount(byId.get(r.toAccountId) as FinanceAccount),
+        )
+        .map((r) => r.toAccountId as string),
+    );
     // Lo proyectado, desde hoy. Si el calendario empieza después de hoy, lo proyectado de antes va en el saldo inicial.
     const projected = (start: DateKey, end: DateKey) => {
       const out: CashEvent[] = [];
@@ -493,6 +506,7 @@ export class FernancePlanningService {
         const m = all.meta.get(d.key) as DebtMeta;
         const payer = m.fromAccountId;
         if (!payer || !ids.has(payer)) continue;
+        if (m.kind === 'card' && cardsPaidByRecurring.has(m.id)) continue;
         const payerCur = byId.get(payer)?.currency ?? currency;
         for (const r of d.rows) {
           const payment = Number(r.payment);

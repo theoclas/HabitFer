@@ -54,6 +54,11 @@ export class CreateRecurringDto {
   @IsBoolean({ message: 'Di si el valor es estimado.' })
   estimated?: boolean;
 
+  /** Responsabilidad familiar (lo que das para tu familia): en la salud financiera va aparte de tus gastos. */
+  @IsOptional()
+  @IsBoolean({ message: 'Di si es una responsabilidad familiar.' })
+  family?: boolean;
+
   @IsString({ message: 'Elige la cuenta.' })
   @Matches(/\S/, { message: 'Elige la cuenta.' })
   accountId!: string;
@@ -139,6 +144,11 @@ export class UpdateRecurringDto {
   @IsOptional()
   @IsBoolean({ message: 'Di si el valor es estimado.' })
   estimated?: boolean;
+
+  /** Responsabilidad familiar (lo que das para tu familia): en la salud financiera va aparte de tus gastos. */
+  @IsOptional()
+  @IsBoolean({ message: 'Di si es una responsabilidad familiar.' })
+  family?: boolean;
 
   @IsOptional()
   @IsString({ message: 'Elige la cuenta.' })

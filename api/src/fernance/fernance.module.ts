@@ -20,6 +20,13 @@ import {
   FernancePlansController,
   FernanceRecurringController,
 } from './fernance-planning.controller';
+import {
+  FernanceForecastController,
+  FernanceGoalsController,
+  FernanceScenariosController,
+} from './fernance-forecast.controller';
+import { FernanceForecastService } from './fernance-forecast.service';
+import { FernanceGoalsService } from './fernance-goals.service';
 import { FernanceCardsService } from './fernance-cards.service';
 import { FernanceFxService } from './fernance-fx.service';
 import { FernancePlanningService } from './fernance-planning.service';
@@ -57,6 +64,9 @@ import { FinanceExportService } from './finance-export.service';
     FernanceRecurringController,
     FernancePlansController,
     FernancePlanningController,
+    FernanceForecastController,
+    FernanceScenariosController,
+    FernanceGoalsController,
   ],
   providers: [
     FernanceLedgerService,
@@ -76,6 +86,8 @@ import { FinanceExportService } from './finance-export.service';
     FernanceRecurringService,
     FernancePlansService,
     FernancePlanningService,
+    FernanceForecastService,
+    FernanceGoalsService,
   ],
   exports: [FinanceExportService],
 })

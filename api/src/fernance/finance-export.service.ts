@@ -38,6 +38,7 @@ import {
   importPlanning,
   referencedTxIds,
 } from './finance-backup-planning';
+import { exportForecast, importForecast } from './finance-backup-forecast';
 import { crossCurrency } from './fernance-transactions.service';
 import { FernanceCategoriesService } from './fernance-categories.service';
 import { paymentTotals } from './fernance-credit-payments.utils';
@@ -56,10 +57,11 @@ export const FINANCE_BACKUP_APP = 'FerFinance';
  * cuota; también las cuotas reemplazadas. 4 = pagos de verdad: cada pago con su reparto (también los reversados), por
  * qué cambiaron las condiciones y lo que los pagos cubrieron de cada cuota. 5 = tarjetas (datos, extractos y compras a
  * cuotas), tasas de cambio, lo que llegó en otra moneda en cada transferencia, lo que se repite (con cada vez confirmada
- * o saltada) y los planes de pago.
+ * o saltada) y los planes de pago. 6 = planear: los ajustes (rangos de la carga, valores del mes y la estrategia), los
+ * escenarios guardados, las metas y qué fijos son responsabilidad familiar.
  */
-export const FINANCE_BACKUP_VERSION = 5;
-const ACCEPTED_VERSIONS = [1, 2, 3, 4, 5];
+export const FINANCE_BACKUP_VERSION = 6;
+const ACCEPTED_VERSIONS = [1, 2, 3, 4, 5, 6];
 const HEX = /^#[0-9A-Fa-f]{6}$/;
 
 export type FinanceImportReport = {
@@ -82,6 +84,10 @@ export type FinanceImportReport = {
   recurrings: number;
   recurringOccurrences: number;
   paymentPlans: number;
+  /** Respaldo v6: planear. */
+  planningSettings: number;
+  scenarios: number;
+  goals: number;
 };
 
 const TX_TYPES = [
@@ -118,6 +124,7 @@ export class FinanceExportService {
       shortcuts,
       credits,
       planning,
+      forecast,
     ] = await Promise.all([
       this.prisma.financeAccount.findMany({
         where: { userId },
@@ -153,6 +160,7 @@ export class FinanceExportService {
         },
       }),
       exportPlanning(this.prisma, userId),
+      exportForecast(this.prisma, userId),
     ]);
     return {
       app: FINANCE_BACKUP_APP,
@@ -342,6 +350,7 @@ export class FinanceExportService {
         })),
       })),
       ...planning,
+      ...forecast,
     };
   }
 
@@ -542,6 +551,9 @@ export class FinanceExportService {
       recurrings: 0,
       recurringOccurrences: 0,
       paymentPlans: 0,
+      planningSettings: 0,
+      scenarios: 0,
+      goals: 0,
     };
 
     const accountMap = await this.importAccounts(userId, body.accounts, report);
@@ -583,6 +595,13 @@ export class FinanceExportService {
       userId,
       body,
       { accountMap, categoryMap, creditMap, txMap },
+      report,
+    );
+    await importForecast(
+      this.prisma,
+      userId,
+      body,
+      { accountMap, creditMap },
       report,
     );
     return report;

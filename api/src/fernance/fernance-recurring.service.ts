@@ -135,6 +135,7 @@ export class FernanceRecurringService {
       name: r.name,
       amount,
       estimated: r.estimated,
+      family: r.family,
       accountId: r.accountId,
       accountName: r.account.name,
       accountKind: r.account.kind,
@@ -214,6 +215,7 @@ export class FernanceRecurringService {
       name: string;
       amount: number;
       estimated: boolean;
+      family: boolean;
       accountId: string;
       toAccountId: string | null;
       categoryId: string | null;
@@ -286,6 +288,7 @@ export class FernanceRecurringService {
       name: input.name.trim().slice(0, 80),
       amount: roundIn(account.currency, input.amount),
       estimated: input.estimated,
+      family: input.family,
       accountId: account.id,
       toAccountId,
       categoryId,
@@ -310,6 +313,7 @@ export class FernanceRecurringService {
       name: dto.name,
       amount: dto.amount,
       estimated: dto.estimated ?? false,
+      family: dto.family ?? false,
       accountId: dto.accountId,
       toAccountId: dto.toAccountId ?? null,
       categoryId: dto.categoryId ?? null,
@@ -343,6 +347,7 @@ export class FernanceRecurringService {
         name: dto.name ?? row.name,
         amount: dto.amount ?? decimalToNumber(row.amount),
         estimated: dto.estimated ?? row.estimated,
+        family: dto.family ?? row.family,
         accountId: dto.accountId ?? row.accountId,
         toAccountId: pick(dto.toAccountId, row.toAccountId),
         categoryId: pick(dto.categoryId, row.categoryId),

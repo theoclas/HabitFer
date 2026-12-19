@@ -178,6 +178,7 @@ export async function exportPlanning(prisma: PrismaService, userId: string) {
       name: r.name,
       amount: decimalToNumber(r.amount),
       estimated: r.estimated,
+      family: r.family,
       accountId: r.accountId,
       toAccountId: r.toAccountId,
       categoryId: r.categoryId,
@@ -640,6 +641,7 @@ async function importRecurrings(
       name,
       amount,
       estimated: r.estimated === true,
+      family: r.family === true,
       accountId,
       toAccountId,
       categoryId:

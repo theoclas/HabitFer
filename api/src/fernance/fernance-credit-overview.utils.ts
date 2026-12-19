@@ -46,10 +46,24 @@ export function buildCreditsOverview(
   cards: OverviewCard[],
   /** Con la proyección de los planes, las fechas salen de ahí y las tarjetas con un pago planeado ya cuentan. */
   plans?: OverviewPlan[],
+  /**
+   * Pesos por cada unidad de otra moneda (la tasa de referencia más reciente); null = falta. Sin esto, un crédito en
+   * otra moneda no se suma con los de pesos (se nombra en `pendingReasons`).
+   */
+  rateOf?: (currency: string) => number | null,
 ) {
   const planOf = new Map((plans ?? []).map((p) => [p.key, p]));
   const month = todayKey.slice(0, 7);
-  const active = credits.filter((c) => c.status === 'ACTIVE');
+  const allActive = credits.filter((c) => c.status === 'ACTIVE');
+  // Lo de otra moneda se pasa a pesos; si falta la tasa, no se suma (nunca se mezclan monedas).
+  const factorOf = (c: OverviewCredit) => {
+    const cur = c.currency ?? 'COP';
+    if (cur === 'COP') return 1;
+    return rateOf ? rateOf(cur) : null;
+  };
+  const active = allActive.filter((c) => factorOf(c) !== null);
+  const creditsWithoutRate = allActive.filter((c) => factorOf(c) === null);
+  const converted = active.some((c) => (c.currency ?? 'COP') !== 'COP');
   const finished = credits.filter((c) => c.status === 'PAID_OFF');
 
   let pendingTotal = 0;
@@ -68,30 +82,33 @@ export function buildCreditsOverview(
     name: string;
     dueDate: string;
     amount: number;
+    /** La cuota del próximo vencimiento va en la moneda del crédito. */
+    currency: string;
     daysLate: number;
   } | null = null;
 
   for (const c of active) {
     const share = ownShare(c);
-    pendingTotal += c.pendingTotal;
-    ownPending += c.pendingTotal * share;
-    othersPending += c.pendingTotal * (1 - share);
+    const k = factorOf(c) ?? 1;
+    pendingTotal += c.pendingTotal * k;
+    ownPending += c.pendingTotal * k * share;
+    othersPending += c.pendingTotal * k * (1 - share);
     overdueCount += c.overdueCount;
-    overdueTotal += c.overdueTotal;
+    overdueTotal += c.overdueTotal * k;
     if (c.mode === 'FINANCIAL' && c.principalOutstanding !== null) {
       financialCount++;
-      principalOutstanding += c.principalOutstanding;
+      principalOutstanding += c.principalOutstanding * k;
     }
     for (const i of c.installments) {
       if (!i.dueDate.startsWith(month)) continue;
       if (i.status === 'PAID') {
-        monthTotal += i.amount;
-        monthPaid += i.paidAmount ?? i.amount;
+        monthTotal += i.amount * k;
+        monthPaid += (i.paidAmount ?? i.amount) * k;
       } else if (i.status === 'PENDING') {
-        monthTotal += i.amount;
-        monthPending += i.amount;
+        monthTotal += i.amount * k;
+        monthPending += i.amount * k;
       }
-      monthInterest += i.interestPart ?? 0;
+      monthInterest += (i.interestPart ?? 0) * k;
     }
     if (c.nextDue && (!nextDue || c.nextDue.dueDate < nextDue.dueDate))
       nextDue = {
@@ -99,6 +116,7 @@ export function buildCreditsOverview(
         name: c.name,
         dueDate: c.nextDue.dueDate,
         amount: c.nextDue.amount,
+        currency: c.currency ?? 'COP',
         daysLate: c.nextDue.daysLate,
       };
   }
@@ -124,9 +142,11 @@ export function buildCreditsOverview(
         name: c.name,
         endDate: p?.payoffDate ?? lastPendingDate(c),
         monthly: roundMoney(
-          (p?.freedMonthly ?? c.installmentAmount) * ownShare(c),
+          (p?.freedMonthly ?? c.installmentAmount) *
+            ownShare(c) *
+            (factorOf(c) ?? 1),
         ),
-        pending: roundMoney(c.pendingTotal * ownShare(c)),
+        pending: roundMoney(c.pendingTotal * ownShare(c) * (factorOf(c) ?? 1)),
         financial: c.mode === 'FINANCIAL',
         hasPlan: p?.hasPlan ?? false,
       };
@@ -182,6 +202,10 @@ export function buildCreditsOverview(
     pendingReasons.push(
       `Falta la tasa de cambio de ${c.currency ?? 'la moneda'} para sumar «${c.name}».`,
     );
+  for (const c of creditsWithoutRate)
+    pendingReasons.push(
+      `Falta la tasa de cambio de ${c.currency ?? 'la moneda'} para sumar «${c.name}».`,
+    );
   const scheduledEnd = own.reduce<string | null>(
     (max, c) => (c.endDate && (!max || c.endDate > max) ? c.endDate : max),
     null,
@@ -190,11 +214,19 @@ export function buildCreditsOverview(
 
   return {
     today: todayKey,
+    /** Los valores van en pesos; lo de otra moneda, con la tasa de referencia más reciente (estimado). */
+    currency: 'COP',
+    converted,
+    withoutRate: creditsWithoutRate.map((c) => ({
+      id: c.id,
+      name: c.name,
+      currency: c.currency ?? 'COP',
+    })),
     counts: {
-      active: active.length,
+      active: allActive.length,
       finished: finished.length,
       financial: financialCount,
-      withoutInfo: active.filter((c) => c.mode !== 'FINANCIAL').length,
+      withoutInfo: allActive.filter((c) => c.mode !== 'FINANCIAL').length,
     },
     pendingTotal: roundMoney(pendingTotal),
     ownPending: roundMoney(ownPending),

@@ -991,7 +991,11 @@ export class FernanceCreditFinanceService {
    */
   async overview(
     userId: string,
-    path?: { cards: OverviewCard[]; plans: OverviewPlan[] },
+    path?: {
+      cards: OverviewCard[];
+      plans: OverviewPlan[];
+      rateOf: (currency: string) => number | null;
+    },
   ) {
     const today = localTodayKey();
     if (path) {
@@ -1005,6 +1009,7 @@ export class FernanceCreditFinanceService {
         today,
         path.cards,
         path.plans,
+        path.rateOf,
       );
     }
     const [rows, cards] = await Promise.all([
