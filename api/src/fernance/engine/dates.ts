@@ -150,3 +150,23 @@ export function longDateEs(key: DateKey): string {
   const [y, m, d] = parts(key);
   return `${d} de ${MONTHS_ES[m - 1]} de ${y}`;
 }
+
+/** «enero de 2027», de una fecha o de un mes (AAAA-MM). */
+export function monthYearEs(key: string): string {
+  const [y, m] = parts(key.length === 7 ? `${key}-01` : key);
+  return `${MONTHS_ES[m - 1]} de ${y}`;
+}
+
+/** El mes de una fecha: «2027-01». */
+export function monthOf(key: DateKey): string {
+  return key.slice(0, 7);
+}
+
+/** Meses completos de `a` a `b` (los días cuentan: del 20 de enero al 19 de marzo es 1). Nunca negativo. */
+export function fullMonthsBetween(a: DateKey, b: DateKey): number {
+  if (b <= a) return 0;
+  const [ay, am, ad] = parts(a);
+  const [by, bm, bd] = parts(b);
+  const n = (by - ay) * 12 + (bm - am) - (bd < ad ? 1 : 0);
+  return Math.max(0, n);
+}

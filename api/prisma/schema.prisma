@@ -99,6 +99,9 @@ model User {
   financeRecurrings     FinanceRecurring[]
   financeOccurrences    FinanceRecurringOccurrence[]
   financePaymentPlans   FinancePaymentPlan[]
+  financePlanning       FinancePlanningSettings?
+  financeScenarios      FinanceScenario[]
+  financeGoals          FinanceGoal[]
   dayMoods              DayMood[]
   pushSubscriptions     PushSubscription[]
   habitProgress         HabitProgress[]
@@ -1095,6 +1098,8 @@ model FinanceAccount {
   recurringsIn        FinanceRecurring[]    @relation("RecurringToAccount")
   paymentPlan         FinancePaymentPlan?   @relation("PlanCard")
   paymentPlansFrom    FinancePaymentPlan[]  @relation("PlanFrom")
+  /// Fase 4: metas que siguen el saldo de esta cuenta.
+  goals               FinanceGoal[]
   createdAt           DateTime              @default(now())
   updatedAt           DateTime              @updatedAt
   /// Archivada = en la papelera: no sale en listas ni en el resumen y se puede restaurar. null = activa.
@@ -1713,6 +1718,8 @@ model FinanceRecurring {
   amount        Decimal                      @db.Decimal(14, 2)
   /// Valor estimado (cambia): al confirmar se escribe el real.
   estimated     Boolean                      @default(false)
+  /// Fase 4: una responsabilidad familiar (lo que das para tu familia): sale aparte en la proyección y la salud.
+  family        Boolean                      @default(false)
   accountId     String
   account       FinanceAccount               @relation("RecurringAccount", fields: [accountId], references: [id], onDelete: Cascade)
   toAccountId   String?
@@ -1806,6 +1813,103 @@ model FinancePaymentPlanStep {
   createdAt          DateTime            @default(now())
 
   @@index([planId])
+}
+
+/// Fase 4: los ajustes de Planear de cada persona. Sin fila valen los de siempre (rangos 20/30/40, límite 35 %).
+model FinancePlanningSettings {
+  id                String   @id @default(cuid())
+  userId            String   @unique
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Rangos de la carga financiera (en %): hasta loadLow es baja, hasta loadModerate moderada, hasta loadHigh elevada.
+  loadLow           Decimal  @default(20) @db.Decimal(5, 2)
+  loadModerate      Decimal  @default(30) @db.Decimal(5, 2)
+  loadHigh          Decimal  @default(40) @db.Decimal(5, 2)
+  /// Desde qué % del cupo una tarjeta está «cerca del límite».
+  cardAlertPct      Decimal  @default(80) @db.Decimal(5, 2)
+  /// El límite de carga de la capacidad de endeudamiento (en %).
+  capacityLimitPct  Decimal  @default(35) @db.Decimal(5, 2)
+  /// Gastos variables al mes, en pesos. null = el estimado de los últimos meses.
+  variableMonthly   Decimal? @db.Decimal(14, 2)
+  /// Para la capacidad, al mes y en pesos. null = lo que sale de tus fijos (o cero).
+  essentialMonthly  Decimal? @db.Decimal(14, 2)
+  familyMonthly     Decimal? @db.Decimal(14, 2)
+  minSavingsMonthly Decimal? @db.Decimal(14, 2)
+  reserveMonthly    Decimal? @db.Decimal(14, 2)
+  /// Lo último que elegiste en Estrategias (extra, «sumar lo que liberas», orden y pesos).
+  strategy          Json?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+/// Fase 4: un escenario del simulador. Solo guarda lo que cambia: el resultado se calcula al abrirlo y nunca toca
+/// cuentas, créditos, planes ni movimientos.
+model FinanceScenario {
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name          String   @db.VarChar(80)
+  note          String?  @db.VarChar(300)
+  /// Cuántos meses mirar (1 a 36).
+  horizonMonths Int      @default(12)
+  /// Los cambios (abonos, pagos, tasas, deudas nuevas, ingresos y gastos), en JSON.
+  changes       Json
+  /// Una estrategia con un extra mensual, si se quiere.
+  strategy      Json?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([userId])
+}
+
+enum FinanceGoalKind {
+  /// Juntar una plata.
+  SAVINGS
+  /// Fondo de emergencia.
+  EMERGENCY_FUND
+  /// Comprar algo (una moto, la cuota inicial).
+  PURCHASE
+  /// Terminar unas deudas.
+  DEBT_PAYOFF
+  /// Bajar la carga financiera a un %.
+  DEBT_LOAD
+  OTHER
+}
+
+/// Fase 4: una meta. Lo que llevas lo escribes tú o es el saldo de una cuenta. Nunca crea movimientos.
+model FinanceGoal {
+  id                  String          @id @default(cuid())
+  userId              String
+  user                User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name                String          @db.VarChar(80)
+  kind                FinanceGoalKind
+  /// El valor de la meta, en pesos. En «bajar la carga» no se usa.
+  targetAmount        Decimal?        @db.Decimal(14, 2)
+  /// Lo que llevas (si no sigue el saldo de una cuenta).
+  savedAmount         Decimal         @default(0) @db.Decimal(14, 2)
+  /// Con lo que arrancó: lo que se debía (salir de deudas) o lo que ya tenías.
+  startAmount         Decimal?        @db.Decimal(14, 2)
+  /// «Bajar la carga»: la carga al crearla y la meta, en %.
+  startPct            Decimal?        @db.Decimal(5, 2)
+  targetPct           Decimal?        @db.Decimal(5, 2)
+  targetDate          DateTime?       @db.Date
+  /// 1 (la más importante) a 5.
+  priority            Int             @default(3)
+  /// Lo que piensas aportar cada mes.
+  monthlyContribution Decimal?        @db.Decimal(14, 2)
+  /// La cuenta de la meta. Con useAccountBalance, lo que llevas es su saldo.
+  accountId           String?
+  account             FinanceAccount? @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  useAccountBalance   Boolean         @default(false)
+  /// Las deudas de la meta: «credit:<id>» o «card:<id>».
+  debtKeys            Json?
+  note                String?         @db.VarChar(300)
+  achievedAt          DateTime?
+  archivedAt          DateTime?
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  @@index([userId])
+  @@index([accountId])
 }
 
 /**

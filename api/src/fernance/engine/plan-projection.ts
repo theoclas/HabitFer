@@ -16,6 +16,7 @@ import {
   type Dec,
   type DecLike,
 } from './decimal';
+import { annuityPayment } from './annuity';
 import { EngineError, info, warning, type EngineMessage } from './errors';
 import { fmtEM, fmtMoney } from './format';
 import { dayInMonth } from './recurrence';
@@ -97,6 +98,19 @@ export interface DebtSpec {
   steps: PlanStepSpec[];
   /** Hoy: los abonos y las liquidaciones con fecha anterior ya pasaron y no se cuentan. */
   today?: DateKey | null;
+  /**
+   * Solo en simulaciones: desde el primer pago en o después de `from`, la deuda cambia de tasa. Con `termMonths` la
+   * cuota se vuelve a calcular (anualidad sobre lo que se debe ese día) y el último pago de ese plazo la cierra:
+   * refinanciar. Sin plazo, un crédito recalcula la cuota con las que le quedan y una tarjeta solo cambia de tasa.
+   */
+  repricing?: Repricing | null;
+}
+
+export interface Repricing {
+  from: DateKey;
+  /** La tasa mensual nueva, en fracción. */
+  monthlyRate: DecLike;
+  termMonths?: number | null;
 }
 
 export interface ProjectionRow {
@@ -256,6 +270,33 @@ function checkDebt(d: DebtSpec) {
       'monthlyRate',
     );
   d.steps.forEach(checkStep);
+  const rp = d.repricing;
+  if (rp) {
+    if (!isDateKey(rp.from))
+      throw new EngineError(
+        'INVALID_DATE',
+        'La fecha del cambio de tasa no es válida.',
+        'repricing.from',
+      );
+    const nr = decOrNull(rp.monthlyRate);
+    if (nr === null || nr.lt(0) || nr.gt(MAX_MONTHLY))
+      throw new EngineError(
+        'RATE_OUT_OF_RANGE',
+        'La tasa nueva debe estar entre 0 % y 25 % mensual.',
+        'repricing.monthlyRate',
+      );
+    const t = rp.termMonths;
+    if (
+      t !== null &&
+      t !== undefined &&
+      (!Number.isInteger(t) || t < 1 || t > MAX_PERIODS)
+    )
+      throw new EngineError(
+        'INVALID_INPUT',
+        'El plazo nuevo va de 1 a 600 meses.',
+        'repricing.termMonths',
+      );
+  }
 }
 
 /** Un pago por mes: `repetitions` veces desde `startDate` es lo mismo que «hasta un día antes de N meses después». */
@@ -357,10 +398,34 @@ export function projectDebt(
   let prevDate: DateKey | null = null;
   let onContract = true;
   let rolloverNoted = false;
+  const rp = d.repricing ?? null;
+  const rpRate = rp ? dec(rp.monthlyRate) : ZERO;
+  let repriced: {
+    k0: number;
+    term: number | null;
+    installment: Dec | null;
+  } | null = null;
 
   for (let k = 0; k < MAX_PERIODS; k++) {
     const date = paymentDate(d, dues, k);
-    const due = k < dues.length ? dues[k] : null;
+    const notes: string[] = [];
+    if (rp && !repriced && date >= rp.from) {
+      // Desde aquí, la tasa nueva y, con plazo, una cuota nueva sobre lo que se debe este día.
+      const left = d.duesCloseDebt && k < dues.length ? dues.length - k : null;
+      const term = rp.termMonths ?? left;
+      const installment = term
+        ? cents(annuityPayment(balance, rpRate, term))
+        : null;
+      repriced = { k0: k, term: term ?? null, installment };
+      onContract = false;
+      notes.push(
+        installment
+          ? `Desde aquí: ${fmtEM(rpRate)} y cuota de ${fmtMoney(installment)}`
+          : `Desde aquí: ${fmtEM(rpRate)}`,
+      );
+    }
+    const newTerm = repriced !== null && repriced.term !== null;
+    const due = !newTerm && k < dues.length ? dues[k] : null;
     const opening = balance;
     const storedInterest =
       due?.interest !== undefined && due?.interest !== null
@@ -369,7 +434,7 @@ export function projectDebt(
     const interest =
       onContract && storedInterest !== null
         ? storedInterest
-        : cents(opening.times(i));
+        : cents(opening.times(repriced ? rpRate : i));
     const charges =
       due?.charges !== undefined && due?.charges !== null
         ? cents(due.charges)
@@ -378,12 +443,16 @@ export function projectDebt(
           : fee;
     const owed = opening.plus(interest).plus(charges);
     const lastDue = Boolean(d.duesCloseDebt && due && k === dues.length - 1);
-    const required = due
-      ? lastDue
-        ? owed
-        : minDec(cents(due.amount), owed)
-      : ZERO;
-    const notes: string[] = [];
+    const required =
+      repriced && newTerm
+        ? k - repriced.k0 >= (repriced.term as number) - 1
+          ? owed
+          : minDec(repriced.installment as Dec, owed)
+        : due
+          ? lastDue
+            ? owed
+            : minDec(cents(due.amount), owed)
+          : ZERO;
 
     // Lo que presupuesta el plan para esta fecha: lo que cae después del pago anterior y hasta este.
     const inWindow = (on: DateKey | null | undefined) =>
@@ -434,7 +503,12 @@ export function projectDebt(
       // planeado no hay «lo de siempre»: lo que dice el plan es el pago del mes (cubre el mínimo, si alcanza).
       planned = planned.plus(fallback ?? required);
       recurringNow = recurringNow.plus(
-        fallback ?? (due ? cents(due.amount) : ZERO),
+        fallback ??
+          (newTerm && repriced?.installment
+            ? repriced.installment
+            : due
+              ? cents(due.amount)
+              : ZERO),
       );
       baseAdded = true;
     }
@@ -566,14 +640,28 @@ export function projectDebt(
     assumptions.push(
       'Lo que pagas de más que la cuota baja la deuda (en el banco se anota como abono a capital).',
     );
+  if (rp && repriced) {
+    const r = repriced as { installment: Dec | null; term: number | null };
+    assumptions.push(
+      `Simulación: desde el ${longDateEs(rp.from)} la tasa es ${fmtEM(rpRate)}${r.installment ? ` y la cuota ${fmtMoney(r.installment)} por ${r.term} meses` : ''}.`,
+    );
+    if (r.term !== null && d.duesCloseDebt)
+      assumptions.push(
+        'Después del cambio no se cuentan seguros ni cargos: el banco puede cobrarlos aparte.',
+      );
+  }
   if (active.some(({ s }) => s.kind === 'ONE_TIME' || s.kind === 'PAYOFF'))
     assumptions.push(
       'Un abono o una liquidación cuenta en el primer pago desde su fecha.',
     );
 
+  const newInstallment = (repriced as { installment: Dec | null } | null)
+    ?.installment;
   const freedMonthly = hasPlan
     ? lastRecurring
-    : (fallback ?? (dues.length ? cents(dues[dues.length - 1].amount) : ZERO));
+    : (fallback ??
+      newInstallment ??
+      (dues.length ? cents(dues[dues.length - 1].amount) : ZERO));
   const freed =
     payoffDate && freedMonthly.gt(0)
       ? {
