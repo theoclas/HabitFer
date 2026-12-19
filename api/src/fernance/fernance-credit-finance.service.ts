@@ -229,6 +229,48 @@ function publicResult(result: SolveResult, full: boolean) {
 }
 
 /**
+ * Lo que se muestra antes de guardar sale de lo mismo que se guarda: la tasa implícita redondeada a 6 decimales
+ * (y el capital original para los cargos que lo usan). Así «Revisar» y el crédito guardado dan los mismos centavos.
+ */
+export function asSaved(result: SolveResult, dto: LoanTermsDto): SolveResult {
+  if (result.status !== 'OK' || !result.spec) return result;
+  const spec = termsToSpec(
+    termsDataFrom(result, dto),
+    chargesFromDto(dto.charges),
+    dto.originalPrincipal === undefined || dto.originalPrincipal === null
+      ? null
+      : moneyStr(dto.originalPrincipal),
+  );
+  const schedule = runEngine(() => buildSchedule(spec));
+  return {
+    ...result,
+    spec,
+    schedule,
+    values: {
+      ...result.values,
+      principal: moneyStr(spec.principal),
+      periods: schedule.summary.periods,
+      installment:
+        schedule.summary.levelInstallment ?? result.values.installment,
+      typicalPayment: schedule.summary.typicalPayment,
+      lastPayment: schedule.summary.lastPayment,
+      rate: schedule.rate ?? result.values.rate,
+    },
+    messages: mergeMessages(result.messages, schedule.messages),
+    assumptions: [...new Set([...result.assumptions, ...schedule.assumptions])],
+  };
+}
+
+/** Une los avisos sin repetir el mismo (mismo código y texto). */
+function mergeMessages(
+  a: EngineMessage[],
+  b: EngineMessage[],
+): EngineMessage[] {
+  const seen = new Set(a.map((m) => `${m.code}|${m.text}`));
+  return [...a, ...b.filter((m) => !seen.has(`${m.code}|${m.text}`))];
+}
+
+/**
  * Créditos con tasa, intereses y tabla de amortización: crear, completar la información de uno de antes, cambiar
  * condiciones, ver la tabla, simular abonos y el resumen «Tu camino hacia una vida sin deudas». Todo se calcula con
  * el motor (decimal.js) en el servidor: la web nunca repite fórmulas. Nada de esto crea movimientos ni toca pagos
@@ -270,13 +312,13 @@ export class FernanceCreditFinanceService {
 
   /** Lo que sabes → lo que falta (cuota, plazo, capital o tasa implícita), con supuestos y avisos. */
   solve(dto: LoanTermsDto) {
-    const result = solveTerms(dto);
+    const result = asSaved(solveTerms(dto), dto);
     return { ...publicResult(result, false), ...this.notices(result, dto) };
   }
 
   /** La tabla completa sin guardar (también con abonos para ver qué pasaría). */
   schedule(dto: EngineScheduleDto) {
-    const result = solveTerms(dto);
+    const result = asSaved(solveTerms(dto), dto);
     if (result.status !== 'OK' || !result.spec || !dto.extraPayments?.length)
       return { ...publicResult(result, true), ...this.notices(result, dto) };
     const spec: LoanSpec = { ...result.spec, extraPayments: dto.extraPayments };
@@ -444,6 +486,18 @@ export class FernanceCreditFinanceService {
             pending.reduce((s, i) => s + decimalToNumber(i.interestPart), 0),
           )
         : null,
+      pendingCharges: financial
+        ? roundMoney(
+            pending.reduce(
+              (s, i) =>
+                s +
+                decimalToNumber(i.insurancePart) +
+                decimalToNumber(i.feesPart),
+              0,
+            ),
+          )
+        : null,
+      nextDueDate: firstPending ? toDateKey(firstPending.dueDate) : null,
     };
     let after:
       | (ReturnType<typeof draftTotals> & {

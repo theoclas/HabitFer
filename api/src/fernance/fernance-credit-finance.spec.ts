@@ -30,7 +30,10 @@ import {
   termsDataFrom,
   termsToSpec,
 } from './fernance-credit-finance.utils';
-import { FernanceCreditFinanceService } from './fernance-credit-finance.service';
+import {
+  asSaved,
+  FernanceCreditFinanceService,
+} from './fernance-credit-finance.service';
 import { FernanceCreditsService } from './fernance-credits.service';
 import {
   importedCreditFields,
@@ -78,6 +81,23 @@ describe('Créditos con tasa: del formulario a lo que se guarda', () => {
     expect(last.closingBalance).toBe('0.00');
     expect(rebuilt.rows[0].payment).toBe('200000.00');
     expect(dec(last.payment).minus(200_000).abs().lt(1)).toBe(true);
+  });
+
+  it('«Revisar» muestra los mismos centavos que se guardan (tasa implícita)', () => {
+    const dto: LoanTermsDto = {
+      system: 'FRENCH',
+      principal: 10_000_000,
+      installment: 320_000,
+      periods: 60,
+      firstDueDate: in30,
+    };
+    const raw = solveTerms(dto);
+    const preview = asSaved(raw, dto);
+    const saved = buildSchedule(termsToSpec(termsDataFrom(raw, dto), [], null));
+    expect(preview.rateSource).toBe('IMPLIED');
+    expect(preview.schedule!.rows).toEqual(saved.rows);
+    expect(preview.values.lastPayment).toBe(saved.summary.lastPayment);
+    expect(preview.schedule!.summary.totalPaid).toBe(saved.summary.totalPaid);
   });
 
   it('no guarda si faltan datos o no cuadran', () => {
@@ -445,6 +465,15 @@ describe('Servicio de créditos con tasa (Prisma simulado)', () => {
       service.apply('u1', 'c1', { expectedVersion: 0, terms }),
     ).rejects.toThrow(BadRequestException);
     expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('«antes» trae la próxima cuota y, en uno de siempre, sin dato de cargos', async () => {
+    const { prisma, service } = setup();
+    prisma.credit.findFirst.mockResolvedValue(legacyCredit());
+    const p = await service.preview('u1', 'c1', { expectedVersion: 0, terms });
+    expect(p.before.nextDueDate).toBe(addMonthsKey(today, -1));
+    expect(p.before.pendingCharges).toBeNull();
+    expect(p.needsOverdueAction).toBe(true);
   });
 
   it('versión vieja → 409 y no toca nada', async () => {
