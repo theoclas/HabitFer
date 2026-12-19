@@ -6,8 +6,9 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
 
 - Motor y fórmulas: [`ferfinance-motor-financiero.md`](ferfinance-motor-financiero.md).
 - Cambios de la base de datos, diff en seco y cómo volver atrás: [`ferfinance-esquema-fase1.md`](ferfinance-esquema-fase1.md),
-  [`ferfinance-esquema-fase2.md`](ferfinance-esquema-fase2.md), [`ferfinance-esquema-fase3.md`](ferfinance-esquema-fase3.md)
-  y [`ferfinance-esquema-fase4.md`](ferfinance-esquema-fase4.md).
+  [`ferfinance-esquema-fase2.md`](ferfinance-esquema-fase2.md), [`ferfinance-esquema-fase3.md`](ferfinance-esquema-fase3.md),
+  [`ferfinance-esquema-fase4.md`](ferfinance-esquema-fase4.md) y [`ferfinance-esquema-fase5.md`](ferfinance-esquema-fase5.md).
+- El informe final que pide la sección 35 de la especificación está justo después del estado por fase.
 
 ## Estado por fase
 
@@ -17,7 +18,221 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
 | 2 | Pagos de verdad: pagos con reparto, abonos reales, reversar, refinanciar | En producción desde el 19 dic 2026 (2e65759) |
 | 3 | Tarjetas, varias monedas, planes de pago y lo recurrente (quincenas) | En producción desde el 19 dic 2026 (ea76676) |
 | 4 | Planear: proyección, escenarios, salud financiera, estrategias, objetivos, deslizador de «Tu camino sin deudas» | En producción desde el 19 dic 2026 (db9f065) |
-| 5 | Pulir: gráficas, Excel y PDF, alertas, «¿Puedo permitirme esta compra?», rendimiento, informe final | Espera su «arranca» |
+| 5 | Pulir: gráficas, Excel y PDF, alertas, «¿Puedo permitirme esta compra?», rendimiento, informe final | Terminada en la rama `ferfinance` (19 dic 2026); espera su «sí» para desplegar |
+
+## Informe final (sección 35)
+
+Resume las cinco fases. El detalle de cada una está más abajo y en los documentos enlazados. Ningún documento lleva
+cifras de la persona.
+
+### 1. Resumen de cambios
+
+FerFinance pasó de registrar créditos como «total dividido en cuotas» a llevarlos como los lleva un banco: con tasas,
+intereses, seguros, tablas de amortización y simulaciones. Lo de antes sigue funcionando igual.
+
+| Fase | Lo que se puede hacer ahora |
+|---|---|
+| 1 | Registrar créditos con tasa, también los que van por la mitad. FerFinance calcula lo que falte: la cuota, el plazo, el capital o la tasa implícita. Completar la información de los créditos de antes, ver la tabla de amortización y simular abonos |
+| 2 | Pagos de verdad con su reparto (cuota, abono o cancelar todo), abonos que reducen el plazo o la cuota, corregir y reversar pagos, y refinanciar viendo el ahorro, sin pagos duplicados |
+| 3 | Tarjetas con extractos, compras a cuotas y rediferidos; pesos, dólares y euros con la TRM; fijos y quincenas; planes de pago y el calendario |
+| 4 | Proyección hasta 36 meses, escenarios, cinco estrategias para salir de deudas, salud financiera, capacidad de endeudamiento, metas y el deslizador de «Tu camino sin deudas» |
+| 5 | Créditos y su detalle con seis gráficas, Excel y PDF, avisos en la app y por fuera, «¿Puedo permitirme esta compra?», las metas en el calendario, rendimiento y la regresión de la sección 33 |
+
+### 2. Arquitectura del motor financiero
+
+- **Motor** (`api/src/fernance/engine/`):
+  - es TypeScript puro y solo importa `decimal.js`;
+  - calcula con 40 dígitos, redondea cada parte a centavos (mitad hacia arriba) y la última cuota cierra el saldo
+    exacto;
+  - una prueba falla si importa NestJS, Prisma o la base, así se puede sacar a un paquete aparte.
+- **Servicios** (NestJS y Prisma): leen la base, le pasan los datos al motor y guardan en transacciones. Cuidan las
+  reglas que dependen de los datos:
+  - un pago resta una sola vez y lleva una clave contra duplicados;
+  - un cambio pide la versión de las condiciones que se vio: si cambió, responde 409;
+  - cada persona ve solo lo suyo: lo de otra responde 404.
+- **Controladores**: piden sesión, validan todo con class-validator (también lo que ya calculó la web) y limitan los
+  pedidos.
+- **Web** (React y antd): muestra y pregunta. No repite fórmulas: pide los cálculos a la API.
+- El detalle, archivo por archivo, está en [`ferfinance-motor-financiero.md`](ferfinance-motor-financiero.md).
+
+### 3. Entidades modificadas
+
+| Fase | Tablas nuevas | Columnas nuevas |
+|---|---|---|
+| 1 | `CreditTerms` (condiciones con versión) y `CreditCharge` (seguros y cargos) | En `Credit`: el modo, el tipo de deuda, el desembolso, el saldo a una fecha y los pagos. En `CreditInstallment`: las partes de la cuota, los saldos y el reemplazo |
+| 2 | `CreditPayment`, `CreditPaymentAllocation` (el reparto de cada pago) y `FinanceAudit` (el rastro de cambios) | En `CreditInstallment` y `CreditTerms` |
+| 3 | `CreditCardProfile`, `CreditCardStatement`, `CreditCardPurchase`, `FinanceFxRate`, `FinanceRecurring`, `FinanceRecurringOccurrence`, `FinancePaymentPlan` y `FinancePaymentPlanStep` | En `FinanceTransaction`: lo que llegó y la tasa real de una transferencia entre monedas |
+| 4 | `FinancePlanningSettings`, `FinanceScenario` y `FinanceGoal` | `FinanceRecurring.family` |
+| 5 | `FinanceAlertState` y `FinancePurchase` | Siete columnas de avisos en `FinancePlanningSettings` |
+
+El documento del esquema de cada fase dice qué guarda cada tabla y qué reglas sostiene.
+
+### 4. Migraciones necesarias
+
+- No hay carpeta de migraciones. La API aplica el esquema al arrancar, con `prisma db push` y sin
+  `--accept-data-loss`: si un cambio fuera a borrar algo, `db push` se niega y la API no arranca.
+- Todas las fases solo agregan. Su diff en seco:
+
+  | Fase | Diff en seco |
+  |---|---|
+  | 1 | 30 `ADD COLUMN`, 2 `CREATE TABLE`, 1 `CREATE INDEX` y 3 llaves foráneas |
+  | 2 | 5 `ADD COLUMN`, 3 `CREATE TABLE` y 7 llaves foráneas |
+  | 3 | 2 `ADD COLUMN`, 8 `CREATE TABLE`, 21 llaves foráneas y un `MODIFY` que agrega dos valores al final de un enum |
+  | 4 | 1 `ADD COLUMN`, 3 `CREATE TABLE` y 4 llaves foráneas |
+  | 5 | 7 `ADD COLUMN`, 2 `CREATE TABLE` y 2 llaves foráneas |
+
+- Las fases 1 a 4 ya están en producción. La 5 se aplica sola al desplegarla, con los pasos del punto 11.
+
+### 5. Fórmulas implementadas
+
+Todas están, con sus casos especiales, en [`ferfinance-motor-financiero.md`](ferfinance-motor-financiero.md). Las
+principales:
+
+- **Tasas**: E.M. = (1 + E.A.)^(1/12) − 1 y E.A. = (1 + E.M.)^12 − 1 (nunca E.A. ÷ 12). Nominal con m
+  capitalizaciones: N ÷ m. Diaria con 365 o 360 días.
+- **Cuota fija**: C = P·i·(1 + i)^n ÷ ((1 + i)^n − 1); con tasa 0, P ÷ n.
+- **Número de cuotas**: n = −ln(1 − P·i ÷ C) ÷ ln(1 + i), solo si la cuota cubre los intereses.
+- **Capital**: P = C·(1 − (1 + i)^−n) ÷ i.
+- **Tasa implícita**: Brent con bisección de respaldo (tolerancia 1e-12, hasta 200 vueltas) y TIR para flujos
+  irregulares.
+- **Intereses por días**: periodos iguales, Actual/365, Actual/360 o 30/360.
+- **Reparto de un pago**: mora, intereses causados, seguros, cargos y, por último, capital.
+- **Planear**:
+  - la proyección va día por día;
+  - carga financiera = cuotas obligatorias ÷ ingresos fijos;
+  - la capacidad de endeudamiento es el menor de dos márgenes;
+  - lo esperado de una meta va en línea recta.
+- **Fase 5**:
+  - lo que cuesta tener una compra se suma a la cuota de su crédito, y sus opciones se proyectan con el simulador de
+    escenarios;
+  - los avisos salen de reglas que se pueden revisar.
+
+### 6. Endpoints creados o modificados
+
+- **Creados**, todos con sesión y filtrados por la persona:
+  - fases 1 y 2: el motor, los créditos con intereses, sus condiciones, la tabla, las simulaciones y los pagos. La lista
+    está en [`ferfinance-motor-financiero.md`](ferfinance-motor-financiero.md);
+  - fases 3, 4 y 5: tarjetas, tasas, fijos, planes, presupuesto, calendario, proyección, salud, estrategias,
+    escenarios, metas, avisos, compras, gráficas y Excel. Sus tablas están en [Archivos](#archivos).
+- **Modificados**, y siguen aceptando lo de antes:
+  - `POST /api/fernance/credits` acepta el cuerpo de siempre (crédito `SIMPLE`) o el nuevo (`FINANCIAL`);
+  - `PUT /api/fernance/credits/:id/plan` («Rehacer cuotas») queda solo para los créditos `SIMPLE`;
+  - el resumen y los movimientos traen los pagos con su reparto, la moneda de los totales y las monedas sin tasa;
+  - los movimientos aceptan `categoryId=credit-costs`;
+  - el respaldo (`GET /api/fernance/export` y `POST /api/fernance/export/import`) va en la versión 7 y sigue
+    aceptando de la 1 a la 6.
+- **Límites por minuto**: 100 pedidos en general; 300 en el motor, las simulaciones y las comparaciones; 20 en los
+  Excel; 3 en la prueba de avisos.
+
+### 7. Componentes nuevos
+
+En la web (`web/src/apps/fernance/`):
+
+| Fase | Componentes |
+|---|---|
+| 1 | `CreditWizard`, `CompleteFinancialInfo`, `AmortizationTable`, `ExtraPaymentSimulator`, `DebtFreePath`, `CreditConditions`, `SolvePreview`, `RateInput`, `PercentInput`, `ChargesEditor`, `ManualScheduleEditor` y `FfHelp` |
+| 2 | `RegisterPaymentSheet` y `CreditPaymentsPanel` |
+| 3 | `PlanPage`, `CashCalendar`, `BudgetCard`, `RecurringList`, `RecurringFormModal`, `ConfirmOccurrenceModal`, `PlansList`, `PlanEditor`, `CardDetailPage`, `CardsSection`, `CardProfileModal`, `StatementModal`, `PurchaseModal`, `RedeferModal`, `FxRatesCard` e `InPesos` |
+| 4 | `ProjectionView`, `ScenariosView`, `ScenarioEditor`, `ScenarioCompare`, `StrategiesCard`, `PayMoreSlider`, `HealthView`, `CapacityCard`, `GoalsView` y `GoalFormModal` |
+| 5 | `CreditCharts` (las seis gráficas), `CreditPrintPage` y `CreditsPrintPage` (las hojas para imprimir), `AlertsCard` (los avisos y «Cómo te aviso») y `PurchaseView` («Comprar») |
+
+Los servicios nuevos de la API están en [Archivos](#archivos).
+
+### 8. Pruebas realizadas y resultados
+
+| Pruebas | Fase 1 | Fase 2 | Fase 3 | Fase 4 | Fase 5 |
+|---|---|---|---|---|---|
+| API, en `src/fernance` | 154 | 186 | 240 | 297 | 352 |
+| Toda la API | — | 536 | 590 | 647 | 712 |
+| Web | 113 | 128 | 137 | 150 | 159 |
+
+- Al cerrar la fase 5 pasan todas: las 712 de la API, con el archivo privado de casos reales, y las 159 de la web.
+  Sin el archivo privado, su prueba se salta.
+- `tsc` no da errores en la API ni en la web, y `vite build` arma la web.
+- La regresión de la sección 33 tiene una prueba por cada una de las 12 propiedades (`fernance-regression.spec.ts`).
+- Cada fase se probó de punta a punta en local, con guiones contra la API y la base. También en el navegador, a 375,
+  768 y 1280 px, en claro y oscuro. El detalle está en [Pruebas y verificación](#pruebas-y-verificación).
+
+### 9. Limitaciones conocidas
+
+Están todas en [Pendientes y limitaciones conocidas](#pendientes-y-limitaciones-conocidas). Las que más se notan:
+
+- **Intereses de las tarjetas**: la proyección cobra un mes completo sobre lo que se debe. El banco cobra por días y
+  por la fecha de cada compra; el valor real llega en el extracto.
+- **Estrategias y deslizador**: simulan mes a mes, y el banco cobra por días.
+- **Pagos**: solo se reversa el último.
+- **La web** es un solo archivo de unos 3,1 MB.
+- **Los avisos** tardan unos 0,7 segundos con muchos datos.
+
+### 10. Instrucciones para ejecutar la aplicación
+
+En local, con Node 22 y Docker:
+
+1. La base: `docker compose up -d` en la raíz (MySQL en el puerto 3308).
+2. La API, en `api/`:
+
+   ```bash
+   cp .env.example .env
+   npm install
+   npx prisma db push
+   npm run start:dev
+   ```
+
+   `prisma db push` crea las tablas en la base local (no hay carpeta de migraciones). La API queda en
+   `http://localhost:4001/api`.
+3. La web, en `web/`:
+
+   ```bash
+   cp .env.example .env
+   npm install
+   npm run dev
+   ```
+
+   La web queda en `http://localhost:5174`.
+4. Las pruebas: `npm test` en `api/` (Jest) y en `web/` (`node:test`, pide Node 22). Los tipos: `npx tsc --noEmit` en
+   cada una. La web de producción se arma con `npm run build`.
+5. Los casos reales (opcional): con la variable `FERFINANCE_REAL_CASES` apuntando al archivo privado, `npm test` en
+   `api/` también los corre. Sin ella, esa prueba se salta.
+
+En producción corre en el servidor con `docker-compose.prod.yml`. Se despliega con los pasos del punto 11.
+
+### 11. Instrucciones para aplicar las migraciones de forma segura
+
+1. Revisar qué más trae `main` desde el último despliegue y fusionar `ferfinance`.
+2. Dar nombre a las imágenes que corren (`habitfer-api:<commit>` y `habitfer-web:<commit>`), para volver atrás sin
+   reconstruir.
+3. Sacar el diff en seco contra la base de producción (`prisma migrate diff … --script`) y compararlo con el del
+   documento del esquema. Solo puede traer `ADD COLUMN`, `CREATE TABLE`, `CREATE INDEX` y llaves foráneas. Si trae un
+   `DROP`, no se sigue.
+4. Contar las filas y sacar huellas (MD5) de las tablas de FerFinance. Justo antes de encender, respaldar la base con
+   `mysqldump` (con el usuario de la app).
+5. Desplegar. La API aplica el esquema con `prisma db push`, sin `--accept-data-loss`.
+6. Verificar:
+   - que los conteos y las huellas dan igual;
+   - que las tablas nuevas están vacías;
+   - que las rutas nuevas responden 401 sin sesión.
+
+Nunca se usa `--accept-data-loss` ni `prisma migrate reset`, ni `prisma migrate dev` contra una base con datos. Nunca
+se borran tablas ni registros. Para volver atrás, el documento del esquema de cada fase explica cómo: la API anterior
+con `PRISMA_DB_PUSH=false` y las imágenes con nombre. Los pasos completos están en «Cómo desplegar», al final.
+
+### 12. Recomendaciones futuras
+
+- **Separar la web por apps**, para que FerFinance cargue solo al abrirla. Hoy todo va en un archivo de unos 3,1 MB,
+  y es lo que más tarda en el teléfono.
+- **Avisos más rápidos**: guardar el cálculo del día, que ya arma el resumen de la mañana, en vez de rehacerlo en cada
+  visita.
+- **Intereses de las tarjetas por días**, con la fecha de cada compra, para que la proyección se acerque más al
+  extracto.
+- **Reversar cualquier pago**, no solo el último, recalculando lo que vino después.
+- **Leer el extracto del banco** desde un archivo que suba la persona, para cuadrar y anotar las compras sin
+  escribirlas.
+- **Traer la TRM sola cada día**, si la persona lo quiere.
+- **Un respaldo más completo**, con el rastro de cambios y los avisos ocultos.
+- **La fase 2 de la propuesta del 9 nov** («Que se anote solo») sigue pendiente.
+- **Pruebas del navegador automáticas**: hoy son guiones locales y revisión a mano.
+- **Una integración con IA**, si algún día se quiere, puede leer los datos estructurados de los avisos. Solo con la
+  autorización de la persona: ningún dato financiero sale a servicios externos sin su permiso.
 
 ## Fase 1: qué se puede hacer
 
@@ -189,6 +404,77 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
   - lleva los ajustes de planear, los escenarios y las metas, enlazados a las deudas nuevas al importarlos;
   - si la cuenta ya tiene sus ajustes de planear, no se cambian;
   - sigue aceptando las versiones 1 a 5, e importarlo otra vez no duplica nada.
+
+## Fase 5: qué se puede hacer
+
+- **Créditos** (sección 23):
+  - Cada crédito es una tarjeta con lo esencial a la vista: capital pendiente, cuota, avance del capital, el próximo
+    pago y su estado («Al día», vencida…).
+  - «Más datos» abre el resto:
+    - capital original y capital pendiente, o lo que falta;
+    - la tasa (E.A. y M.V.), la cuota obligatoria y el pago presupuestado;
+    - las cuotas pagadas y las que faltan, el próximo vencimiento y cuándo terminas.
+  - Acciones que funcionan: «Pagar cuota», «Ver detalle» y un menú con:
+    - abonar a capital y simular un abono;
+    - ver la amortización y el historial de pagos;
+    - editar, y refinanciar (o completar la información, en un crédito sin tasa);
+    - descargar en Excel e imprimir.
+
+    Cada una abre el detalle en la pestaña, la hoja o la ventana que toca.
+  - «Exportar», arriba: todos los créditos en Excel, o la hoja para imprimir.
+- **Detalle de un crédito** (sección 24), con seis gráficas. Cada una tiene su leyenda y «Ver tabla» con los mismos
+  valores:
+
+  | Gráfica | Dónde está |
+  |---|---|
+  | El saldo: lo real hasta hoy y lo proyectado desde hoy | Resumen |
+  | Capital frente a intereses y cargos, por año (con tasa) | Resumen, «Por año» |
+  | Lo pagado frente a lo que tocaba, acumulado por mes | Historial de pagos (en un crédito sin tasa, Resumen, «Pagado») |
+  | El impacto de los abonos: la tabla sin ellos frente a la de ahora | Historial de pagos |
+  | Cómo se reparte cada cuota: capital, intereses y cargos | Amortización |
+  | El plan original frente al actual | Proyección |
+
+  - «Simular abono» sigue con su gráfica del antes y el después.
+  - «Exportar»: el crédito en Excel (resumen, tabla de amortización, cuotas y pagos), o su hoja para imprimir.
+- **Imprimir o guardar en PDF**: la hoja de un crédito (sus datos, sus gráficas y la tabla con totales) y la de todas
+  las deudas. Se imprime con el diálogo del navegador, sin menús ni botones.
+- **Excel**: además de los créditos, «Descargar Excel» en Movimientos (con los filtros de la pantalla) y en la
+  Proyección. Lo calculado por FerFinance va marcado como estimado, y los supuestos van en su propia hoja.
+- **Avisos** (sección 26):
+  - La tarjeta «Avisos» del Resumen los muestra de lo urgente a lo bueno:
+    - cuotas vencidas o por vencer;
+    - el saldo proyectado en rojo, o un plan que depende de un ingreso que no ha llegado;
+    - una quincena con más gastos que ingresos;
+    - un pago planeado menor que el mínimo y las tarjetas cerca del límite;
+    - el abono que más acorta un crédito y las metas atrasadas;
+    - las deudas que terminan pronto y el capital que bajó este mes.
+  - Cada aviso tiene «Ver», que lleva a donde se resuelve, y «Ocultar». Un aviso oculto vuelve si cambia; «Volver a
+    mostrar» lo trae antes.
+  - «Cómo te aviso»:
+    - notificación, correo o WhatsApp, cada uno por aparte y apagados por defecto;
+    - «Con cifras y nombres»: apagado, los mensajes solo dicen cuántos avisos hay;
+    - con cuántos días de anticipación avisar y a qué hora llega el resumen del día;
+    - «Guardar y enviar una prueba» lo manda ya.
+  - Llega un resumen al día como máximo, solo con lo nuevo o lo que cambió. Lo bueno se queda en la app.
+- **«¿Puedo permitirme esta compra?»** (sección 21), en la pestaña «Comprar» de Planear:
+  - Se escriben el precio y la cuota inicial y, si se financia algo, la tasa y el plazo. Si se quiere, también los
+    costos de tenerla (seguro, gasolina, mantenimiento, parqueadero, SOAT, impuestos y otros) y lo que se deja de
+    gastar.
+  - Calcula:
+    - la cuota, los intereses y el total mientras se paga;
+    - lo que cuesta tenerla al mes;
+    - la carga financiera antes y después, y lo que queda al mes.
+  - Compara seis opciones: comprar ahora, en 3 meses, en 6 meses, con más cuota inicial, de contado y seguir como vas.
+    De cada una muestra el saldo más bajo, los días en rojo y cómo se termina, con una gráfica y su tabla.
+  - Da una conclusión explicada con los números («Puedes comprar ahora», «Mejor de contado», «Alcanza, pero
+    aprieta»…), con los supuestos.
+  - Las compras se guardan (hasta 30) y se recalculan con los datos de hoy. Nunca mueven plata.
+- **Calendario** (sección 25): la fecha de cada meta sale como una marca, con «Ver metas». No suma ni resta plata.
+- **Más rápido**: con muchos datos, el Resumen pasa de 0,8 a 0,2 segundos (ver «Pruebas y verificación»).
+- **Respaldo versión 7**:
+  - lleva las compras guardadas y los días y la hora de los avisos;
+  - las vías de los avisos llegan apagadas: se encienden en la cuenta nueva;
+  - sigue aceptando las versiones 1 a 6, e importarlo otra vez no duplica nada.
 
 ## Archivos
 
@@ -364,6 +650,70 @@ La capacidad, las estrategias y las comparaciones admiten 300 pedidos por minuto
 - `components/plan/RecurringFormModal.tsx` y `RecurringList.tsx`: la familia.
 - `components/BackupCard.tsx`, `types.ts`, `api.ts` y `theme/ferfinance.css`.
 
+**Fase 5, API** (`api/`):
+
+- `prisma/schema.prisma`: las columnas de los avisos en `FinancePlanningSettings` y las tablas `FinanceAlertState` y
+  `FinancePurchase` (ver [`ferfinance-esquema-fase5.md`](ferfinance-esquema-fase5.md)).
+- `src/fernance/engine/` (nuevos): `alerts.ts` (los avisos), `purchase.ts` (las compras) y `credit-charts.ts` (las
+  gráficas). Se ajustan `cashflow.ts`, para la fecha de una meta en el calendario, e `index.ts`.
+- `src/common/xlsx.ts` (nuevo): escribe archivos de Excel sin librerías (zip con `zlib` y SpreadsheetML).
+- `src/fernance/fernance-xlsx.service.ts` (nuevo): los cuatro Excel.
+- `src/fernance/fernance-alerts.service.ts` y `fernance-alerts.controller.ts` (nuevos): los avisos, sus ajustes y el
+  resumen del día. El controlador también tiene las rutas de las compras.
+- `src/fernance/fernance-purchases.service.ts` (nuevo): las compras guardadas y su comparación.
+- `src/fernance/dto/alerts.dto.ts` y `dto/purchase.dto.ts` (nuevos).
+- `src/fernance/fernance-credit-finance.service.ts`: las series de las gráficas.
+- `src/fernance/fernance-forecast.service.ts`: lo que los avisos y las compras necesitan de la proyección (una sola
+  lectura de los datos para las seis opciones y el abono sugerido).
+- `src/fernance/fernance-goals.service.ts`, `fernance-planning.service.ts` y `fernance-plans.service.ts`: las metas
+  en el calendario y lo que necesitan los avisos.
+- `src/fernance/fernance-ledger.service.ts` y `fernance-summary.service.ts`: rendimiento.
+- `src/fernance/fernance.controller.ts` y `fernance.module.ts`: las gráficas, los Excel y el módulo.
+- `src/fernance/finance-backup-forecast.ts`, `fernance-purchases.service.ts` y `finance-export.service.ts`: el
+  respaldo versión 7.
+- `src/mail/email-reminders.service.ts` y `mail-templates.ts`, `src/whatsapp/whatsapp-reminders.service.ts` y
+  `whatsapp-text.ts`: el resumen de los avisos por correo y por WhatsApp (`financeAlerts`).
+
+Rutas nuevas, todas con sesión y filtradas por la persona:
+
+| Ruta | Para qué |
+|---|---|
+| `GET /api/fernance/credits/:id/charts` | Las series de las seis gráficas de un crédito, calculadas con el motor |
+| `GET /api/fernance/export/xlsx/credit/:id` | Un crédito en Excel: resumen, tabla de amortización, cuotas y pagos |
+| `GET /api/fernance/export/xlsx/credits` | Todos los créditos en Excel |
+| `GET /api/fernance/export/xlsx/movements?…` | Los movimientos en Excel, con los filtros de la pantalla |
+| `GET /api/fernance/export/xlsx/projection?…` | La proyección en Excel, con los filtros de la pantalla (todo estimado) |
+| `GET /api/fernance/alerts` | Los avisos de hoy (también los ocultos), los ajustes y qué vías hay |
+| `POST /api/fernance/alerts/dismiss` y `/restore` | Ocultar un aviso (vuelve si cambia) o volver a mostrarlo |
+| `GET` y `PUT /api/fernance/alerts/settings` | Las vías, el detalle, los días de anticipación y la hora del resumen |
+| `POST /api/fernance/alerts/test` | Envía ya el resumen de hoy por las vías encendidas (3 por minuto) |
+| `POST /api/fernance/purchases/preview` | Compara una compra sin guardarla |
+| `GET` y `POST /api/fernance/purchases`, `PUT` y `DELETE /api/fernance/purchases/:id` | Las compras guardadas (hasta 30) |
+| `POST /api/fernance/purchases/:id/preview` | Compara una compra guardada con los datos de hoy |
+
+Los Excel admiten 20 pedidos por minuto y llevan `Cache-Control: no-store`, como el respaldo. Las comparaciones de
+compras admiten 300, como las del motor.
+
+**Fase 5, web** (`web/src/apps/fernance/`):
+
+- `components/credit/CreditCharts.tsx` (nuevo): las seis gráficas con su leyenda, «Ver tabla» y los supuestos.
+- `credit-facts.ts` (nuevo, con sus pruebas): los datos de cada crédito para «Más datos» y la hoja para imprimir.
+- `pages/CreditPrintPage.tsx` (nuevo): las hojas para imprimir de un crédito y de todos, en las rutas
+  `/app/fernance/credits/:id/imprimir` y `/app/fernance/credits/imprimir`.
+- `components/alerts/AlertsCard.tsx` (nuevo): la tarjeta «Avisos» del Resumen y «Cómo te aviso».
+- `components/forecast/PurchaseView.tsx` (nuevo): la pestaña «Comprar» de Planear.
+- `pages/CreditsPage.tsx` y `CreditDetailPage.tsx`: las tarjetas, las acciones, «Exportar» y las gráficas de cada
+  pestaña.
+- Otras pantallas que cambian:
+  - `pages/DashboardPage.tsx`: los avisos;
+  - `pages/PlanPage.tsx`: la pestaña «Comprar»;
+  - `pages/MovementsPage.tsx` y `components/forecast/ProjectionView.tsx`: «Descargar Excel»;
+  - `components/plan/CashCalendar.tsx`: las fechas de las metas;
+  - `components/credit/CompleteFinancialInfo.tsx`: abre con el motivo elegido («Refinanciar»).
+- `money.ts`: `keepMoneyTogether`, para que el signo de pesos no se separe de su número al partir una línea.
+- `types.ts`, `api.ts`, `components/BackupCard.tsx`, `theme/ferfinance.css` y `src/router.tsx`.
+- `web/sw/sw.template.js`: el service worker no guarda lo que llega con `Cache-Control: no-store`.
+
 ## Decisiones
 
 - **El motor va dentro de la API**, sin NestJS ni Prisma, para poder sacarlo a un paquete después.
@@ -504,6 +854,45 @@ La capacidad, las estrategias y las comparaciones admiten 300 pedidos por minuto
 - **Responsabilidades familiares**: los créditos de alguien a quien se ayuda y los gastos fijos marcados. Las
   estrategias no cuentan las deudas de otros.
 
+**Fase 5:**
+
+- **Excel sin librerías**: un escritor propio en la API (`src/common/xlsx.ts`, zip con `zlib` y un CRC32 propio).
+  - El plan decía «una librería que carga solo al usarla». Se cambió por tres razones:
+    - las cifras deben salir del servidor, porque la API manda;
+    - el CSV ya funciona así;
+    - el paquete `xlsx` de npm (0.18.5) está abandonado y tiene avisos de seguridad.
+  - Lo calculado por FerFinance va marcado como estimado, y los supuestos van en su propia hoja.
+- **PDF con el navegador**: hojas para imprimir con estilos de impresión. «Imprimir o guardar en PDF» abre el diálogo
+  del navegador, sin librerías ni servicios externos.
+- **Las gráficas salen de la API** (`GET /credits/:id/charts`) y la pantalla solo dibuja.
+  - Los colores salen de las variables del tema, en claro y en oscuro, y se revisaron con el validador de paletas.
+  - Cada gráfica tiene leyenda y «Ver tabla», así nada depende solo del color.
+- **Avisos**:
+  - salen de cálculos reales y de reglas que se pueden revisar; nada se adivina;
+  - en la app se ven siempre. Por fuera solo salen si la persona enciende cada vía, y sin cifras ni nombres salvo que
+    pida «con cifras y nombres»;
+  - llega un resumen al día como máximo, a la hora elegida, solo con lo nuevo o lo que cambió. Lo bueno no sale de la
+    app;
+  - el día se marca antes de enviar: si algo falla, no se reintenta cada 10 minutos (al otro día se vuelve a mirar);
+  - no se usa `ReminderLog` ni su enum, porque la versión anterior de la API no sabría leer un valor nuevo. Lo que pasa
+    con cada aviso vive en `FinanceAlertState`;
+  - los registros del servidor solo llevan conteos.
+- **Compras**:
+  - usan la comparación de escenarios de la fase 4, con una sola lectura de los datos para las seis opciones;
+  - la conclusión mira los días en rojo y la capacidad de endeudamiento prudente;
+  - se guardan solo los datos escritos, nunca el resultado, y nunca mueven plata;
+  - el campo de la tasa no trae un valor de ejemplo, para no sugerir una tasa.
+- **Respaldo versión 7**: lleva las compras guardadas y los días y la hora de los avisos.
+  - Las vías de los avisos llegan apagadas: nada sale de una cuenta sin que la persona lo encienda ahí.
+  - Los avisos ocultos no viajan.
+- **Rendimiento**:
+  - los saldos filtran en la base las cuotas pagadas a la manera de antes, y suman en la base los pagos nuevos de cada
+    cuenta;
+  - el resumen ya no lee las cuotas reemplazadas.
+- **Metas en el calendario**: la fecha de una meta es una marca sin plata y no cambia el saldo del día.
+- **El signo de pesos va pegado a su número** (con un espacio que no se parte), también en los textos que manda la
+  API.
+
 ## Ajustes al código de antes
 
 - Recalcular un crédito ya no suma las cuotas reemplazadas (`SKIPPED`); la API las devuelve aparte, para que la lista
@@ -536,6 +925,18 @@ La capacidad, las estrategias y las comparaciones admiten 300 pedidos por minuto
 - Cuadrar una cuenta en dólares o euros trabaja en su moneda.
 - El detalle de una tarjeta marca «Créditos» en el menú; las categorías siguen marcando «Cuentas».
 - El respaldo pasa a la versión 5 y sigue aceptando las versiones 1 a 4.
+
+**Fase 5:**
+
+- Créditos y su detalle cambian de diseño, pero no se quitó ninguna acción. Las de las tarjetas abren el mismo detalle
+  con la pestaña, la hoja o la ventana que toca (`?pagar=`, `?tab=` y `?accion=`).
+- El service worker ya no guarda respuestas con `Cache-Control: no-store`: los respaldos y los Excel no quedan en la
+  caché del navegador.
+- El calendario (`cashflow.ts`) acepta una marca de meta (`GOAL`) sin plata.
+- El correo y WhatsApp tienen un método nuevo para los avisos (`financeAlerts`).
+  - No depende del nivel general de los recordatorios, porque el permiso es el interruptor de FerFinance.
+  - Sí exige que la cuenta esté activa, y respeta el tope diario de cada vía.
+- El respaldo pasa a la versión 7 y sigue aceptando las versiones 1 a 6.
 
 ## Pruebas y verificación
 
@@ -659,6 +1060,74 @@ La capacidad, las estrategias y las comparaciones admiten 300 pedidos por minuto
 - **Navegador**, a 375 px, 768 px y 1280 px, en claro y oscuro: las pestañas de Planear, el deslizador en Créditos y
   el filtro de Movimientos, sin desbordes. La consola no muestra errores nuevos.
 
+**Fase 5:**
+
+- **API**: 352 pruebas en `src/fernance` y 712 en toda la API, todas bien, con el archivo privado de casos reales.
+  - Motor (`engine-fase5.spec.ts`): avisos, compras y gráficas. El detalle está en el
+    [documento del motor](ferfinance-motor-financiero.md#pruebas).
+  - Servicios con Prisma simulado (`fernance-fase5.spec.ts`):
+    - las compras comparan las seis opciones con una sola lectura de los datos y no guardan nada; sin tasa no se
+      financia; hay un máximo de 30, y cada persona solo encuentra las suyas;
+    - los avisos salen de los cálculos de verdad. Por defecto ninguna vía está encendida, y nada sale con cifras sin
+      permiso;
+    - un aviso oculto no se ve mientras siga igual y vuelve si cambia;
+    - el resumen del día se marca primero, no repite lo ya enviado y no queda como enviado si no salió por ninguna vía;
+    - el reloj solo busca cuentas activas a las que ya les llegó la hora;
+    - las gráficas de un crédito con tasa y de uno sin tasa;
+    - los Excel y el respaldo versión 7: al importar, las vías de los avisos quedan apagadas y solo entran las compras
+      que cuadran.
+  - Regresión (`fernance-regression.spec.ts`): las 12 propiedades de la sección 33, una prueba cada una.
+    1. Una obligación cancelada queda en 0.
+    2. El capital que se paga suma lo financiado.
+    3. Las partes de cada pago suman su total.
+    4. Ningún pago crea movimientos duplicados.
+    5. Las simulaciones no alteran los saldos reales.
+    6. La historia queda intacta.
+    7. No hay cuotas negativas.
+    8. Una obligación cancelada no genera intereses.
+    9. La última cuota cierra el saldo exacto.
+    10. Los resultados son reproducibles.
+    11. Los intereses futuros no se suman dos veces.
+    12. Lo proyectado nunca modifica el efectivo real.
+  - El escritor de Excel (`src/common/xlsx.spec.ts`), el correo y el WhatsApp de los avisos.
+- **Web**: 159 pruebas con `node:test`. `tsc` no da errores en la API ni en la web, y `vite build` arma la web.
+- **Esquema**: diff en seco contra el de la fase 4, en [`ferfinance-esquema-fase5.md`](ferfinance-esquema-fase5.md).
+  Trae 7 `ADD COLUMN`, 2 `CREATE TABLE` y 2 llaves foráneas, sin `DROP` ni `MODIFY`.
+- **De punta a punta, en local**: un guion contra la API y la base revisó:
+  - en las gráficas, que hoy se unen lo real y lo proyectado; un crédito sin tasa dice qué le falta, y el de otra
+    persona responde 404;
+  - que las gráficas de los 61 créditos de las dos cuentas de prueba cuadran con sus tablas;
+  - que los cinco Excel se arman y abren en Excel: un crédito con tasa, uno sin tasa, todos los créditos, los
+    movimientos y la proyección;
+  - que una meta sale en el calendario en su fecha, sin plata.
+- **Rendimiento**: con un usuario de prueba local de 15.000 movimientos (3 años), 3 cuentas, 33 créditos y 150 abonos.
+  Mediana de 5 llamadas, en milisegundos:
+
+  | Pantalla | Antes | Después |
+  |---|---|---|
+  | Resumen | 836 | 194 |
+  | Cuentas | 81 | 65 a 107 |
+  | Movimientos del mes | 78 | 83 |
+  | Movimientos del año | 302 | 300 |
+  | Créditos | 156 | 158 |
+  | Créditos: resumen | 350 | 330 |
+  | Tabla de un crédito | 74 | 65 |
+  | Calendario | 327 | 312 |
+  | Presupuesto | 295 | 259 |
+  | Proyección a 12 meses | 270 | 259 |
+  | Salud | 354 | 373 |
+  | Avisos (nuevo) | — | 670 a 790 |
+  | Gráficas de un crédito (nuevo) | — | 76 |
+
+- **Navegador**, a 375 px, 768 px y 1280 px, en claro y oscuro:
+  - Créditos: las tarjetas, «Más datos», las acciones y «Exportar»;
+  - el detalle, con las gráficas de Resumen, Historial de pagos, Amortización y Proyección;
+  - las hojas para imprimir, también con la impresión simulada;
+  - los avisos del Resumen: «Ver», «Ocultar», «Volver a mostrar» y guardar en «Cómo te aviso»;
+  - «Comprar»: calcular, escoger una opción, guardar y borrar, y las opciones como tarjetas en el teléfono;
+  - «Descargar Excel» en Movimientos y en la Proyección, y las metas en el calendario.
+  - La consola solo muestra un aviso que ya estaba, de una ventana del perfil de HabitFer.
+
 ## Pendientes y limitaciones conocidas
 
 - **Fase 2:**
@@ -677,8 +1146,8 @@ La capacidad, las estrategias y las comparaciones admiten 300 pedidos por minuto
     en Movimientos.
   - **Tarjetas en «Tu camino».** Entran las que tienen un pago planeado, un plan o un extracto (y, en otra moneda,
     una tasa). Las demás dejan la fecha sin deudas «Pendiente» y dicen qué falta.
-  - **Planes contra lo real.** Los planes no avisan cuando lo pagado se aparta del plan: eso llega con las alertas de
-    la fase 5.
+  - **Planes contra lo real.** Desde la fase 5 hay un aviso cuando el pago planeado no alcanza lo que pide la deuda.
+    Lo que se pagó de verdad todavía no se compara con el plan.
   - **Calendario.** Muestra hasta 93 días por pedido; para ver más lejos está la Proyección.
 - **Fase 4:**
   - **Estrategias y deslizador** simulan mes a mes: desde el primer pago de más, los intereses salen del saldo por la
@@ -688,12 +1157,29 @@ La capacidad, las estrategias y las comparaciones admiten 300 pedidos por minuto
   - **Gastos variables**: con poca historia, el promedio puede quedar en $ 0 o muy bajo; la persona puede escribir el
     valor en «Cambiar».
   - **Escenarios** se recalculan con los datos de hoy: no guardan cómo se veían el día en que se guardaron.
-  - **Metas** no envían avisos: las alertas llegan en la fase 5.
+  - **Metas**: desde la fase 5, una meta atrasada sale en los avisos.
+- **Fase 5:**
+  - **Avisos.**
+    - Con muchos datos tardan unos 0,7 segundos, porque se calculan al abrir el Resumen. La tarjeta carga aparte, así
+      el resto del Resumen no los espera.
+    - El reloj revisa cada 10 minutos y de a 50 cuentas, así que el resumen puede llegar hasta 10 minutos después de
+      la hora elegida.
+    - Por notificación, llegan solo a los dispositivos que tienen activas las notificaciones de HabitFer. En iPhone,
+      solo con la app instalada en la pantalla de inicio.
+  - **Compras.**
+    - Comparar una compra tarda alrededor de un segundo, porque proyecta seis opciones.
+    - Los costos de tenerla son los que escribe la persona: FerFinance no los estima.
+    - El crédito de la compra se simula con cuota fija mensual y la primera cuota un mes después.
+  - **PDF.** Depende del diálogo de impresión del navegador («Guardar como PDF»), que decide dónde corta las páginas.
+  - **Excel de movimientos.** Lleva hasta 2.000 movimientos y, si hay más, lo dice: se filtra por fechas para sacar el
+    resto.
+  - **Respaldo versión 7.** No lleva las vías de los avisos encendidas (a propósito) ni los avisos ocultos.
 - Importar un respaldo crea los créditos con ids nuevos y reconoce uno que ya existe por su id o por su nombre en la
   misma cuenta. Si se importan dos respaldos de fechas distintas en una cuenta nueva de HabitFer y entre uno y otro el
   crédito cambió de cuenta, queda duplicado. Pasaba igual antes de esta fase.
-- La web se arma en un solo archivo de unos 2,7 MB (pasaba antes de esta fase); separarlo por apps queda para la
-  fase 5 (rendimiento).
+- La web se arma en un solo archivo, que hoy pesa unos 3,1 MB (pasaba antes de estas fases). El trabajo de
+  rendimiento de la fase 5 se hizo en la API, donde estaba la demora medida. Separar la web por apps queda como
+  recomendación (punto 12 del informe final).
 
 ## Despliegue de la fase 1 (18 dic 2026)
 

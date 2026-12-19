@@ -37,6 +37,9 @@ La web nunca repite fórmulas: pide los cálculos a la API, y la API recalcula t
 | `health.ts` | Carga financiera y presupuestada, rangos, uso de tarjetas y patrimonio (fase 4) |
 | `capacity.ts` | Capacidad de endeudamiento con dos márgenes (fase 4) |
 | `goals.ts` | Avance, aporte necesario, fecha estimada, desvío y conflictos de las metas (fase 4) |
+| `alerts.ts` | Los avisos: reglas, gravedad, huella, texto completo y texto sin cifras, y el resumen del día (fase 5) |
+| `purchase.ts` | «¿Puedo permitirme esta compra?»: costos, las seis opciones como cambios de escenario y la conclusión (fase 5) |
+| `credit-charts.ts` | Las series de las seis gráficas de un crédito (fase 5) |
 | `format.ts` | Textos con formato de Colombia para los mensajes del motor |
 | `index.ts` | Lo público del motor |
 
@@ -336,6 +339,105 @@ cada una y se vuelve a proyectar, hasta que nada cambie. Si la otra deuda no ter
 - Conflictos: aportes que no caben en lo que sobra al mes (por prioridad), dos metas con la misma cuenta y metas que
   no llegan a su fecha.
 
+## Pulir (fase 5)
+
+**Avisos (`alerts.ts`).**
+
+- `buildAlerts` recibe cálculos ya hechos y arma los avisos de hoy. Usa las cuotas, la proyección, el presupuesto de
+  la quincena, las tarjetas, los planes, las metas y los abonos ya simulados. No lee la base ni envía nada: el servicio
+  junta los datos y decide por dónde sale cada aviso.
+- Cada aviso trae:
+  - una clave estable (`due:<crédito>:<fecha>`, `card:<cuenta>`…), un código y una gravedad: urgente, atención,
+    información o bueno;
+  - un título, el texto completo y otro sin cifras ni nombres (`privateText`);
+  - el enlace a la pantalla que lo resuelve, su fecha y sus datos estructurados (pensados para una integración futura);
+  - una huella: FNV-1a de 32 bits de lo que importa del aviso. Si cambia la fecha o el valor, cambia la huella. En
+    los avisos que se recalculan cada día (lo vencido, la quincena, el abono, las metas, lo que se libera y el capital)
+    el valor va redondeado a miles; el saldo en rojo cuenta solo el mes, y una tarjeta, la franja de 5 %. Así unos
+    pesos de diferencia no la cambian.
+- Las reglas (sección 26):
+
+  | Código | Cuándo sale | Gravedad |
+  |---|---|---|
+  | `OVERDUE` | Una deuda tiene cuotas vencidas sin pagar (todas en un solo aviso) | Urgente |
+  | `DUE_SOON` | El próximo pago de una deuda vence dentro de los días de anticipación (5 por defecto, de 1 a 30) | Atención si vence hoy o mañana; si no, información |
+  | `NEGATIVE_BALANCE` | El saldo proyectado queda en rojo en los próximos 90 días | Urgente a menos de 30 días; si no, atención |
+  | `UNCONFIRMED_EXTRA_INCOME` | Sin los ingresos extraordinarios que no han llegado, el saldo quedaría en rojo antes | Atención |
+  | `FORTNIGHT_DEFICIT` | En la quincena de hoy hay presupuestados más gastos que ingresos | Atención |
+  | `PLAN_BELOW_MINIMUM` | El pago planeado de una deuda es menor que lo que pide su próximo pago (hasta 45 días) | Atención |
+  | `CARD_USAGE` | El uso de una tarjeta llega al % de aviso (80 % por defecto). La huella va por franjas de 5 % | Urgente desde 100 %; si no, atención |
+  | `EXTRA_PAYMENT_TIP` | Un abono que hace terminar un crédito al menos un mes antes y que la plata alcanza a cubrir | Información |
+  | `GOAL_BEHIND` | Una meta va atrasada, o ya pasó su fecha sin llegar | Información, o atención si ya pasó |
+  | `DEBT_ENDING` | Una deuda termina en los próximos 60 días: cuánto se libera al mes | Bueno |
+  | `CAPITAL_REDUCED` | Lo que bajó el capital de las deudas este mes | Bueno |
+
+- **El abono sugerido** sale de simular, no de una regla de dedo:
+  - se miran hasta 5 créditos propios en pesos con tasa, de la tasa mensual más alta a la más baja;
+  - a cada uno se le simula un abono hoy con el escenario de la fase 4. El abono es el 10 % del saldo o la mitad de lo
+    más bajo que proyecta la plata, lo que sea menor, redondeado a miles y desde $ 50.000;
+  - se muestra el que más meses acorta y, si empatan, el que más intereses ahorra. Solo si la plata alcanza: el abono
+    no pasa de lo más bajo que proyecta la plata.
+- Los avisos se ordenan de urgente a bueno y, dentro de cada gravedad, por fecha.
+- **El resumen de afuera** (`alertsForDigest` y `alertDigest`):
+  - solo lleva lo que pide atención: lo bueno se queda en la app;
+  - sin «con detalle» dice «Tienes N avisos nuevos en FerFinance», si alguno es urgente y que se abran en la app;
+  - con «con detalle», el texto de cada aviso.
+
+**«¿Puedo permitirme esta compra?» (`purchase.ts`).**
+
+- `checkPurchase` revisa lo que se escribió:
+  - si se financia algo, pide la tasa E.A. y el plazo (de 1 a 120 meses) y nunca los inventa;
+  - la cuota inicial no puede pasar del precio.
+- `purchaseCosts`, lo que cuesta tenerla:
+  - lo financiado = precio − cuota inicial;
+  - la tasa mensual = (1 + E.A.)^(1/12) − 1, y la cuota es la de una anualidad (la misma fórmula de los créditos);
+  - la tabla se hace mes a mes con centavos, y la última cuota cierra el saldo exacto. De ahí salen los intereses y el
+    total de las cuotas;
+  - costos de tenerla al mes = seguro + combustible + mantenimiento + parqueadero + otros + (SOAT + impuestos) ÷ 12;
+  - lo que cuesta al mes = cuota + costos de tenerla; neto = eso − lo que deja de gastar;
+  - total mientras se paga = cuota inicial + cuotas + costos de tenerla × plazo.
+- `purchasePlan` convierte cada opción en cambios del simulador de escenarios de la fase 4:
+  - **las seis opciones**: ahora, en 3 meses, en 6 meses, con más cuota inicial, de contado y seguir como vas;
+  - **la cuota inicial**, o el pago de contado, es un gasto de una vez el día de la compra;
+  - **el crédito** es una deuda nueva con la primera cuota un mes después;
+  - **los costos de cada mes** empiezan ese día. El SOAT y los impuestos son un gasto ese día y cada año;
+  - **lo que se deja de gastar** entra como un ingreso de cada mes;
+  - **«con más cuota inicial»** usa la que escribió la persona o, si no, la de siempre más el 10 % del precio.
+
+  La proyección de cada opción la hace el simulador, con los datos de hoy y sin mover plata.
+- `purchaseConclusion`, la conclusión, con reglas que se pueden revisar:
+  - una opción cuadra si la proyección no deja ningún día en rojo y, si lleva cuota, la cuota cabe en la capacidad de
+    endeudamiento prudente (cuando se conoce);
+  - las conclusiones se revisan en este orden:
+
+    | Conclusión | Cuándo |
+    |---|---|
+    | Primero cuadrar lo de hoy | Aun sin comprar, hay días en rojo |
+    | Puedes comprar ahora | Comprar ahora cuadra |
+    | Con más cuota inicial | Ahora no cuadra, pero con más cuota inicial sí |
+    | Mejor esperar | Cuadra en 3 o en 6 meses |
+    | Mejor de contado | A crédito no cuadra, de contado sí |
+    | Alcanza, pero aprieta | No queda en rojo, pero la cuota pasa la capacidad |
+    | Todavía no | Ninguna opción evita el rojo |
+
+  - cada frase sale de los números de la proyección y de los costos, y todo se marca como estimado.
+
+**Gráficas de un crédito (`credit-charts.ts`).** Todo sale de las tablas que arma el motor y de los pagos
+registrados; aquí solo se agrupa y se suma con decimales exactos, sin inventar puntos.
+
+- `balanceTimeline`, el saldo en el tiempo:
+  - lo real va desde el saldo con que empezaron las condiciones, menos lo que cada pago bajó el capital;
+  - lo proyectado son las filas que faltan;
+  - el punto de hoy lleva los dos, para que las líneas se unan, y manda el saldo que registró el sistema.
+- `yearSplit`: capital, intereses y cargos (seguros, cargos e intereses de mora) de cada año; suma lo mismo que la
+  tabla.
+- `installmentSplit`: cómo se reparte cada cuota; las filas de abonos no son cuotas.
+- `paidVsExpected`, lo pagado frente a lo que tocaba, acumulado por mes hasta el mes de hoy:
+  - lo que tocaba son solo las cuotas ya vencidas; una de este mes que todavía no vence no cuenta;
+  - lo pagado son las cuotas, los abonos y los pagos de antes, por su fecha.
+- `balancesOf` y `mergeSeries` ponen varias tablas en una sola línea de tiempo, con un punto por día. Así se comparan
+  el plan original y el actual, o la tabla sin abonos y la de ahora.
+
 ## Rutas de la API (con la sesión, siempre filtradas por la persona)
 
 | Ruta | Para qué |
@@ -359,8 +461,9 @@ cada una y se vuelve a proyectar, hasta que nada cambie. Si la otra deuda no ter
 Las rutas del motor, las simulaciones y la vista previa de un pago admiten 300 pedidos por minuto (el resto de la
 API, 100). Son `POST`, así el service worker no las guarda.
 
-Las rutas de las fases 3 y 4 (tarjetas, tasas, fijos, planes, presupuesto, calendario, proyección, salud,
-estrategias, escenarios y metas) están en [`FERFINANCE_IMPLEMENTATION.md`](FERFINANCE_IMPLEMENTATION.md#archivos).
+Las rutas de las fases 3, 4 y 5 (tarjetas, tasas, fijos, planes, presupuesto, calendario, proyección, salud,
+estrategias, escenarios, metas, avisos, compras, gráficas y Excel) están en
+[`FERFINANCE_IMPLEMENTATION.md`](FERFINANCE_IMPLEMENTATION.md#archivos).
 
 ## Pruebas
 
@@ -381,6 +484,16 @@ estrategias, escenarios y metas) están en [`FERFINANCE_IMPLEMENTATION.md`](FERF
 - `engine-fase4.spec.ts`: proyección (vistas que suman igual, días en rojo, variables por día), escenarios (cambio de
   tasa y refinanciación), las cinco estrategias (con 0 de más dan la proyección de hoy; la avalancha nunca cobra más
   intereses que la bola de nieve), el deslizador (pagar más nunca termina después), salud, capacidad y metas.
+- `engine-fase5.spec.ts`:
+  - avisos: cada regla con sus límites (90 días para el rojo, urgente a menos de 30, el % del cupo), la huella estable
+    que no cambia por unos pesos, el abono sugerido solo si la plata alcanza, lo bueno fuera de los mensajes de afuera y
+    el texto sin cifras ni nombres;
+  - compras: la cuota y los intereses con la última cuota que cierra, de contado sin cuota, la tasa que se pide (nunca
+    se inventa), la cuota inicial más alta, los cambios de cada opción y cada conclusión;
+  - gráficas: lo de cada año y lo de cada cuota suman lo mismo que la tabla, el saldo real y el proyectado se unen hoy,
+    lo pagado frente a lo vencido y la unión de series.
+- `fernance-regression.spec.ts` (en `src/fernance`): las 12 propiedades de la sección 33, una prueba cada una (ver
+  [`FERFINANCE_IMPLEMENTATION.md`](FERFINANCE_IMPLEMENTATION.md#informe-final-sección-35)).
 - `engine-real-cases.spec.ts`: casos reales de la persona, que viven fuera del repositorio. Solo corre si existe la
   variable `FERFINANCE_REAL_CASES` con la ruta del archivo; si no, se salta. El repositorio no tiene ninguna cifra
   personal.
