@@ -18,7 +18,7 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
 | 2 | Pagos de verdad: pagos con reparto, abonos reales, reversar, refinanciar | En producción desde el 19 dic 2026 (2e65759) |
 | 3 | Tarjetas, varias monedas, planes de pago y lo recurrente (quincenas) | En producción desde el 19 dic 2026 (ea76676) |
 | 4 | Planear: proyección, escenarios, salud financiera, estrategias, objetivos, deslizador de «Tu camino sin deudas» | En producción desde el 19 dic 2026 (db9f065) |
-| 5 | Pulir: gráficas, Excel y PDF, alertas, «¿Puedo permitirme esta compra?», rendimiento, informe final | Terminada en la rama `ferfinance` (19 dic 2026); espera su «sí» para desplegar |
+| 5 | Pulir: gráficas, Excel y PDF, alertas, «¿Puedo permitirme esta compra?», rendimiento, informe final | En producción desde el 19 dic 2026 (a0ca773) |
 
 ## Informe final (sección 35)
 
@@ -81,7 +81,8 @@ El documento del esquema de cada fase dice qué guarda cada tabla y qué reglas 
   | 4 | 1 `ADD COLUMN`, 3 `CREATE TABLE` y 4 llaves foráneas |
   | 5 | 7 `ADD COLUMN`, 2 `CREATE TABLE` y 2 llaves foráneas |
 
-- Las fases 1 a 4 ya están en producción. La 5 se aplica sola al desplegarla, con los pasos del punto 11.
+- Las cinco fases están en producción, la 5 desde el 19 dic 2026. La API aplicó cada esquema sola al arrancar, con
+  los pasos del punto 11. En cada fase, el diff contra producción trajo las mismas sentencias que el local.
 
 ### 5. Fórmulas implementadas
 
@@ -1260,6 +1261,33 @@ compras admiten 300, como las del motor.
   - Las páginas de HabitFer y los otros proyectos responden.
   - La web publicada trae los textos de las pantallas nuevas: el deslizador, las estrategias, las metas y el filtro
     de Movimientos.
+- Nadie revisó por dentro las pantallas con datos reales: eso lo hace la persona.
+
+## Despliegue de la fase 5 (19 dic 2026)
+
+- Entró solo esta fase. El servidor estaba en db9f065; `main` traía además e1a41e4, que solo cambia documentos.
+- Fuera del código y los documentos solo cambian el esquema y el service worker: no hay paquetes ni variables de
+  entorno nuevas.
+- Diff en seco contra producción idéntico, byte a byte, al local: 7 `ADD COLUMN`, 2 `CREATE TABLE` y 2 llaves
+  foráneas, sin `DROP` ni `MODIFY`.
+- Respaldo justo antes de encender, en `~/backups/` del servidor (`habitfer-antes-ff-creditos-f5-*.sql`).
+- Antes de construir, las imágenes que corrían quedaron con nombre: `habitfer-api:db9f065` y `habitfer-web:db9f065`
+  (ver [`ferfinance-esquema-fase5.md`](ferfinance-esquema-fase5.md)).
+- La API aplicó el esquema al arrancar, en 0,7 segundos, sin reinicios ni errores.
+- Datos:
+  - Los conteos dieron igual antes y después: créditos, cuotas, pagos, rastro de cambios, cuentas, movimientos,
+    fijos, planes, tasas, ajustes de planear, escenarios, metas y usuarios.
+  - Las huellas de 21 tablas también dieron igual: las de antes más las 3 de la fase 4. La de los ajustes de planear
+    se sacó sin las columnas nuevas de los avisos.
+  - Las tablas nuevas quedaron vacías y ninguna cuenta tiene encendida una vía de avisos: nada sale por fuera hasta
+    que la persona lo encienda.
+- El reloj de los avisos pasó su primera vuelta sin fallas, y la API siguió sin errores ni reinicios.
+- Desde afuera:
+  - Sin sesión, las 17 rutas nuevas pasaron de 404 (no existían) a 401 (existen y piden sesión). Ninguna prueba dio un
+    error del servidor.
+  - Las páginas de HabitFer, también la hoja para imprimir, y los otros proyectos responden.
+  - La web publicada trae los textos de las pantallas nuevas (avisos, Excel, PDF y metas en el calendario). El
+    service worker nuevo ya no guarda lo que llega con `no-store`.
 - Nadie revisó por dentro las pantallas con datos reales: eso lo hace la persona.
 
 ## Cómo desplegar (cada fase, con el «sí» de la persona)

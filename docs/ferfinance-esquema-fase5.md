@@ -44,7 +44,7 @@ quedan apagados.
 
 Generado con `prisma migrate diff --from-schema-datamodel <esquema de la fase 4> --to-schema-datamodel prisma/schema.prisma --script`.
 Solo trae `ALTER TABLE … ADD COLUMN`, `CREATE TABLE` y `ADD CONSTRAINT … FOREIGN KEY`. No trae `DROP` ni `MODIFY`.
-Al desplegar hay que sacar el mismo diff contra la base de producción y compararlo con este:
+Contra la base de producción (19 dic 2026, antes de encender) salió exactamente el mismo diff, byte a byte:
 
 ```sql
 -- AlterTable
@@ -103,13 +103,13 @@ funcionando igual.
   problema.
 - Un respaldo de la versión 7 no se puede importar en la fase 4, que acepta hasta la versión 6.
 
-Antes de construir la fase 5, las imágenes que corren se dejan con el nombre de su commit (`habitfer-api:<commit>` y
-`habitfer-web:<commit>`), como en las fases anteriores. Así no hay que reconstruir para volver. En `~/apps/HabitFer`:
+Las imágenes de la fase 4 quedaron en el servidor con nombre (`habitfer-api:db9f065` y `habitfer-web:db9f065`),
+así que no hay que reconstruir. En `~/apps/HabitFer`:
 
 1. Respaldar `api/.env.prod` (una copia con la fecha en el nombre) y agregarle a `api/.env.prod` la línea
    `PRISMA_DB_PUSH=false`.
-2. Volver a apuntar las imágenes: `docker tag habitfer-api:<commit> habitfer-api:latest` y
-   `docker tag habitfer-web:<commit> habitfer-web:latest`.
+2. Volver a apuntar las imágenes: `docker tag habitfer-api:db9f065 habitfer-api:latest` y
+   `docker tag habitfer-web:db9f065 habitfer-web:latest`.
 3. Encenderlas: `docker compose -f docker-compose.prod.yml up -d --no-deps api web`.
 
 Al regresar a la fase 5, quitar `PRISMA_DB_PUSH=false` y construir de nuevo.
