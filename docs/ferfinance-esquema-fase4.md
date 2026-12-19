@@ -37,7 +37,8 @@ Las cuentas, movimientos, créditos, cuotas, pagos, tarjetas, fijos y planes que
 ## Diff en seco (contra el esquema de la fase 3, `ea76676`)
 
 Generado con `prisma migrate diff --from-schema-datamodel <esquema de la fase 3> --to-schema-datamodel prisma/schema.prisma --script`.
-Solo trae `CREATE TABLE`, `ALTER TABLE … ADD COLUMN` y `ADD CONSTRAINT … FOREIGN KEY`:
+Solo trae `CREATE TABLE`, `ALTER TABLE … ADD COLUMN` y `ADD CONSTRAINT … FOREIGN KEY`. Contra la base de producción
+(19 dic 2026, antes de encender) salió exactamente el mismo diff, byte a byte:
 
 ```sql
 -- AlterTable

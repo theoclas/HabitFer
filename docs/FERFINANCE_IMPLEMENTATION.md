@@ -16,7 +16,7 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
 | 1 | Motor financiero y créditos con intereses | En producción desde el 18 dic 2026 (2c08708) |
 | 2 | Pagos de verdad: pagos con reparto, abonos reales, reversar, refinanciar | En producción desde el 19 dic 2026 (2e65759) |
 | 3 | Tarjetas, varias monedas, planes de pago y lo recurrente (quincenas) | En producción desde el 19 dic 2026 (ea76676) |
-| 4 | Planear: proyección, escenarios, salud financiera, estrategias, objetivos, deslizador de «Tu camino sin deudas» | Terminada en la rama `ferfinance`; espera el «sí» para desplegar |
+| 4 | Planear: proyección, escenarios, salud financiera, estrategias, objetivos, deslizador de «Tu camino sin deudas» | En producción desde el 19 dic 2026 (db9f065) |
 | 5 | Pulir: gráficas, Excel y PDF, alertas, «¿Puedo permitirme esta compra?», rendimiento, informe final | Espera su «arranca» |
 
 ## Fase 1: qué se puede hacer
@@ -752,6 +752,28 @@ La capacidad, las estrategias y las comparaciones admiten 300 pedidos por minuto
   - Las páginas de HabitFer y los otros proyectos responden.
   - La web publicada trae las pantallas nuevas: «Traer la TRM», «Pagar la tarjeta», «Salir de deudas» y «Agregar
     varias».
+- Nadie revisó por dentro las pantallas con datos reales: eso lo hace la persona.
+
+## Despliegue de la fase 4 (19 dic 2026)
+
+- Entró solo esta fase. El servidor estaba en ea76676; `main` traía además ad1c756, que solo cambia documentos.
+- Diff en seco contra producción idéntico, byte a byte, al local: 1 `ADD COLUMN`, 3 `CREATE TABLE` y 4 llaves
+  foráneas, sin `DROP` ni `MODIFY`.
+- Respaldo justo antes de encender, en `~/backups/` del servidor (`habitfer-antes-ff-creditos-f4-*.sql`).
+- Antes de construir, las imágenes que corrían quedaron con nombre: `habitfer-api:ea76676` y `habitfer-web:ea76676`
+  (ver [`ferfinance-esquema-fase4.md`](ferfinance-esquema-fase4.md)).
+- La API aplicó el esquema al arrancar, en medio segundo, sin reinicios, errores ni respuestas 5xx.
+- Datos:
+  - Los conteos de créditos, cuotas, pagos, rastro de cambios, cuentas, movimientos, fijos, planes, tasas y usuarios
+    dieron igual antes y después.
+  - Las huellas también dieron igual. Esta vez cubren además las tablas de la fase 3 (tarjetas, compras, extractos,
+    tasas, fijos y planes); la de los fijos, sin la columna nueva.
+  - Las tablas nuevas quedaron vacías y ningún fijo quedó marcado como responsabilidad familiar.
+- Desde afuera:
+  - Sin sesión, las 12 rutas nuevas que se probaron pasaron de 404 (no existían) a 401 (existen y piden sesión).
+  - Las páginas de HabitFer y los otros proyectos responden.
+  - La web publicada trae los textos de las pantallas nuevas: el deslizador, las estrategias, las metas y el filtro
+    de Movimientos.
 - Nadie revisó por dentro las pantallas con datos reales: eso lo hace la persona.
 
 ## Cómo desplegar (cada fase, con el «sí» de la persona)
