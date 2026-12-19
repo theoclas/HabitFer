@@ -25,8 +25,8 @@ y los pasajes, por grupos, con lo pagado y lo que falta del mes. Está en produc
 El detalle está en [Responsabilidades: qué se puede hacer](#responsabilidades-qué-se-puede-hacer).
 
 Luego llegó la pantalla **Balance**: qué entró, qué salió, cuándo y en qué, con gráficas, para ver el orden de la vida
-económica y no solo los créditos. No cambia la base de datos. Está en la rama `ferfinance` y espera el «sí» para
-producción. El detalle está en [Balance: qué se puede hacer](#balance-qué-se-puede-hacer).
+económica y no solo los créditos. No cambia la base de datos. Está en producción desde el 19 dic 2026 (38ad441). El
+detalle está en [Balance: qué se puede hacer](#balance-qué-se-puede-hacer).
 
 ## Informe final (sección 35)
 
@@ -1623,6 +1623,24 @@ compras admiten 300, como las del motor.
 - Nadie revisó por dentro las pantallas con datos reales: eso lo hace la persona. Como todavía no tiene fijos, lo
   primero que verá es la pantalla vacía con las sugerencias.
 
+## Despliegue del Balance (19 dic 2026)
+
+- Entró solo el Balance (808a4dc y 38ad441). El servidor estaba en 5045807; `main` traía además 3572a3f, que solo
+  cambia documentos. Ninguna otra sesión había subido nada a `main`.
+- Fuera del código y los documentos no cambia nada: ni el esquema, ni el service worker, ni paquetes o variables de
+  entorno.
+- El diff en seco contra producción salió vacío, como se esperaba: la base ya estaba al día.
+- Respaldo justo antes de encender, en `~/backups/` del servidor (`habitfer-antes-ff-balance-*.sql`, completo).
+- Antes de construir, las imágenes que corrían quedaron con nombre: `habitfer-api:5045807` y `habitfer-web:5045807`.
+- La API arrancó con la base «already in sync» y con la ruta nueva registrada, sin reinicios ni errores.
+- Datos: los conteos y las huellas de las 21 tablas de FerFinance dieron igual antes y después.
+- Desde afuera:
+  - sin sesión, `GET /api/fernance/balance` pasó de 404 (no existía) a 401 (existe y pide sesión). Las rutas de antes
+    siguen en 401;
+  - las páginas de HabitFer, con `/app/fernance/balance`, y los otros proyectos responden;
+  - la web publicada trae los textos del Balance.
+- Nadie revisó por dentro la pantalla con datos reales: eso lo hace la persona.
+
 ## Cómo desplegar (cada fase, con el «sí» de la persona)
 
 1. Revisar qué más trae `main` desde el último despliegue.
@@ -1632,7 +1650,7 @@ compras admiten 300, como las del motor.
 4. Diff en seco del esquema contra producción: solo `ADD COLUMN`, `CREATE TABLE`, `CREATE INDEX` y
    `ADD FOREIGN KEY`, sin `DROP`. Compararlo con el diff local. La fase 3 trae además un `MODIFY` que solo agrega dos
    valores al final del enum de `FinanceAudit` (ver [`ferfinance-esquema-fase3.md`](ferfinance-esquema-fase3.md)).
-   Si lo que se despliega no cambia el esquema, como Responsabilidades, el diff debe salir vacío.
+   Si lo que se despliega no cambia el esquema, como Responsabilidades o el Balance, el diff debe salir vacío.
 5. Conteos y huellas de las tablas de FerFinance, y respaldo de la base justo antes de arrancar la API nueva.
 6. Desplegar (la API aplica el esquema con `prisma db push`, sin `--accept-data-loss`) y verificar en producción que
    los conteos y las huellas dan igual y que los créditos de antes se ven igual.
