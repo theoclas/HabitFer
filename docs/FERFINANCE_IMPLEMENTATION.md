@@ -14,7 +14,7 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
 |---|---|---|
 | 1 | Motor financiero y créditos con intereses | En producción desde el 18 dic 2026 (2c08708) |
 | 2 | Pagos de verdad: pagos con reparto, abonos reales, reversar, refinanciar | En producción desde el 19 dic 2026 (2e65759) |
-| 3 | Tarjetas, varias monedas, planes de pago y lo recurrente (quincenas) | Terminada en la rama `ferfinance`; espera su «sí» para desplegar |
+| 3 | Tarjetas, varias monedas, planes de pago y lo recurrente (quincenas) | En producción desde el 19 dic 2026 (ea76676) |
 | 4 | Planear: proyección, escenarios, salud financiera, estrategias, objetivos, deslizador de «Tu camino sin deudas» | Espera su «arranca» |
 | 5 | Pulir: gráficas, Excel y PDF, alertas, «¿Puedo permitirme esta compra?», rendimiento, informe final | Espera su «arranca» |
 
@@ -554,6 +554,30 @@ Las vistas previas y los escenarios admiten 300 pedidos por minuto, como las del
   - Sin sesión, las rutas de pagos pasaron de 404 (no existían) a 401 (existen y piden sesión).
   - Las páginas de HabitFer y los otros proyectos responden.
   - La web publicada trae las pantallas nuevas.
+
+## Despliegue de la fase 3 (19 dic 2026)
+
+- Entró solo esta fase. El servidor estaba en 2e65759; `main` traía además 70a50aa, que solo cambia documentos.
+- Diff en seco contra producción con el mismo contenido que el local: 2 `ADD COLUMN`, 8 `CREATE TABLE`, 21 llaves
+  foráneas y el `MODIFY` del enum de `FinanceAudit`. El enum tenía los cuatro valores de antes en el mismo orden, y el
+  `MODIFY` solo agrega `CARD_UPDATED` y `CARD_REDEFERRED` al final. Solo cambió el orden de dos `ALTER TABLE`.
+- Respaldo justo antes de encender, en `~/backups/` del servidor (`habitfer-antes-ff-creditos-f3-*.sql`).
+- Antes de construir, las imágenes que corrían quedaron con nombre: `habitfer-api:2e65759` y `habitfer-web:2e65759`
+  (ver [`ferfinance-esquema-fase3.md`](ferfinance-esquema-fase3.md)).
+- La API aplicó el esquema al arrancar, en unos dos segundos, sin reinicios ni errores.
+- Datos:
+  - Los conteos de créditos, cuotas, pagos, rastro de cambios, cuentas, movimientos y usuarios dieron igual antes y
+    después.
+  - Las huellas también dieron igual. Esta vez cubren además los pagos, su reparto, el rastro de cambios y las
+    categorías.
+  - Las tablas nuevas quedaron vacías y ningún movimiento tiene `toAmount` ni `fxRate`.
+  - Desde el servidor, la API alcanza datos.gov.co, así que «Traer la TRM» funciona en producción.
+- Desde afuera:
+  - Sin sesión, las 12 rutas nuevas que se probaron pasaron de 404 (no existían) a 401 (existen y piden sesión).
+  - Las páginas de HabitFer y los otros proyectos responden.
+  - La web publicada trae las pantallas nuevas: «Traer la TRM», «Pagar la tarjeta», «Salir de deudas» y «Agregar
+    varias».
+- Nadie revisó por dentro las pantallas con datos reales: eso lo hace la persona.
 
 ## Cómo desplegar (cada fase, con el «sí» de la persona)
 
