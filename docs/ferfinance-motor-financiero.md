@@ -31,6 +31,12 @@ La web nunca repite fórmulas: pide los cálculos a la API, y la API recalcula t
 | `plan-projection.ts` | Planes de pago: la proyección mes a mes y «al terminar otra deuda» (fase 3) |
 | `cashflow.ts` | El flujo de caja día por día: quincenas, punto más bajo y días en rojo (fase 3) |
 | `budget.ts` | El presupuesto de un mes (fase 3) |
+| `projection.ts` | La proyección de la plata día por día hasta 36 meses, sus vistas y los días en rojo (fase 4) |
+| `scenario.ts` | Los cambios de un escenario aplicados a las deudas, sin tocar nada real (fase 4) |
+| `strategies.ts` | Las cinco estrategias, su comparación y el deslizador «¿Qué pasa si pagas más?» (fase 4) |
+| `health.ts` | Carga financiera y presupuestada, rangos, uso de tarjetas y patrimonio (fase 4) |
+| `capacity.ts` | Capacidad de endeudamiento con dos márgenes (fase 4) |
+| `goals.ts` | Avance, aporte necesario, fecha estimada, desvío y conflictos de las metas (fase 4) |
 | `format.ts` | Textos con formato de Colombia para los mensajes del motor |
 | `index.ts` | Lo público del motor |
 
@@ -259,6 +265,77 @@ cada una y se vuelve a proyectar, hasta que nada cambie. Si la otra deuda no ter
   más bajo y los días en rojo, hasta 93 días por pedido.
 - **Presupuesto**: suma lo que cae en un mes, lo que entra, los gastos fijos, el ahorro y las deudas, y da lo que queda.
 
+## Planear (fase 4)
+
+**Proyección (`projection.ts`).**
+
+- Va día por día desde hoy hasta 36 meses, solo con las cuentas de plata (no tarjetas ni inversiones), en pesos.
+- Cada movimiento proyectado cae en una línea: ingresos, ingresos extraordinarios (fijos anuales o de una vez), gastos
+  fijos, gastos variables estimados, cuotas mínimas, pagos adicionales, ahorro, responsabilidades familiares u otros.
+- Por periodo (día, semana, quincena, mes o año): con cuánto empieza, cada línea, el dinero disponible al cerrar, lo
+  más bajo y su día, y la deuda que queda. Día por día se ve hasta 93 días.
+- Los gastos variables del mes se reparten por día y cada mes suma exacto.
+- **Días en rojo**: cuenta cada día con saldo negativo y los tramos seguidos, aunque el periodo cierre en positivo.
+- Lo que tiene fecha anterior a hoy no entra: ya está en el saldo real.
+
+**Escenarios (`scenario.ts`).**
+
+- Cambios: abono, pago mensual, pagar todo, cambio de tasa, refinanciar, deuda nueva, ingreso o gasto de una vez o
+  cada mes. Se aplican sobre una copia de las deudas y de la proyección: nada real cambia.
+- Cambio de tasa y refinanciación (`repricing` en una deuda, solo para simular): desde una fecha rige la tasa nueva.
+  - Con plazo, la cuota nueva es la anualidad sobre el saldo de ese día.
+  - Sin plazo, un crédito recalcula su cuota con el plazo que le queda; una tarjeta solo cambia la tasa.
+- Un cambio de una deuda que ya no está se deja fuera con un aviso.
+
+**Estrategias (`strategies.ts`).**
+
+- Todas las deudas juntas, mes a mes, encima de la proyección de hoy (con sus planes).
+- Cada deuda paga lo de su plan sin pasarse de lo que se debe. La plata adicional va a la deuda que toca; si la
+  termina, lo que sobra pasa a la siguiente.
+- Mientras una deuda no recibe plata adicional, usa los intereses de su tabla; desde el primer pago de más, saldo ×
+  tasa mensual.
+- Al terminar una deuda antes de tiempo, lo que su plan le iba a pagar vuelve al bolsillo de las deudas. Con «al
+  terminar una deuda, lo que le pagabas pasa a la siguiente», ese pago sigue yendo a la siguiente hasta terminar todas.
+- Con plata adicional 0 y sin pasar pagos, cada estrategia da exactamente la proyección de hoy.
+- El orden se fija al empezar:
+  - avalancha: la tasa mensual más alta primero;
+  - bola de nieve: el saldo más pequeño primero;
+  - liberar flujo de caja: la cuota más grande frente a su saldo (cuota ÷ saldo); pesan menos las que terminan solas
+    en menos de 6 meses;
+  - personalizada: el orden de la persona;
+  - combinada: pesos de 0 a 5 para intereses, liquidez, riesgo de moneda, deudas eliminadas y fecha final.
+- La recomendada es la de menos intereses; si empatan, la que termina antes.
+- **El deslizador**: unos 20 montos de plata adicional, de 0 al máximo, cada uno con la avalancha encima de los
+  planes. Cada punto trae la fecha sin deudas y sin tarjetas, los meses antes, los intereses ahorrados y la primera
+  deuda en terminar.
+
+**Salud (`health.ts`).**
+
+- Carga financiera = cuotas obligatorias del mes ÷ ingresos fijos × 100. Los ingresos fijos no cuentan los anuales ni
+  los de una vez. La carga presupuestada suma los pagos planeados (cuotas y abonos).
+- Rangos por defecto: baja < 20 %, moderada 20–30 %, elevada 30–40 % y alta > 40 %. La persona los ajusta, siempre en
+  orden. Son referencias personales, no políticas de los bancos.
+- Uso de una tarjeta = deuda ÷ cupo (puede pasar de 100 %); «cerca del límite» desde 80 %, ajustable.
+- Patrimonio neto = lo que hay en las cuentas − lo que se debe (solo lo propio); estimado si falta información.
+
+**Capacidad (`capacity.ts`).**
+
+- Margen por carga = ingresos fijos × límite (35 % por defecto) − cuotas de hoy.
+- Margen por flujo = ingresos fijos − esenciales − familia − cuotas − ahorro mínimo − reserva.
+- Se usa el menor, nunca negativo. Con tasa y plazo, el crédito que cabe es el capital de una anualidad con esa cuota.
+- Siempre dice que es una estimación personal: no es un puntaje ni una probabilidad de aprobación.
+
+**Metas (`goals.ts`).**
+
+- Avance = lo acumulado ÷ el valor de la meta; falta = valor − acumulado.
+- Aporte necesario = lo que falta ÷ los meses completos hasta la fecha. La fecha estimada sale del aporte que la
+  persona piensa hacer.
+- Desvío = acumulado − lo esperado hoy, en línea recta desde que se creó la meta hasta su fecha.
+- Salir de deudas arranca con lo que se debía al crearla. Bajar la carga mide cuánto bajó desde la carga con que
+  arrancó y estima la fecha con la carga proyectada.
+- Conflictos: aportes que no caben en lo que sobra al mes (por prioridad), dos metas con la misma cuenta y metas que
+  no llegan a su fecha.
+
 ## Rutas de la API (con la sesión, siempre filtradas por la persona)
 
 | Ruta | Para qué |
@@ -282,8 +359,8 @@ cada una y se vuelve a proyectar, hasta que nada cambie. Si la otra deuda no ter
 Las rutas del motor, las simulaciones y la vista previa de un pago admiten 300 pedidos por minuto (el resto de la
 API, 100). Son `POST`, así el service worker no las guarda.
 
-Las rutas de la fase 3 (tarjetas, tasas, fijos, planes, presupuesto y calendario) están en
-[`FERFINANCE_IMPLEMENTATION.md`](FERFINANCE_IMPLEMENTATION.md#archivos).
+Las rutas de las fases 3 y 4 (tarjetas, tasas, fijos, planes, presupuesto, calendario, proyección, salud,
+estrategias, escenarios y metas) están en [`FERFINANCE_IMPLEMENTATION.md`](FERFINANCE_IMPLEMENTATION.md#archivos).
 
 ## Pruebas
 
@@ -301,6 +378,9 @@ Las rutas de la fase 3 (tarjetas, tasas, fijos, planes, presupuesto y calendario
 - `engine-fase3.spec.ts`: fijos (fin de mes, quincena, fines de semana, la prima), cortes y fechas límite, compras
   diferidas (capital fijo, cuota fija, sin tasa, a mitad de camino), monedas (tasa vigente, transferencias, escenarios,
   tasas raras), flujo de caja, presupuesto y planes (contrato, abonos, liquidar, «al terminar otra deuda» y avisos).
+- `engine-fase4.spec.ts`: proyección (vistas que suman igual, días en rojo, variables por día), escenarios (cambio de
+  tasa y refinanciación), las cinco estrategias (con 0 de más dan la proyección de hoy; la avalancha nunca cobra más
+  intereses que la bola de nieve), el deslizador (pagar más nunca termina después), salud, capacidad y metas.
 - `engine-real-cases.spec.ts`: casos reales de la persona, que viven fuera del repositorio. Solo corre si existe la
   variable `FERFINANCE_REAL_CASES` con la ruta del archivo; si no, se salta. El repositorio no tiene ninguna cifra
   personal.

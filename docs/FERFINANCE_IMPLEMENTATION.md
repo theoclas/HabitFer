@@ -6,7 +6,8 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
 
 - Motor y fórmulas: [`ferfinance-motor-financiero.md`](ferfinance-motor-financiero.md).
 - Cambios de la base de datos, diff en seco y cómo volver atrás: [`ferfinance-esquema-fase1.md`](ferfinance-esquema-fase1.md),
-  [`ferfinance-esquema-fase2.md`](ferfinance-esquema-fase2.md) y [`ferfinance-esquema-fase3.md`](ferfinance-esquema-fase3.md).
+  [`ferfinance-esquema-fase2.md`](ferfinance-esquema-fase2.md), [`ferfinance-esquema-fase3.md`](ferfinance-esquema-fase3.md)
+  y [`ferfinance-esquema-fase4.md`](ferfinance-esquema-fase4.md).
 
 ## Estado por fase
 
@@ -15,7 +16,7 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
 | 1 | Motor financiero y créditos con intereses | En producción desde el 18 dic 2026 (2c08708) |
 | 2 | Pagos de verdad: pagos con reparto, abonos reales, reversar, refinanciar | En producción desde el 19 dic 2026 (2e65759) |
 | 3 | Tarjetas, varias monedas, planes de pago y lo recurrente (quincenas) | En producción desde el 19 dic 2026 (ea76676) |
-| 4 | Planear: proyección, escenarios, salud financiera, estrategias, objetivos, deslizador de «Tu camino sin deudas» | Espera su «arranca» |
+| 4 | Planear: proyección, escenarios, salud financiera, estrategias, objetivos, deslizador de «Tu camino sin deudas» | Terminada en la rama `ferfinance`; espera el «sí» para desplegar |
 | 5 | Pulir: gráficas, Excel y PDF, alertas, «¿Puedo permitirme esta compra?», rendimiento, informe final | Espera su «arranca» |
 
 ## Fase 1: qué se puede hacer
@@ -133,6 +134,61 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
   - lleva tarjetas, extractos, compras, tasas de cambio, fijos con lo confirmado y planes;
   - sigue aceptando las versiones 1 a 4;
   - importarlo otra vez no duplica nada.
+
+## Fase 4: qué se puede hacer
+
+- **Planear** tiene siete pestañas: Calendario, Proyección, Fijos y tu mes, Deudas, Simular, Salud y Metas. En el
+  teléfono se deslizan.
+- **Proyección**:
+  - a 1, 3, 6, 12, 24 o 36 meses, o hasta una fecha; se ve por día (hasta 93 días), semana, quincena, mes o año;
+  - cada periodo trae con cuánto empieza, los ingresos (y los extraordinarios, como la prima), los gastos fijos, los
+    variables estimados, las cuotas mínimas, los pagos adicionales, el ahorro, las responsabilidades familiares, el
+    dinero disponible al cerrar y la deuda que queda;
+  - dice el día más bajo y los días en rojo, aunque el periodo cierre en positivo;
+  - los gastos variables son un promedio de los últimos meses (estimado) y se pueden cambiar;
+  - se puede ver con un escenario guardado. Lo proyectado nunca toca el saldo real.
+- **Simular**: escenarios con nombre, horizonte y cambios.
+  - Cambios: abono, pago mensual, pagar todo, cambio de tasa, refinanciar, deuda nueva, ingreso o gasto de una vez o
+    cada mes; y, si se quiere, una estrategia con plata adicional.
+  - La vista previa se calcula mientras se escribe. «Comparar» pone lo de hoy frente al escenario: fecha sin deudas,
+    intereses, total que se paga, plata al final, lo más bajo, días en rojo y deuda al final, con una gráfica y su
+    tabla mes a mes.
+  - Un cambio con fecha pasada, o de una deuda que no existe, no se guarda. Si un escenario guardado tiene un cambio
+    que ya pasó, no se cuenta y se avisa.
+  - Guardar o comparar nunca mueve plata.
+- **Deudas**, además de los planes:
+  - **«¿Qué pasa si aumentas tus pagos mensuales?»**: un deslizador con unos 20 montos ya calculados por la API.
+    Responde al instante con la fecha sin deudas, la fecha sin tarjetas, la primera deuda en terminar y los intereses.
+    También está en Créditos, bajo «Tu camino».
+  - **Estrategias**: avalancha, bola de nieve, liberar flujo de caja, personalizada (el orden de la persona) y
+    combinada (pesos de 0 a 5), todas con el mismo presupuesto y frente a como se va hoy.
+    - Cada una explica con números por qué ese orden, cuándo termina cada deuda y cuánta plata queda libre a 6 y 12
+      meses.
+    - La recomendada es la de menos intereses. La que se usa se puede guardar.
+- **Salud**:
+  - carga financiera (cuotas obligatorias ÷ ingresos fijos) y carga presupuestada, con rangos que se ajustan (20, 30 y
+    40 % por defecto) y el aviso de que son solo una referencia personal;
+  - lo que queda al mes, la tasa de ahorro, la deuda total (capital más los intereses que faltan, estimados), el
+    patrimonio neto (estimado si falta información) y la fecha sin deudas;
+  - la carga de los próximos 12 meses y el uso de cada tarjeta (cerca del límite, o pasada del cupo);
+  - **capacidad de endeudamiento**: dos márgenes, por carga y por flujo de caja, y se usa el más prudente. Con una tasa
+    y un plazo dice de cuánto sería el crédito. No es un puntaje ni una probabilidad de aprobación.
+- **Metas**: ahorro, fondo de emergencia, compra, salir de deudas, bajar la carga a un %, u otra.
+  - Lo acumulado se escribe a mano o es el saldo de una cuenta.
+  - Muestra el avance, lo que falta, cuánto aportar al mes, cuándo se llega y si se va adelante o atrás.
+  - Avisa los conflictos: aportes que no caben en lo que sobra al mes, dos metas con la misma cuenta y metas que no
+    llegan a su fecha.
+  - Se archivan, se restauran y se borran. Nunca crean movimientos.
+- **Fijos de la familia**: un gasto fijo se puede marcar «responsabilidad familiar» y cuenta aparte en la proyección
+  y en la salud. Un ingreso nunca lo es.
+- **Créditos en otra moneda**: los indicadores de Créditos los suman en pesos con la tasa (estimado) y sus pantallas
+  los muestran con su signo. Sin tasa no se suman y se avisa.
+- **Movimientos**: la categoría «Intereses y cargos de tus créditos» muestra los pagos de créditos y cuánto costaron
+  las deudas.
+- **Respaldo versión 6**:
+  - lleva los ajustes de planear, los escenarios y las metas, enlazados a las deudas nuevas al importarlos;
+  - si la cuenta ya tiene sus ajustes de planear, no se cambian;
+  - sigue aceptando las versiones 1 a 5, e importarlo otra vez no duplica nada.
 
 ## Archivos
 
@@ -255,6 +311,59 @@ Las vistas previas y los escenarios admiten 300 pedidos por minuto, como las del
   arriba en el teléfono, y las rutas `/app/fernance/plan` y `/app/fernance/cards/:accountId`.
 - `components/FfHelp.tsx`, `BackupCard.tsx`, `types.ts`, `api.ts` y `theme/ferfinance.css`.
 
+**Fase 4, API** (`api/`):
+
+- `prisma/schema.prisma`: `FinanceRecurring.family` y las tablas `FinancePlanningSettings`, `FinanceScenario` y
+  `FinanceGoal` (ver [`ferfinance-esquema-fase4.md`](ferfinance-esquema-fase4.md)).
+- `src/fernance/engine/`:
+  - `projection.ts`: la proyección día por día y sus vistas;
+  - `scenario.ts`: los cambios de un escenario sobre las deudas;
+  - `strategies.ts`: las cinco estrategias, su comparación y el deslizador;
+  - `health.ts`: carga, rangos, uso de tarjetas y patrimonio;
+  - `capacity.ts`: capacidad de endeudamiento;
+  - `goals.ts`: avance y conflictos de las metas;
+  - `plan-projection.ts` (cambios de tasa y refinanciación para simular), `dates.ts` e `index.ts` se ajustan.
+- `src/fernance/fernance-forecast.service.ts` y `fernance-forecast.controller.ts`: proyección, salud, ajustes,
+  capacidad, estrategias, deslizador y escenarios (nuevos).
+- `src/fernance/fernance-goals.service.ts`: las metas (nuevo).
+- `src/fernance/dto/forecast.dto.ts` (nuevo) y `dto/recurring.dto.ts` (la familia).
+- `src/fernance/fernance-transactions.service.ts`: el filtro `categoryId=credit-costs`.
+- `src/fernance/fernance-credit-overview.utils.ts` y `fernance-credit-finance.service.ts`: los créditos en otra
+  moneda en los indicadores.
+- `src/fernance/fernance-plans.service.ts`, `fernance-planning.service.ts` y `fernance-recurring.service.ts`: lo
+  que la proyección necesita de los planes y de los fijos, y la familia.
+- `src/fernance/fernance.module.ts`, `finance-backup-forecast.ts` (nuevo), `finance-backup-planning.ts` y
+  `finance-export.service.ts`: el módulo y el respaldo versión 6.
+
+Rutas nuevas, todas con sesión y filtradas por la persona:
+
+| Ruta | Para qué |
+|---|---|
+| `GET /api/fernance/forecast/projection?months=&to=&view=&scenarioId=` | La proyección (hasta 36 meses), con o sin un escenario; también de un libro o una cuenta |
+| `GET /api/fernance/forecast/health` | Salud financiera, la carga de 12 meses y el uso de las tarjetas |
+| `GET` y `PUT /api/fernance/forecast/settings` | Ajustes de planear: rangos, gastos variables y esenciales, familia, ahorro, reserva y la estrategia |
+| `POST /api/fernance/forecast/capacity` | Capacidad de endeudamiento (con otros valores, sin guardarlos) |
+| `POST /api/fernance/forecast/strategies` | Las cinco estrategias con el mismo presupuesto |
+| `GET /api/fernance/forecast/path` | Los puntos del deslizador «¿Qué pasa si pagas más?» |
+| `GET` y `POST /api/fernance/scenarios`, `GET`, `PUT` y `DELETE /api/fernance/scenarios/:id` | Escenarios guardados (hasta 30) |
+| `POST /api/fernance/scenarios/preview` y `POST /api/fernance/scenarios/:id/preview` | Comparar un escenario sin guardar o uno guardado |
+| `GET` y `POST /api/fernance/goals`, `PATCH` y `DELETE /api/fernance/goals/:id`, `POST …/:id/archive` y `/restore` | Metas (hasta 50) |
+| `GET /api/fernance/movements?categoryId=credit-costs` | Los pagos de créditos con sus intereses y cargos |
+
+La capacidad, las estrategias y las comparaciones admiten 300 pedidos por minuto, como las del motor.
+
+**Fase 4, web** (`web/src/apps/fernance/`):
+
+- `pages/PlanPage.tsx`: las pestañas Proyección, Deudas, Simular, Salud y Metas (se deslizan en el teléfono).
+- `components/forecast/` (nuevo): `ProjectionView`, `ScenariosView`, `ScenarioEditor`, `ScenarioCompare`,
+  `StrategiesCard`, `PayMoreSlider`, `HealthView` (con los rangos), `CapacityCard`, `GoalsView` y
+  `GoalFormModal`.
+- `forecast.ts`, con sus pruebas: textos, vistas, orden personalizado y validación de metas y escenarios.
+- `pages/CreditsPage.tsx` y `CreditDetailPage.tsx`: el deslizador y los créditos en otra moneda.
+- `pages/MovementsPage.tsx`: «Intereses y cargos de tus créditos».
+- `components/plan/RecurringFormModal.tsx` y `RecurringList.tsx`: la familia.
+- `components/BackupCard.tsx`, `types.ts`, `api.ts` y `theme/ferfinance.css`.
+
 ## Decisiones
 
 - **El motor va dentro de la API**, sin NestJS ni Prisma, para poder sacarlo a un paquete después.
@@ -361,6 +470,39 @@ Las vistas previas y los escenarios admiten 300 pedidos por minuto, como las del
   - Por eso Planear entra a la barra, y Cuentas pasa a un ícono del encabezado en el teléfono; en el computador sigue
     en el menú.
   - Entre 768 y 1099 px el menú de arriba baja a una segunda fila.
+
+**Fase 4:**
+
+- **Todo se suma en pesos**: lo de otra moneda pasa con la tasa de referencia y se marca estimado; sin tasa, se aparta
+  con su aviso. Nunca se suma una obligación dos veces por estar en dos monedas.
+- **La proyección** es de las cuentas de plata (no tarjetas ni inversiones), día por día y hasta 36 meses:
+  - lo de las tarjetas entra cuando se paga la tarjeta, y una tarjeta que se paga con un fijo no se cuenta dos veces;
+  - los gastos variables son lo que escriba la persona o, si no, el promedio de hasta los últimos 3 meses completos de
+    gastos que no vienen de un fijo; se reparten por día y cada mes suma exacto;
+  - un ingreso que no ha llegado no toca el saldo real; en la proyección cuenta desde su fecha.
+- **Las estrategias** simulan todas las deudas juntas, mes a mes, encima de los planes de hoy:
+  - primero se cubren los pagos de todas; la plata adicional va a la deuda que toca y, si la termina, lo que sobra
+    pasa a la siguiente;
+  - con «al terminar una deuda, lo que le pagabas pasa a la siguiente», ese pago sigue en el bolsillo de las deudas;
+  - con plata adicional 0 y sin pasar pagos, cada estrategia da exactamente la proyección de hoy (hay una prueba);
+  - la recomendada es la de menos intereses; si empatan, la que termina antes;
+  - no se recomienda usar la plata de lo esencial: la plata adicional la escribe la persona.
+- **El deslizador** usa la avalancha encima de los planes. La API manda todos los puntos y la pantalla solo escoge uno.
+- **Escenarios**: se guardan los cambios, no los resultados, y se calculan cada vez con los datos de hoy.
+  - Uno nuevo mira de hoy en adelante: una fecha pasada o una deuda que no existe responden 400.
+  - Uno guardado hace días deja fuera, con un aviso, los cambios que ya pasaron.
+  - Ver, guardar o comparar un escenario nunca escribe movimientos (sección 11).
+- **Salud** (sección 18):
+  - la carga son las cuotas obligatorias del mes que viene ÷ los ingresos fijos, sin los anuales ni los de una vez;
+  - los rangos son referencias para planear, no las políticas de los bancos;
+  - el uso de una tarjeta puede pasar de 100 %.
+- **Capacidad** (sección 19): margen por carga = ingresos fijos × límite − cuotas; margen por flujo = ingresos fijos −
+  esenciales − familia − cuotas − ahorro − reserva. Se usa el menor; si es negativo, no hay margen. Nunca un puntaje
+  ni una probabilidad.
+- **Metas** (sección 22): lo esperado hoy va en línea recta desde que se creó la meta hasta su fecha. La fecha de una
+  meta va después de hoy; una vieja con la fecha vencida se puede cambiar sin tocar su fecha.
+- **Responsabilidades familiares**: los créditos de alguien a quien se ayuda y los gastos fijos marcados. Las
+  estrategias no cuentan las deudas de otros.
 
 ## Ajustes al código de antes
 
@@ -487,6 +629,36 @@ Las vistas previas y los escenarios admiten 300 pedidos por minuto, como las del
   - Los valores en dólares con su equivalente en pesos.
   - El menú y la barra del teléfono sin desbordes.
 
+**Fase 4:**
+
+- **API**: 297 pruebas en `src/fernance` y 647 en toda la API, con el archivo privado de casos reales.
+  - Motor (`engine-fase4.spec.ts`):
+    - proyección: las vistas suman lo mismo, los días en rojo dentro de un mes que cierra bien y los variables por día;
+    - escenarios, cambio de tasa y refinanciación;
+    - estrategias: con 0 de más dan la proyección de hoy, y la avalancha nunca cobra más intereses que la bola de
+      nieve;
+    - el deslizador: pagar más nunca termina después;
+    - salud, capacidad y metas.
+  - Servicios con Prisma simulado (`fernance-forecast.spec.ts`):
+    - proyectar y comparar no escriben nada;
+    - un escenario nuevo con fecha pasada o con una deuda que no existe responde 400, y uno guardado con un cambio
+      vencido solo avisa;
+    - el máximo de escenarios, la fecha de las metas, los fijos de la familia y el respaldo versión 6.
+- **Web**: 150 pruebas con `node:test`; `tsc` sin errores en la API y la web; `vite build` correcto.
+- **Esquema**: diff en seco contra el de la fase 3, en [`ferfinance-esquema-fase4.md`](ferfinance-esquema-fase4.md).
+- **De punta a punta, en local**: dos guiones contra la API y la base, con 69 y 13 comprobaciones.
+  - Proyección: el día en rojo aunque el mes cierre bien; las vistas por día, semana y quincena suman lo mismo que por
+    mes; día por día a 12 meses responde 400.
+  - Escenarios: proyectar y guardar no crean movimientos ni cambian saldos; con un escenario, la proyección cambia
+    justo lo del escenario; fechas pasadas y deudas que no existen responden 400.
+  - Estrategias, deslizador, salud (carga, familia, patrimonio y tarjetas pasadas del cupo) y capacidad.
+  - Metas: un fondo con el saldo de una cuenta, salir de una deuda, bajar la carga, conflictos, archivar y restaurar.
+  - Movimientos con «Intereses y cargos»; un crédito en dólares sumado en pesos y uno en euros sin tasa, apartado.
+  - Respaldo versión 6, importado en otra cuenta de HabitFer: escenarios y metas quedan enlazados a sus deudas nuevas;
+    la segunda vez no suma nada; lo de otra persona responde 404.
+- **Navegador**, a 375 px, 768 px y 1280 px, en claro y oscuro: las pestañas de Planear, el deslizador en Créditos y
+  el filtro de Movimientos, sin desbordes. La consola no muestra errores nuevos.
+
 ## Pendientes y limitaciones conocidas
 
 - **Fase 2:**
@@ -496,12 +668,7 @@ Las vistas previas y los escenarios admiten 300 pedidos por minuto, como las del
     pagarla antes, se marca «El banco me cobró exactamente este valor» y la diferencia queda como no cobrada.
   - Las cuotas que reemplaza un abono quedan guardadas pero no se ven en la pantalla; vuelven si se reversa el pago.
   - El rastro de cambios (`FinanceAudit`) no va en el respaldo.
-  - Los intereses y cargos de los pagos salen aparte en Movimientos, en los totales del mes y en el CSV, pero todavía
-    no son una categoría que se pueda escoger en los informes por categoría (fase 4, con la salud financiera).
 - **Fase 3:**
-  - **Créditos en otra moneda.** Un crédito de una cuenta en dólares o euros se calcula en su moneda, pero los
-    indicadores de Créditos lo suman con los de pesos sin convertir, y sus pantallas lo muestran con el signo de pesos.
-    Las cuentas y las tarjetas en otra moneda sí se convierten. Queda para la fase 4, con la salud financiera.
   - **Intereses de las tarjetas.** Cuando un plan paga más de lo del banco, la proyección cobra un mes completo de
     intereses sobre lo que se debe, y lo dice como supuesto. El banco cobra por días y por la fecha de cada compra: el
     valor real llega en el extracto.
@@ -512,8 +679,16 @@ Las vistas previas y los escenarios admiten 300 pedidos por minuto, como las del
     una tasa). Las demás dejan la fecha sin deudas «Pendiente» y dicen qué falta.
   - **Planes contra lo real.** Los planes no avisan cuando lo pagado se aparta del plan: eso llega con las alertas de
     la fase 5.
-  - **Calendario.** Muestra hasta 93 días por pedido; la proyección a 1, 3, 6, 12, 24 o 36 meses es de la fase 4.
-- El deslizador «¿Qué pasa si pagas más?» llega en la fase 4.
+  - **Calendario.** Muestra hasta 93 días por pedido; para ver más lejos está la Proyección.
+- **Fase 4:**
+  - **Estrategias y deslizador** simulan mes a mes: desde el primer pago de más, los intereses salen del saldo por la
+    tasa mensual. El banco cobra por días, así que el valor real puede variar un poco.
+  - **Lo que se compra con tarjeta** entra en la proyección cuando se paga la tarjeta (por su plan o su pago
+    planeado), no el día de la compra.
+  - **Gastos variables**: con poca historia, el promedio puede quedar en $ 0 o muy bajo; la persona puede escribir el
+    valor en «Cambiar».
+  - **Escenarios** se recalculan con los datos de hoy: no guardan cómo se veían el día en que se guardaron.
+  - **Metas** no envían avisos: las alertas llegan en la fase 5.
 - Importar un respaldo crea los créditos con ids nuevos y reconoce uno que ya existe por su id o por su nombre en la
   misma cuenta. Si se importan dos respaldos de fechas distintas en una cuenta nueva de HabitFer y entre uno y otro el
   crédito cambió de cuenta, queda duplicado. Pasaba igual antes de esta fase.
