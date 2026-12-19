@@ -5,14 +5,15 @@ amortización y simulaciones. El trabajo va en cinco fases; cada una se muestra 
 con el «arranca» de la persona. Desplegar a producción siempre pide su «sí».
 
 - Motor y fórmulas: [`ferfinance-motor-financiero.md`](ferfinance-motor-financiero.md).
-- Cambios de la base de datos, diff en seco y cómo volver atrás: [`ferfinance-esquema-fase1.md`](ferfinance-esquema-fase1.md).
+- Cambios de la base de datos, diff en seco y cómo volver atrás: [`ferfinance-esquema-fase1.md`](ferfinance-esquema-fase1.md)
+  y [`ferfinance-esquema-fase2.md`](ferfinance-esquema-fase2.md).
 
 ## Estado por fase
 
 | Fase | Qué trae | Estado |
 |---|---|---|
 | 1 | Motor financiero y créditos con intereses | En producción desde el 18 dic 2026 (2c08708) |
-| 2 | Pagos de verdad: pagos con reparto, abonos reales, reversar, refinanciar | Espera su «arranca» |
+| 2 | Pagos de verdad: pagos con reparto, abonos reales, reversar, refinanciar | Lista en la rama `ferfinance` (19 dic 2026); espera el «sí» para desplegar |
 | 3 | Tarjetas, varias monedas, planes de pago y lo recurrente (quincenas) | Espera su «arranca» |
 | 4 | Planear: proyección, escenarios, salud financiera, estrategias, objetivos, deslizador de «Tu camino sin deudas» | Espera su «arranca» |
 | 5 | Pulir: gráficas, Excel y PDF, alertas, «¿Puedo permitirme esta compra?», rendimiento, informe final | Espera su «arranca» |
@@ -45,6 +46,35 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
   créditos sin información financiera o tarjetas llevadas como cuentas.
 - Un «?» junto a cada término (E.A., M.V., capital, seguros, tasa implícita…) con su explicación.
 
+## Fase 2: qué se puede hacer
+
+- **Registrar pago**, en un crédito con tasa: el botón del detalle, o «Pagar» en la primera cuota pendiente. Abre una
+  hoja (abajo en el teléfono, a la derecha en el computador) con tres opciones:
+  - **Cuota**: paga lo vencido y la cuota del periodo, y sugiere lo que falta de ellas. Si se paga más, lo de más va
+    como abono a capital; si se paga menos, la cuota queda pagada en parte. «El banco me cobró exactamente este
+    valor por la cuota» acepta la diferencia: lo de más son cargos y lo de menos queda como no cobrado.
+  - **Abono**: plata aparte de la cuota. Primero cubre lo vencido; lo demás baja el capital. Se escoge reducir el
+    plazo o reducir la cuota, con la comparación de la fase 1 como confirmación: cuota, cuotas que faltan, última
+    cuota, intereses que faltan y lo que se ahorra.
+  - **Cancelar todo**: calcula lo que hay que pagar ese día y deja el crédito en cero.
+  - Antes de guardar se ve el reparto: capital de las cuotas, abono a capital, intereses, seguros y cargos, lo cobrado
+    de más, qué cuotas quedan pagadas y cuánto falta de las demás, con los supuestos.
+- **Pestaña Pagos**, en el detalle:
+  - Por separado: lo de este periodo («Para ponerte al día» si hay vencidas), el pago mínimo del banco, lo que
+    planeas pagar, lo pagado este mes y lo abonado a capital.
+  - Historial con el reparto de cada pago, «Corregir» (cuenta, nota y fecha si el pago no tuvo abono) y «Reversar»
+    (solo el último pago). Las cuotas pagadas a la manera de antes salen aparte.
+- **Movimientos**: cada pago es un movimiento con su capital y sus intereses y cargos por separado, y los totales del
+  mes dicen cuánto fue a capital y cuánto a intereses y cargos. Tocar un pago abre la pestaña Pagos de su crédito.
+- **Cambiar condiciones** pide el motivo (refinanciación, cambio de tasa, corrección de datos u otro) y compara el
+  ahorro: cuánto menos (o más) se paga en intereses y cargos y cuánto cambia la cuota. Condiciones muestra cada
+  versión con su motivo.
+- **Amortización**: una cuota con parte pagada dice «Pagada en parte», los abonos salen como filas «Abono» y una nota
+  dice cuánto se ahorra con ellos frente a la tabla sin abonos.
+- **Simular abono** ofrece «Registrar este abono» cuando la fecha ya pasó.
+- **Respaldo versión 4**: lleva los pagos (también los reversados) con su reparto. El CSV trae las columnas «capital»
+  e «intereses y cargos».
+
 ## Archivos
 
 **API** (`api/`):
@@ -74,6 +104,31 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
 - `theme/tumbagaTheme.ts` y `theme/ferfinance.css`: estilos de tablas, tooltips y de todas las pantallas nuevas, en
   claro y oscuro, con prefijo `ff-`.
 
+**Fase 2, API** (`api/`):
+
+- `prisma/schema.prisma`: solo agrega (ver el documento del esquema de la fase 2).
+- `src/fernance/engine/payment-plan.ts`: el reparto de un pago (nuevo); `extra-payment.ts` e `index.ts`, ajustes.
+- `src/fernance/fernance-credit-payments.service.ts` y `fernance-credit-payments.utils.ts`: registrar, corregir y
+  reversar pagos, historial y resumen (nuevos).
+- `src/fernance/dto/credit-payment.dto.ts` (nuevo), `dto/credit-finance.dto.ts` y `dto/validators.ts`.
+- `src/fernance/fernance-ledger.ts`, `fernance-movements.utils.ts`, `fernance-summary.service.ts`,
+  `fernance-summary.utils.ts` y `fernance-transactions.service.ts`: los pagos en saldos, movimientos y resumen.
+- `src/fernance/fernance-accounts.service.ts`: borrar una cuenta ya no se lleva los créditos.
+- `src/fernance/fernance-credits.service.ts`, `fernance-credit-finance.service.ts`, `fernance.controller.ts` y
+  `fernance.module.ts`: rutas, motivo de las condiciones y ahorro al refinanciar.
+- `src/fernance/finance-export.service.ts` y `finance-import-credit.utils.ts`: respaldo versión 4 y CSV.
+
+**Fase 2, web** (`web/src/apps/fernance/`):
+
+- `components/credit/RegisterPaymentSheet.tsx` y `CreditPaymentsPanel.tsx`: la hoja de pago y la pestaña Pagos
+  (nuevos).
+- `credit-payments.ts`: lo que falta del periodo, títulos y partes de un pago y la clave contra duplicados (nuevo, con
+  sus pruebas).
+- `pages/CreditDetailPage.tsx`, `MovementsPage.tsx` y `DashboardPage.tsx`; `components/MovementRow.tsx`,
+  `BackupCard.tsx`, `FfHelp.tsx` y en `components/credit/`: `AmortizationTable`, `CompleteFinancialInfo`,
+  `CreditConditions` y `ExtraPaymentSimulator`.
+- `types.ts`, `api.ts` y `theme/ferfinance.css`.
+
 ## Decisiones
 
 - **El motor va dentro de la API**, sin NestJS ni Prisma, para poder sacarlo a un paquete después.
@@ -95,6 +150,41 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
   empezaron las condiciones y lo dice («Capital pagado desde…»), porque los pagos de antes no separan capital de
   intereses.
 
+**Fase 2:**
+
+- **Cada pago resta una sola vez.** El saldo de una cuenta cuenta sus movimientos, las cuotas pagadas a la manera de
+  antes y los pagos activos; una cuota pagada con un pago no se cuenta otra vez.
+- **El pago es el movimiento**: no se crea un gasto aparte. Sale en Movimientos con su reparto, una sola vez, en la
+  cuenta de la que salió.
+- **Contra pagos duplicados** (doble clic, reintentos de red, dos pedidos a la vez):
+  - Cada pago lleva una clave, la misma en los reintentos. Si llega otra vez, se devuelve el mismo pago; con la misma
+    clave y otro valor, la API responde 409.
+  - El crédito se bloquea mientras se guarda (`SELECT … FOR UPDATE`, dentro de una transacción).
+  - La vista previa lleva una marca del estado del crédito: si algo cambió antes de confirmar, la API responde 409 y
+    la pantalla vuelve a mostrar el reparto.
+- **No se supone que todo abono va a capital**: primero se cobra lo vencido y los intereses causados hasta ese día, y
+  lo demás va a capital. El reparto queda guardado por cuota y por parte (`CreditPaymentAllocation`).
+- **Un abono rehace solo lo que falta**: las cuotas pendientes se reemplazan desde el abono. Las reemplazadas quedan
+  guardadas como `SKIPPED`, con la causa y el pago que las reemplazó; las pagadas no se tocan.
+- **Reversar es solo para el último pago**, así las cuotas vuelven exactamente como estaban. El pago queda en el
+  historial como reversado y deja de contar en saldos y en la deuda.
+- **Rastro de cada cambio**: cada acción deja una línea en `FinanceAudit`.
+  - Crear un pago: tipo, fecha, valor, cuenta, abono y estrategia, y lo no cobrado o cobrado de más.
+  - Corregirlo: la fecha, la cuenta y la nota de antes y de después.
+  - Reversarlo: el pago, el motivo y cómo quedaron las cuotas.
+  - Cambiar condiciones: la versión de antes y la nueva, el motivo y cuántas cuotas se reemplazaron.
+- **Un abono voluntario que no se hizo no vence nada**: «Lo de este periodo» es lo vencido más la cuota del periodo.
+  Lo planeado se muestra aparte y no marca cuotas como vencidas.
+- **La fecha de un pago** no puede pasar de mañana ni ser de antes de las condiciones vigentes, porque lo de antes ya
+  está incluido en ellas. Hay una excepción: si las condiciones se cambian con la cuota del periodo ya pagada, rigen desde
+  que vence esa cuota. Un pago desde el día en que se anotaron sí se puede, y lo que va a capital cuenta desde que
+  rigen.
+- **Los pagos de antes no se convierten**: las cuotas pagadas con «Pagar» antes de esta fase se ven en el historial
+  como pagos de antes y siguen contando como siempre. En un crédito con tasa, «Pagar» de antes solo corrige esas
+  cuotas; los pagos nuevos van por «Registrar pago».
+- **Borrar una cuenta no se lleva los créditos**: desde la papelera, una cuenta con créditos, con pagos de créditos o
+  con cuotas pagadas desde ella no se borra para siempre. Se pide pasarlos antes a otra cuenta.
+
 ## Ajustes al código de antes
 
 - Recalcular un crédito ya no suma las cuotas reemplazadas (`SKIPPED`); la API las devuelve aparte, para que la lista
@@ -105,6 +195,15 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
 - Los pagos de créditos `FINANCIAL` aceptan centavos.
 - El respaldo pasa a la versión 3 (columnas y tablas nuevas, conserva `SKIPPED`) y sigue aceptando las versiones 1
   y 2.
+
+**Fase 2:**
+
+- En un crédito con tasa, «Pagar» y «Revertir» de antes solo sirven para las cuotas ya pagadas así. Una cuota pagada
+  con un pago se cambia desde ese pago.
+- No se cambian las condiciones mientras haya una cuota pagada en parte: primero se termina de pagar o se reversa ese
+  pago.
+- Borrar una cuenta para siempre ya no borra en cascada sus créditos (ver Decisiones).
+- El respaldo pasa a la versión 4 y sigue aceptando las versiones 1, 2 y 3.
 
 ## Pruebas y verificación
 
@@ -122,9 +221,43 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
   con centavos, editar, cambiar condiciones, tabla con filtros, simulador y «Tu camino sin deudas», sin
   desbordes y con la barra de abajo visible.
 
+**Fase 2:**
+
+- **API**: 185 pruebas en `src/fernance` y 535 en toda la API. Cubren:
+  - el reparto en el motor: cuota, abono, cancelar, lo cobrado de más o de menos, cuotas en parte, y las fechas desde
+    las que cuenta un abono con su explicación;
+  - los pagos en saldos, resumen y movimientos;
+  - que las cuotas guardadas coincidan con la tabla recalculada.
+- **Casos reales** de la persona: pasan (el archivo vive fuera del repositorio).
+- **Web**: 128 pruebas con `node:test`; `tsc` sin errores en la API y la web; `vite build` correcto.
+- **Esquema**: diff en seco contra el de la fase 1, solo con `ADD COLUMN`, `CREATE TABLE` y llaves foráneas, sin
+  `DROP`.
+- **De punta a punta, en local**: tres guiones contra la API y la base.
+  - Pagar la cuota. El mismo pedido otra vez da el mismo pago; dos pedidos a la vez con la misma clave dan uno solo;
+    la misma clave con otro valor da 409.
+  - Abonos que reducen el plazo o la cuota, y un pago en parte.
+  - Corregir y reversar: las cuotas vuelven exactas. Una marca de estado vieja da 409.
+  - Refinanciar con su ahorro. Cancelar todo y reversar la cancelación.
+  - El saldo de la cuenta es el saldo inicial menos los pagos activos.
+  - Borrar una cuenta que tiene créditos no se puede; después de pasarlos a otra cuenta, sí.
+  - Respaldo versión 4: se exporta y se importa en otra cuenta de HabitFer, y las cuotas quedan iguales y sin
+    duplicar.
+  - Cambiar las condiciones con la cuota del periodo ya pagada y pagar ese mismo día.
+- **Navegador**: registrar, corregir y reversar desde la pantalla; la hoja de pago en el teléfono (375 px, oscuro) y en
+  el computador (claro); Movimientos con el reparto; Cambiar condiciones con motivo y ahorro; «Pagada en parte» en la
+  tabla y en las cuotas. La consola no muestra errores nuevos.
+
 ## Pendientes y limitaciones conocidas
 
-- Los abonos de la fase 1 son solo simulación; registrarlos de verdad llega en la fase 2.
+- **Fase 2:**
+  - Solo se reversa el último pago; para corregir uno anterior hay que reversar los que vinieron después.
+  - La fecha de un pago con abono no se corrige, porque decide cómo quedó la tabla: se reversa y se registra otra vez.
+  - Pagar una cuota antes de que venza la paga tal como está en la tabla. Si el banco cobra menos intereses por
+    pagarla antes, se marca «El banco me cobró exactamente este valor» y la diferencia queda como no cobrada.
+  - Las cuotas que reemplaza un abono quedan guardadas pero no se ven en la pantalla; vuelven si se reversa el pago.
+  - El rastro de cambios (`FinanceAudit`) no va en el respaldo.
+  - Los intereses y cargos de los pagos salen aparte en Movimientos, en los totales del mes y en el CSV, pero todavía
+    no son una categoría que se pueda escoger en los informes por categoría (fase 4, con la salud financiera).
 - Las tarjetas de crédito siguen siendo cuentas; su deuda no entra todavía en «Tu camino sin deudas» (fase 3).
 - El deslizador «¿Qué pasa si pagas más?» llega en la fase 4.
 - Importar un respaldo crea los créditos con ids nuevos y reconoce uno que ya existe por su id o por su nombre en la

@@ -20,6 +20,7 @@ La web nunca repite fórmulas: pide los cálculos a la API, y la API recalcula t
 | `charges.ts` | Seguros y cargos por periodo |
 | `schedule.ts` | La tabla periodo a periodo, con abonos (`buildSchedule`) |
 | `allocation.ts` | Orden en que se reparte un pago |
+| `payment-plan.ts` | El reparto de un pago de verdad: cuota, abono o cancelar todo (`planPayment`, fase 2) |
 | `extra-payment.ts` | Comparación de un abono: reducir plazo, reducir cuota o cancelar |
 | `existing-loan.ts` | Créditos en curso: cuadre de la deuda a la fecha, cuotas que faltan y avance del capital |
 | `solve.ts` | Recibe lo que la persona sabe y calcula lo que falta (`solveLoan`) |
@@ -94,7 +95,71 @@ capital. Después la tabla sigue reduciendo el plazo (misma cuota) o reduciendo 
 ## Reparto de un pago (`allocation.ts`)
 
 Orden por defecto: mora, intereses causados, seguros, comisiones y al final capital. Es configurable y se valida que
-el orden tenga cada parte una sola vez. En la fase 1 lo usa la simulación; los pagos reales lo usarán en la fase 2.
+el orden tenga cada parte una sola vez. Lo usan la simulación y, desde la fase 2, los pagos de verdad
+(`payment-plan.ts`).
+
+## Pagos de verdad (`payment-plan.ts`, fase 2)
+
+`planPayment` reparte un pago sin guardar nada. La API lo usa para la vista previa y lo vuelve a correr al
+confirmar, con el crédito bloqueado. Recibe:
+
+- el tipo de pago, la fecha y el valor;
+- las cuotas sin pagar del todo de las condiciones vigentes, con lo que falta de cada parte;
+- el crédito con sus abonos anteriores;
+- dos límites: `notBefore`, la última cuota que ya se tiene por pagada, y `startsOn`, el día en que empiezan las
+  condiciones.
+
+**Qué cubre cada tipo:**
+
+| Tipo | Cubre |
+|---|---|
+| `INSTALLMENT` (cuota) | Lo vencido y la cuota del periodo: la que vence ese día o, si ninguna, la próxima. Lo de más va a capital como abono. Si falta, la última cuota queda pagada en parte |
+| `EXTRA` (abono) | Primero lo vencido y lo que ya se empezó a pagar; lo demás es el abono |
+| `PAYOFF` (cancelar todo) | Todo lo que se debe hasta el día desde el que cuenta. Lo que sobre queda aparte (`OTHER`). Si falta poco y cabe en los intereses y cargos, se toma como que el banco cobró menos (`WAIVED`); si no alcanza para el capital, responde `PAYOFF_SHORT` con lo que falta |
+
+- Cada cuota se cubre en el orden de `allocation.ts`.
+- **Lo que el banco cobró**: con `bankCharged`, lo de más en una cuota son cargos (mora, seguros) y no un abono. Lo
+  de menos queda como no cobrado (`WAIVED`) y la cuota pagada, siempre que alcance para su capital; si no alcanza,
+  responde `PARTIAL_PAYMENT` y pide revisar las condiciones. Una diferencia de menos de $ 1 se toma como redondeo
+  del banco.
+- **Desde qué día cuenta lo que va a capital**: el más tardío entre el día del pago, la última cuota que el pago cubre,
+  la última cuota ya pagada, el día en que empiezan las condiciones y el último abono registrado. Un abono no puede
+  cambiar una cuota pagada, lo que ya incluyen las condiciones ni un abono anterior. Cuando la fecha se corre, los
+  supuestos dicen por qué.
+- Un abono paga primero los intereses causados hasta ese día y lo demás baja el capital. Después la tabla reduce el
+  plazo o reduce la cuota; reducir la cuota solo existe en los sistemas francés, alemán y sin intereses con plazo
+  (`supportsReduceInstallment`).
+- Con un cronograma del banco (`MANUAL`), un abono no se puede recalcular (`EXTRA_NOT_SUPPORTED`). Para cancelar, ese
+  cronograma se calcula como pagos fijos en sus fechas, y sale como supuesto.
+
+**Devuelve:**
+
+- el reparto por cuota y por parte (`allocations`) y lo que el pago le hace a cada cuota;
+- los totales por parte, el abono (valor, fecha y estrategia) y lo que hace falta para cancelar;
+- si cancela el crédito, lo que sobra y la tabla nueva;
+- avisos y supuestos.
+
+**Errores, con su mensaje en español:**
+
+| Código | Cuándo |
+|---|---|
+| `NOTHING_OWED` | No hay cuotas por pagar |
+| `PAYMENT_EXCEEDS_DEBT` | El pago pasa de lo que se debe: mejor cancelar el crédito |
+| `EXTRA_AFTER_END` | El abono es después de la última cuota |
+| `PAYOFF_SHORT` | El valor no alcanza para cancelar todo |
+| `PARTIAL_PAYMENT` | Lo cobrado por el banco no alcanza para el capital de la cuota |
+| `EXTRA_NOT_SUPPORTED` | El abono no se puede hacer así con este tipo de crédito |
+| `INVALID_DATE`, `INVALID_INPUT`, `INCONSISTENT` | Datos que no sirven o que no cuadran |
+
+**Lo que no es del motor y hace la API** (`fernance-credit-payments.service.ts`):
+
+- la clave contra duplicados y la marca del estado;
+- el bloqueo del crédito;
+- las fechas permitidas: hasta mañana, y no de antes de las condiciones (o de antes del día en que se anotaron, si
+  rigen más adelante);
+- guardar el pago con su reparto y rehacer las cuotas que faltan;
+- reversar y corregir;
+- el rastro en `FinanceAudit`.
 
 ## Créditos en curso (`existing-loan.ts` y `schedule.ts`)
 
@@ -138,9 +203,14 @@ Responde con `status`: `OK` (con la tabla, el resumen y los supuestos), `MISSING
 | `PUT /api/fernance/credits/:id/financial` | Aplica; pide `expectedVersion` y responde 409 si la versión cambió |
 | `GET /api/fernance/credits/:id/schedule` | Tabla con lo pagado, el contrato y el plan de pago |
 | `POST /api/fernance/credits/:id/simulate/extra-payment` | Compara un abono; no guarda nada |
+| `POST /api/fernance/credits/:id/payments/preview` | Reparto de un pago sin guardar, con la marca del estado (fase 2) |
+| `POST /api/fernance/credits/:id/payments` | Registra un pago. Pide `idempotencyKey` y la marca `stateToken` de la vista previa: un reintento devuelve el mismo pago; otro valor con la misma clave, o un crédito que cambió, responde 409 |
+| `GET /api/fernance/credits/:id/payments` | Historial (también los reversados), cuotas pagadas a la manera de antes y el resumen del periodo |
+| `PATCH /api/fernance/credit-payments/:id` | Corrige la cuenta, la nota o la fecha (la fecha solo si el pago no tuvo abono) |
+| `POST /api/fernance/credit-payments/:id/reverse` | Reversa el último pago; las cuotas vuelven como estaban |
 
-Las rutas del motor y las simulaciones admiten 300 pedidos por minuto (el resto de la API, 100). Son `POST`, así el
-service worker no las guarda.
+Las rutas del motor, las simulaciones y la vista previa de un pago admiten 300 pedidos por minuto (el resto de la
+API, 100). Son `POST`, así el service worker no las guarda.
 
 ## Pruebas
 
@@ -149,6 +219,10 @@ service worker no las guarda.
   dinero y que el motor no importe nada fuera de `decimal.js` y sus propios archivos.
 - `engine-schedule.spec.ts`: tabla del sistema francés con seguros incluidos y aparte, los otros sistemas, créditos
   en curso, qué falta (`solveLoan`) y abonos extraordinarios.
+- `engine-payments.spec.ts`: el reparto de pagos de la fase 2. Cubre cuota, abono y cancelar; lo cobrado de más o
+  de menos; cuotas en parte; abonos que reducen plazo o cuota, y sus comparaciones; y la fecha desde la que cuenta un
+  abono (cuota ya pagada, condiciones que empiezan después, abono anterior), con su explicación. Con 500 pagos al
+  azar (semilla fija) revisa que el reparto siempre sume el pago.
 - `engine-properties.spec.ts`: 500 créditos al azar con semilla fija. El saldo final es 0, la suma del capital es el
   capital inicial, las partes suman la cuota, no hay cuotas negativas ni intereses después de pagar.
 - `engine-real-cases.spec.ts`: casos reales de la persona, que viven fuera del repositorio. Solo corre si existe la
