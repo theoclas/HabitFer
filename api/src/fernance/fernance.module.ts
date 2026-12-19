@@ -8,6 +8,8 @@ import {
 } from './fernance-alerts.controller';
 import { FernanceAlertsService } from './fernance-alerts.service';
 import { FernancePurchasesService } from './fernance-purchases.service';
+import { FernanceResponsibilitiesController } from './fernance-responsibilities.controller';
+import { FernanceResponsibilitiesService } from './fernance-responsibilities.service';
 import { FernanceXlsxService } from './fernance-xlsx.service';
 import {
   FernanceAccountsController,
@@ -81,6 +83,7 @@ import { FinanceExportService } from './finance-export.service';
     FernanceGoalsController,
     FernanceAlertsController,
     FernancePurchasesController,
+    FernanceResponsibilitiesController,
   ],
   providers: [
     FernanceLedgerService,
@@ -105,6 +108,7 @@ import { FinanceExportService } from './finance-export.service';
     FernanceAlertsService,
     FernancePurchasesService,
     FernanceXlsxService,
+    FernanceResponsibilitiesService,
   ],
   exports: [FinanceExportService],
 })

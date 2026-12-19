@@ -62,7 +62,8 @@ export interface AlertDue {
   ref: string;
   /** El id del crédito o de la cuenta de la tarjeta. */
   id: string;
-  kind: 'credit' | 'card';
+  /** Un crédito, una tarjeta o una responsabilidad (arriendo, servicios, suscripciones…). */
+  kind: 'credit' | 'card' | 'bill';
   name: string;
   dueDate: DateKey;
   amount: DecLike;
@@ -188,7 +189,8 @@ function pctText(v: DecLike): string {
 /** Dinero redondeado a miles para la huella: un cambio de centavos no vuelve a sacar un aviso oculto. */
 const roundK = (v: DecLike) => dec(v).div(1000).toDecimalPlaces(0).toString();
 
-function linkOf(kind: 'credit' | 'card', id: string, extra = ''): string {
+function linkOf(kind: AlertDue['kind'], id: string, extra = ''): string {
+  if (kind === 'bill') return `/responsibilities?pagar=${id}`;
   return kind === 'credit' ? `/credits/${id}${extra}` : `/cards/${id}`;
 }
 
@@ -212,6 +214,9 @@ export function buildAlerts(f: AlertFacts): FinanceAlert[] {
     const late = sorted.filter((d) => d.dueDate < f.today);
     const first = sorted[0];
     const cur = first.currency ?? 'COP';
+    const bill = first.kind === 'bill';
+    const approx = (d: AlertDue) =>
+      d.estimated ? (d.kind === 'bill' ? ' (aproximado)' : ' (estimado)') : '';
     if (late.length) {
       const total = late.reduce((s, d) => s.plus(d.amount), ZERO);
       const oldest = late[0];
@@ -220,12 +225,18 @@ export function buildAlerts(f: AlertFacts): FinanceAlert[] {
         key: `overdue:${ref}`,
         code: 'OVERDUE',
         level: 'critical',
-        title:
-          late.length > 1
+        title: bill
+          ? late.length > 1
+            ? `${first.name}: ${late.length} pagos sin marcar`
+            : `${first.name}: se pasó la fecha`
+          : late.length > 1
             ? `${first.name}: ${late.length} cuotas vencidas`
             : `${first.name}: vencida`,
-        text:
-          late.length > 1
+        text: bill
+          ? late.length > 1
+            ? `Tienes ${late.length} pagos de ${first.name} sin marcar: el más antiguo era el ${longDateEs(oldest.dueDate)} (hace ${plural(days, 'día', 'días')}). En total, ${fmtMoney(total, cur)}${approx(first)}. Si ya los pagaste, márcalos como pagados.`
+            : `Se pasó la fecha de ${first.name}: era el ${longDateEs(oldest.dueDate)} (hace ${plural(days, 'día', 'días')}): ${fmtMoney(total, cur)}${approx(first)}. Si ya lo pagaste, márcalo como pagado.`
+          : late.length > 1
             ? `Tienes ${late.length} cuotas vencidas de ${first.name}: la más antigua venció el ${longDateEs(oldest.dueDate)} (hace ${plural(days, 'día', 'días')}). En total, ${fmtMoney(total, cur)}.`
             : `${first.kind === 'card' ? `El pago de tu tarjeta ${first.name}` : `La cuota de ${first.name}`} venció el ${longDateEs(oldest.dueDate)} (hace ${plural(days, 'día', 'días')}): ${fmtMoney(total, cur)}.`,
         privateText:
@@ -258,14 +269,16 @@ export function buildAlerts(f: AlertFacts): FinanceAlert[] {
         const subject =
           next.kind === 'card'
             ? `el pago de tu tarjeta ${next.name}`
-            : `tu crédito ${next.name}`;
+            : next.kind === 'bill'
+              ? `el pago de ${next.name}`
+              : `tu crédito ${next.name}`;
         const when = inDaysText(days);
         out.push({
           key: `due:${ref}:${next.dueDate}`,
           code: 'DUE_SOON',
           level: days <= 1 ? 'warning' : 'info',
           title: `${next.name}: vence ${days <= 1 ? when.toLowerCase() : `en ${plural(days, 'día', 'días')}`}`,
-          text: `${when} vence ${subject}: ${fmtMoney(next.amount, cur)}${next.estimated ? ' (estimado)' : ''} (${longDateEs(next.dueDate)}).`,
+          text: `${when} vence ${subject}: ${fmtMoney(next.amount, cur)}${approx(next)} (${longDateEs(next.dueDate)}).`,
           privateText:
             days <= 0
               ? 'Hoy vence un pago.'

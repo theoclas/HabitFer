@@ -15,7 +15,12 @@ import {
   type FinanceAccountType,
   type FinanceRecurring,
 } from '@prisma/client';
-import { localTodayKey, parseDateKey, toDateKey } from '../common/date.utils';
+import {
+  localDateKey,
+  localTodayKey,
+  parseDateKey,
+  toDateKey,
+} from '../common/date.utils';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   ConfirmRecurringDto,
@@ -86,6 +91,23 @@ export function pendingOccurrences(
 ) {
   const from = addDaysKey(today, -PENDING_LOOKBACK_DAYS);
   return occurrencesBetween(rule, from, addDaysKey(today, -1)).filter(
+    (o) => !done.has(o.dueDate),
+  );
+}
+
+/**
+ * Las veces que tocaban mientras un fijo estuvo pausado (desde el día en que se pausó hasta ayer) y no se hicieron: al
+ * reanudarlo pueden quedar saltadas, porque no aplicaron.
+ */
+export function pausedOccurrences(
+  rule: RecurrenceRule,
+  done: Set<string>,
+  pausedOn: DateKey,
+  today: DateKey,
+) {
+  const until = addDaysKey(today, -1);
+  if (until < pausedOn) return [];
+  return occurrencesBetween(rule, pausedOn, until).filter(
     (o) => !done.has(o.dueDate),
   );
 }
@@ -384,16 +406,47 @@ export class FernanceRecurringService {
     return this.getOne(userId, id);
   }
 
-  async restore(userId: string, id: string) {
+  async restore(
+    userId: string,
+    id: string,
+    opts: { skipPaused?: boolean } = {},
+  ) {
     const row = await this.assertRecurring(userId, id);
     if (row.account.archivedAt)
       throw new BadRequestException(
         `La cuenta «${row.account.name}» está archivada: restáurala primero.`,
       );
-    await this.prisma.financeRecurring.update({
-      where: { id },
-      data: { archivedAt: null },
-    });
+    // Lo que tocaba mientras estuvo pausado no se cobra al volver: esas veces quedan saltadas (no aplicaron).
+    const skipped =
+      opts.skipPaused && row.archivedAt
+        ? runEngine(() =>
+            pausedOccurrences(
+              ruleOf(row),
+              new Set(row.occurrences.map((o) => toDateKey(o.dueDate))),
+              localDateKey(row.archivedAt as Date),
+              localTodayKey(),
+            ),
+          )
+        : [];
+    await this.prisma.$transaction([
+      ...(skipped.length
+        ? [
+            this.prisma.financeRecurringOccurrence.createMany({
+              data: skipped.map((o) => ({
+                userId,
+                recurringId: id,
+                dueDate: parseDateKey(o.dueDate),
+                status: FinanceOccurrenceStatus.SKIPPED,
+              })),
+              skipDuplicates: true,
+            }),
+          ]
+        : []),
+      this.prisma.financeRecurring.update({
+        where: { id },
+        data: { archivedAt: null },
+      }),
+    ]);
     return this.getOne(userId, id);
   }
 

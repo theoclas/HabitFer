@@ -39,6 +39,7 @@ import {
   OccurrenceDto,
   UpdateRecurringDto,
 } from './dto/recurring.dto';
+import { RestoreRecurringDto } from './dto/responsibilities.dto';
 import { FernanceCardsService } from './fernance-cards.service';
 import { FernanceFxService } from './fernance-fx.service';
 import { FernancePlanningService } from './fernance-planning.service';
@@ -243,9 +244,14 @@ export class FernanceRecurringController {
     return this.recurring.archive(user.userId, id);
   }
 
+  /** Reanudar. Con `skipPaused`, lo que tocaba mientras estuvo pausado queda saltado (no sale como pendiente). */
   @Post(':id/restore')
-  restore(@CurrentUser() user: AuthUserPayload, @Param('id') id: string) {
-    return this.recurring.restore(user.userId, id);
+  restore(
+    @CurrentUser() user: AuthUserPayload,
+    @Param('id') id: string,
+    @Body() dto: RestoreRecurringDto,
+  ) {
+    return this.recurring.restore(user.userId, id, dto);
   }
 
   /** Confirma una vez: crea el movimiento real (una sola vez por fecha). */

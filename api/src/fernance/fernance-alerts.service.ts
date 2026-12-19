@@ -30,6 +30,7 @@ import { runEngine } from './fernance-credit-finance.utils';
 import { FernanceForecastService } from './fernance-forecast.service';
 import { FernanceGoalsService } from './fernance-goals.service';
 import { FernancePlanningService } from './fernance-planning.service';
+import { responsibilityDues } from './fernance-responsibilities.utils';
 import { decimalToNumber } from './fernance.utils';
 
 /** Los ajustes de los avisos (por defecto: ninguna vía encendida, sin detalle, 5 días antes, a las 8:00). */
@@ -126,6 +127,10 @@ export class FernanceAlertsService {
         estimated: n.estimated,
       });
     }
+    // Las responsabilidades (arriendo, servicios, suscripciones…): lo que se pasó sin marcar y lo que viene.
+    dues.push(
+      ...runEngine(() => responsibilityDues(pre.base.recurrings, today, limit)),
+    );
 
     // La plata de los próximos 90 días, con y sin los ingresos extraordinarios.
     const outlook = this.forecast.cashOutlook(pre, ALERT_RED_DAYS);
@@ -308,7 +313,7 @@ export class FernanceAlertsService {
       settings,
       channels: await this.channels(userId),
       rules:
-        'Cada aviso sale de un cálculo de FerFinance (tus cuotas, la proyección de tu plata, tus tarjetas, tus planes y tus metas). Los valores proyectados son estimados.',
+        'Cada aviso sale de un cálculo de FerFinance (tus cuotas, tus responsabilidades, la proyección de tu plata, tus tarjetas, tus planes y tus metas). Los valores proyectados son estimados.',
     };
   }
 
