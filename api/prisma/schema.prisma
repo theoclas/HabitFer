@@ -102,6 +102,8 @@ model User {
   financePlanning       FinancePlanningSettings?
   financeScenarios      FinanceScenario[]
   financeGoals          FinanceGoal[]
+  financeAlertStates    FinanceAlertState[]
+  financePurchases      FinancePurchase[]
   dayMoods              DayMood[]
   pushSubscriptions     PushSubscription[]
   habitProgress         HabitProgress[]
@@ -1837,8 +1839,53 @@ model FinancePlanningSettings {
   reserveMonthly    Decimal? @db.Decimal(14, 2)
   /// Lo último que elegiste en Estrategias (extra, «sumar lo que liberas», orden y pesos).
   strategy          Json?
+  /// Fase 5: avisos por fuera de la app. Cada vía se enciende a propósito; por defecto, ninguna.
+  alertsPush        Boolean   @default(false)
+  alertsEmail       Boolean   @default(false)
+  alertsWhatsapp    Boolean   @default(false)
+  /// Con cifras y nombres en los mensajes de afuera. Si no, solo «tienes N avisos nuevos».
+  alertsDetail      Boolean   @default(false)
+  /// Con cuántos días de anticipación avisar que algo vence.
+  alertsDaysBefore  Int       @default(5)
+  /// La hora del resumen del día (HH:mm, hora de Colombia).
+  alertsTime        String    @default("08:00") @db.VarChar(5)
+  /// El último día en que se revisó (y, si había algo nuevo, se envió) el resumen.
+  alertsSentOn      DateTime? @db.Date
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
+}
+
+/// Fase 5: lo que la persona hizo con un aviso de FerFinance. Un aviso oculto vuelve si cambia (su huella es otra);
+/// uno enviado por fuera no se repite mientras siga igual.
+model FinanceAlertState {
+  id             String    @id @default(cuid())
+  userId         String
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// La clave del aviso: «due:<crédito>:<fecha>», «card:<cuenta>»…
+  key            String    @db.VarChar(160)
+  dismissedPrint String?   @db.VarChar(16)
+  dismissedAt    DateTime?
+  notifiedPrint  String?   @db.VarChar(16)
+  notifiedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([userId, key])
+}
+
+/// Fase 5: una compra que se está pensando («¿Puedo permitirme esta compra?»). Solo guarda lo que se escribió: el
+/// resultado se calcula cada vez con los datos de hoy y nunca mueve plata.
+model FinancePurchase {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String   @db.VarChar(80)
+  /// Precio, cuota inicial, tasa, plazo, costos de tenerla y lo que reemplaza, en JSON.
+  inputs    Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
 }
 
 /// Fase 4: un escenario del simulador. Solo guarda lo que cambia: el resultado se calcula al abrirlo y nunca toca
