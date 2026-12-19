@@ -20,7 +20,9 @@ import {
   ListMovementsQuery,
   UpdateTransactionDto,
 } from './dto/transaction.dto';
-import { decimalToNumber, paidKeyOf, roundPesos } from './fernance.utils';
+import { decimalToNumber, paidKeyOf, roundIn } from './fernance.utils';
+import { EngineError, transferFxRate } from './engine';
+import { FernanceFxService } from './fernance-fx.service';
 import { FernanceAccountsService } from './fernance-accounts.service';
 import { FernanceCategoriesService } from './fernance-categories.service';
 import { FernanceLedgerService } from './fernance-ledger.service';
@@ -88,11 +90,41 @@ export function toMovementTx(row: FinanceTransaction): MovementTx {
     source: row.source,
     needsReview: row.needsReview,
     createdAt: row.createdAt.toISOString(),
+    toAmount: row.toAmount === null ? null : decimalToNumber(row.toAmount),
+    fxRate: row.fxRate === null ? null : decimalToNumber(row.fxRate),
   };
 }
 
+/**
+ * Una transferencia entre monedas distintas: lo que llegó (obligatorio) y la tasa real. Entre la misma moneda, nada.
+ */
+export function crossCurrency(
+  from: { currency: string },
+  to: { currency: string } | null,
+  amount: number,
+  toAmount: number | null | undefined,
+): { toAmount: number | null; fxRate: number | null } {
+  if (!to || to.currency === from.currency)
+    return { toAmount: null, fxRate: null };
+  if (toAmount === null || toAmount === undefined)
+    throw new BadRequestException(
+      `Las cuentas son de monedas distintas: escribe cuánto llegó en ${to.currency}.`,
+    );
+  const arrived = roundIn(to.currency, toAmount);
+  try {
+    const rate = transferFxRate(from.currency, amount, to.currency, arrived);
+    return {
+      toAmount: arrived,
+      fxRate: rate === null ? null : Number(rate.toFixed(4)),
+    };
+  } catch (e) {
+    if (e instanceof EngineError) throw new BadRequestException(e.message);
+    throw e;
+  }
+}
+
 /** undefined = no cambiar; vacío = quitar. */
-function clean(
+export function clean(
   value: string | undefined,
   max: number,
 ): string | null | undefined {
@@ -117,18 +149,20 @@ export class FernanceTransactionsService {
     private accounts: FernanceAccountsService,
     private categories: FernanceCategoriesService,
     private ledger: FernanceLedgerService,
+    private fx: FernanceFxService,
   ) {}
 
   private async assertTx(userId: string, id: string) {
     const row = await this.prisma.financeTransaction.findFirst({
       where: { id, userId },
+      include: { cardPurchase: { select: { id: true } } },
     });
     if (!row) throw new NotFoundException('No encontré ese movimiento.');
     return row;
   }
 
   /** La categoría para un tipo de movimiento: tuya, activa y del tipo que corresponde. */
-  private async checkCategory(
+  async checkCategory(
     userId: string,
     categoryId: string | null,
     type: FinanceTxType,
@@ -171,6 +205,7 @@ export class FernanceTransactionsService {
       dto.accountId,
     );
     let toAccountId: string | null = null;
+    let toAccount: { currency: string } | null = null;
     if (type === FinanceTxType.TRANSFER) {
       if (!dto.toAccountId)
         throw new BadRequestException('Elige a qué cuenta llega la plata.');
@@ -178,10 +213,15 @@ export class FernanceTransactionsService {
         throw new BadRequestException(
           'La cuenta de salida y la de llegada deben ser distintas.',
         );
-      toAccountId = (
-        await this.accounts.assertActiveAccount(userId, dto.toAccountId)
-      ).id;
+      const target = await this.accounts.assertActiveAccount(
+        userId,
+        dto.toAccountId,
+      );
+      toAccount = target;
+      toAccountId = target.id;
     }
+    const amount = roundIn(account.currency, dto.amount);
+    const fx = crossCurrency(account, toAccount, amount, dto.toAmount);
     const categoryId =
       type === FinanceTxType.TRANSFER
         ? null
@@ -192,7 +232,9 @@ export class FernanceTransactionsService {
         type,
         accountId: account.id,
         toAccountId,
-        amount: roundPesos(dto.amount),
+        amount,
+        toAmount: fx.toAmount,
+        fxRate: fx.fxRate,
         date: parseDateKey(dto.date),
         categoryId,
         merchant:
@@ -210,6 +252,16 @@ export class FernanceTransactionsService {
 
   async update(userId: string, id: string, dto: UpdateTransactionDto) {
     const tx = await this.assertTx(userId, id);
+    if (
+      tx.cardPurchase &&
+      ((dto.type && dto.type !== tx.type) ||
+        (dto.accountId && dto.accountId !== tx.accountId) ||
+        dto.amount !== undefined ||
+        dto.date !== undefined)
+    )
+      throw new BadRequestException(
+        'Este gasto es una compra detallada de la tarjeta: cambia su valor, fecha o cuenta desde la tarjeta (Compras).',
+      );
 
     if (tx.type === FinanceTxType.ADJUSTMENT) {
       if (
@@ -226,10 +278,14 @@ export class FernanceTransactionsService {
         throw new BadRequestException(
           'Un ajuste debe ser de al menos $ 1. Si ya no aplica, bórralo.',
         );
+      const adjusted = await this.accounts.assertAccount(userId, tx.accountId);
       const row = await this.prisma.financeTransaction.update({
         where: { id },
         data: {
-          amount: dto.amount !== undefined ? roundPesos(dto.amount) : undefined,
+          amount:
+            dto.amount !== undefined
+              ? roundIn(adjusted.currency, dto.amount)
+              : undefined,
           date: dto.date ? parseDateKey(dto.date) : undefined,
           note: clean(dto.note, 300),
         },
@@ -247,18 +303,39 @@ export class FernanceTransactionsService {
       ).id;
 
     let toAccountId: string | null = null;
+    let toAccount: { currency: string } | null = null;
     if (type === FinanceTxType.TRANSFER) {
       toAccountId =
         dto.toAccountId !== undefined ? dto.toAccountId : tx.toAccountId;
       if (!toAccountId)
         throw new BadRequestException('Elige a qué cuenta llega la plata.');
-      if (toAccountId !== tx.toAccountId)
-        await this.accounts.assertActiveAccount(userId, toAccountId);
+      toAccount =
+        toAccountId !== tx.toAccountId
+          ? await this.accounts.assertActiveAccount(userId, toAccountId)
+          : await this.accounts.assertAccount(userId, toAccountId);
       if (toAccountId === accountId)
         throw new BadRequestException(
           'La cuenta de salida y la de llegada deben ser distintas.',
         );
     }
+    const fromAccount = await this.accounts.assertAccount(userId, accountId);
+    const amount = roundIn(
+      fromAccount.currency,
+      dto.amount !== undefined ? dto.amount : decimalToNumber(tx.amount),
+    );
+    // Lo que llegó: lo nuevo, o lo de antes si sigue siendo el mismo par de monedas.
+    const keepArrived =
+      tx.toAmount !== null &&
+      tx.toAccountId === toAccountId &&
+      tx.accountId === accountId
+        ? decimalToNumber(tx.toAmount)
+        : null;
+    const fx = crossCurrency(
+      fromAccount,
+      toAccount,
+      amount,
+      dto.toAmount !== undefined ? dto.toAmount : keepArrived,
+    );
 
     let categoryId: string | null = tx.categoryId;
     if (type === FinanceTxType.TRANSFER) categoryId = null;
@@ -284,7 +361,9 @@ export class FernanceTransactionsService {
         accountId,
         toAccountId,
         categoryId,
-        amount: dto.amount !== undefined ? roundPesos(dto.amount) : undefined,
+        amount,
+        toAmount: fx.toAmount,
+        fxRate: fx.fxRate,
         date: dto.date ? parseDateKey(dto.date) : undefined,
         merchant:
           type === FinanceTxType.TRANSFER ? null : clean(dto.merchant, 120),
@@ -304,6 +383,10 @@ export class FernanceTransactionsService {
   async bulk(userId: string, dto: BulkTransactionsDto) {
     const rows = await this.prisma.financeTransaction.findMany({
       where: { userId, id: { in: dto.ids } },
+      include: {
+        account: { select: { currency: true } },
+        cardPurchase: { select: { id: true } },
+      },
     });
     if (!rows.length)
       throw new NotFoundException('No encontré esos movimientos.');
@@ -334,12 +417,16 @@ export class FernanceTransactionsService {
     for (const r of rows) {
       const data: Prisma.FinanceTransactionUncheckedUpdateInput = {};
       if (dto.date) data.date = parseDateKey(dto.date);
+      // A otra cuenta solo si es de la misma moneda, y nunca una compra detallada de una tarjeta.
       if (
         account &&
         r.accountId !== account.id &&
-        !(r.type === FinanceTxType.TRANSFER && r.toAccountId === account.id)
+        !(r.type === FinanceTxType.TRANSFER && r.toAccountId === account.id) &&
+        r.account.currency === account.currency &&
+        !r.cardPurchase
       )
         data.accountId = account.id;
+      if (dto.date && r.cardPurchase) delete data.date;
       if (
         dto.categoryId !== undefined &&
         (r.type === FinanceTxType.INCOME || r.type === FinanceTxType.EXPENSE)
@@ -561,6 +648,10 @@ export class FernanceTransactionsService {
     }
 
     const lookups = await this.ledger.lookups(userId, scope.accounts);
+    // Si lo que se mira mezcla monedas, los totales van en pesos con la tasa de la fecha de cada movimiento.
+    const view = this.ledger.scopeCurrency(scope);
+    const converter = view.mixed ? await this.fx.converter(userId) : null;
+    if (converter) lookups.toBase = converter.toBase;
     const items = sortMovements([
       ...txRows
         .slice(0, MAX_ROWS)
@@ -594,6 +685,10 @@ export class FernanceTransactionsService {
       /** Hay más de lo que se muestra (los totales sí son de todo). */
       truncated: items.length > limit || txRows.length > MAX_ROWS,
       reconciled,
+      /** La moneda de los totales. */
+      currency: view.currency,
+      /** Monedas sin tasa de cambio: lo suyo no se sumó a los totales en pesos. */
+      missingRates: converter ? [...converter.missing] : [],
     };
   }
 }

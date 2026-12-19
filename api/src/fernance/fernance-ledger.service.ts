@@ -57,6 +57,18 @@ export class FernanceLedgerService {
     return { accounts, ids, account: null };
   }
 
+  /**
+   * La moneda de lo que se mira: la de sus cuentas si todas son de una moneda; si se mezclan, pesos (y entonces hay
+   * que convertir con las tasas).
+   */
+  scopeCurrency(scope: Scope): { currency: string; mixed: boolean } {
+    const set = new Set(
+      scope.accounts.filter((a) => scope.ids.has(a.id)).map((a) => a.currency),
+    );
+    if (set.size <= 1) return { currency: [...set][0] ?? 'COP', mixed: false };
+    return { currency: 'COP', mixed: true };
+  }
+
   /** Nombres y colores de las cuentas, nombres e íconos de las categorías (también las archivadas). */
   async lookups(
     userId: string,
@@ -71,7 +83,10 @@ export class FernanceLedgerService {
     ]);
     return {
       accounts: new Map(
-        accs.map((a) => [a.id, { name: a.name, color: a.color }]),
+        accs.map((a) => [
+          a.id,
+          { name: a.name, color: a.color, currency: a.currency },
+        ]),
       ),
       categories: new Map(
         cats.map((c) => [c.id, { name: c.name, icon: c.icon }]),
@@ -104,58 +119,72 @@ export class FernanceLedgerService {
           ],
         }
       : { date: { lte: until } };
-    const [sums, transfersIn, paid, payments] = await Promise.all([
-      this.prisma.financeTransaction.groupBy({
-        by: ['accountId', 'type'],
-        where: { userId, accountId: { in: ids }, ...dateWhere },
-        _sum: { amount: true },
-      }),
-      this.prisma.financeTransaction.groupBy({
-        by: ['toAccountId'],
-        where: {
-          userId,
-          type: 'TRANSFER',
-          toAccountId: { in: ids },
-          ...dateWhere,
-        },
-        _sum: { amount: true },
-      }),
-      // Las cuotas pagadas con «Pagar» de antes. Las pagadas con «Registrar pago» cuentan por el pago (una vez).
-      this.prisma.creditInstallment.findMany({
-        where: {
-          status: InstallmentStatus.PAID,
-          paidByPayments: false,
-          credit: { userId },
-        },
-        select: {
-          amount: true,
-          status: true,
-          dueDate: true,
-          paidAt: true,
-          paidDate: true,
-          paidAmount: true,
-          paidAccountId: true,
-          credit: { select: { accountId: true } },
-        },
-      }),
-      // Los pagos de créditos: cada uno sale una sola vez de su cuenta, por todo lo que se pagó.
-      this.prisma.creditPayment.findMany({
-        where: {
-          userId,
-          status: CreditPaymentStatus.ACTIVE,
-          accountId: { in: ids },
-          ...(moment
-            ? {
-                OR: [
-                  { date: { lt: until } },
-                  { date: until, createdAt: { lte: moment } },
-                ],
-              }
-            : { date: { lte: until } }),
-        },
-        select: { accountId: true, amount: true },
-      }),
-    ]);
+    const [sums, transfersIn, transfersInFx, paid, payments] =
+      await Promise.all([
+        this.prisma.financeTransaction.groupBy({
+          by: ['accountId', 'type'],
+          where: { userId, accountId: { in: ids }, ...dateWhere },
+          _sum: { amount: true },
+        }),
+        // Lo que llegó por transferencias: lo mismo que salió, salvo entre monedas distintas (`toAmount`).
+        this.prisma.financeTransaction.groupBy({
+          by: ['toAccountId'],
+          where: {
+            userId,
+            type: 'TRANSFER',
+            toAccountId: { in: ids },
+            toAmount: null,
+            ...dateWhere,
+          },
+          _sum: { amount: true },
+        }),
+        this.prisma.financeTransaction.groupBy({
+          by: ['toAccountId'],
+          where: {
+            userId,
+            type: 'TRANSFER',
+            toAccountId: { in: ids },
+            toAmount: { not: null },
+            ...dateWhere,
+          },
+          _sum: { toAmount: true },
+        }),
+        // Las cuotas pagadas con «Pagar» de antes. Las pagadas con «Registrar pago» cuentan por el pago (una vez).
+        this.prisma.creditInstallment.findMany({
+          where: {
+            status: InstallmentStatus.PAID,
+            paidByPayments: false,
+            credit: { userId },
+          },
+          select: {
+            amount: true,
+            status: true,
+            dueDate: true,
+            paidAt: true,
+            paidDate: true,
+            paidAmount: true,
+            paidAccountId: true,
+            credit: { select: { accountId: true } },
+          },
+        }),
+        // Los pagos de créditos: cada uno sale una sola vez de su cuenta, por todo lo que se pagó.
+        this.prisma.creditPayment.findMany({
+          where: {
+            userId,
+            status: CreditPaymentStatus.ACTIVE,
+            accountId: { in: ids },
+            ...(moment
+              ? {
+                  OR: [
+                    { date: { lt: until } },
+                    { date: until, createdAt: { lte: moment } },
+                  ],
+                }
+              : { date: { lte: until } }),
+          },
+          select: { accountId: true, amount: true },
+        }),
+      ]);
     const wanted = new Set(ids);
     const installmentsPaid = paid.flatMap((i) => {
       const key = paidKeyOf(i);
@@ -181,11 +210,28 @@ export class FernanceLedgerService {
         type: s.type,
         sum: decimalToNumber(s._sum.amount),
       })),
-      transfersIn.flatMap((t) =>
-        t.toAccountId
-          ? [{ accountId: t.toAccountId, sum: decimalToNumber(t._sum.amount) }]
-          : [],
-      ),
+      [
+        ...transfersIn.flatMap((t) =>
+          t.toAccountId
+            ? [
+                {
+                  accountId: t.toAccountId,
+                  sum: decimalToNumber(t._sum.amount),
+                },
+              ]
+            : [],
+        ),
+        ...transfersInFx.flatMap((t) =>
+          t.toAccountId
+            ? [
+                {
+                  accountId: t.toAccountId,
+                  sum: decimalToNumber(t._sum.toAmount),
+                },
+              ]
+            : [],
+        ),
+      ],
       installmentsPaid,
     );
   }
@@ -210,7 +256,8 @@ export class FernanceLedgerService {
       );
       const diff =
         (balances.get(a.id) ?? 0) - decimalToNumber(a.reconciledBalance);
-      if (Math.abs(diff) >= 1) stale.add(a.id);
+      // En pesos se ignora menos de $ 1; en dólares o euros cuentan los centavos.
+      if (Math.abs(diff) >= (a.currency === 'COP' ? 1 : 0.01)) stale.add(a.id);
     }
     return stale;
   }

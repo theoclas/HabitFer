@@ -17,6 +17,10 @@ const TYPE_MSG = {
 const KIND_MSG = { message: 'El tipo de cuenta no es válido.' };
 const COLOR_MSG = { message: 'El color debe ser como #D4AF37.' };
 const LAST4_MSG = { message: 'Los últimos dígitos son cuatro números.' };
+const CURRENCY_MSG = {
+  message: 'La moneda debe ser pesos (COP), dólares (USD) o euros (EUR).',
+};
+const CURRENCIES = ['COP', 'USD', 'EUR'];
 
 export class CreateFinanceAccountDto {
   @IsString(NAME_MSG)
@@ -52,6 +56,11 @@ export class CreateFinanceAccountDto {
   @IsOptional()
   @IsBalance('El saldo inicial')
   openingBalance?: number;
+
+  /** Pesos por defecto. */
+  @IsOptional()
+  @IsIn(CURRENCIES, CURRENCY_MSG)
+  currency?: string;
 }
 
 export class UpdateFinanceAccountDto {
@@ -88,6 +97,11 @@ export class UpdateFinanceAccountDto {
   @IsOptional()
   @IsBalance('El saldo inicial')
   openingBalance?: number;
+
+  /** Solo si la cuenta todavía no tiene movimientos ni créditos. */
+  @IsOptional()
+  @IsIn(CURRENCIES, CURRENCY_MSG)
+  currency?: string;
 }
 
 export class ReconcileAccountDto {

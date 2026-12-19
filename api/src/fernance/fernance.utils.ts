@@ -25,6 +25,14 @@ export function roundPesos(n: number): number {
   return Math.round(n);
 }
 
+/** Redondeo según la moneda: los pesos, sin centavos; los dólares y los euros, con centavos. */
+export function roundIn(
+  currency: string | null | undefined,
+  n: number,
+): number {
+  return !currency || currency === 'COP' ? roundPesos(n) : roundMoney(n);
+}
+
 // Las fechas de calendario viven en el motor financiero (TypeScript puro); aquí se reexportan para el código de siempre.
 export { addMonthsClamped, daysInMonth, isDateKey };
 

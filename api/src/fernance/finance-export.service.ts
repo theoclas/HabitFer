@@ -21,12 +21,24 @@ import {
   validDateKey,
 } from '../export/export.utils';
 import { PrismaService } from '../prisma/prisma.service';
+import { decimalToNumber, paidKeyOf, roundPesos } from './fernance.utils';
 import {
-  decimalToNumber,
-  MAX_AMOUNT,
-  paidKeyOf,
-  roundPesos,
-} from './fernance.utils';
+  instant,
+  isObj,
+  list,
+  MAX_DATE,
+  money,
+  num,
+  signedMoney,
+  str,
+  type Obj,
+} from './finance-backup.utils';
+import {
+  exportPlanning,
+  importPlanning,
+  referencedTxIds,
+} from './finance-backup-planning';
+import { crossCurrency } from './fernance-transactions.service';
 import { FernanceCategoriesService } from './fernance-categories.service';
 import { paymentTotals } from './fernance-credit-payments.utils';
 import {
@@ -42,46 +54,13 @@ export const FINANCE_BACKUP_APP = 'FerFinance';
  * 1 = fase 0 (cuentas, ingresos y créditos). 2 = fase 1 (movimientos, categorías, palabras y «lo de siempre»).
  * 3 = créditos con tasa: datos generales, condiciones (con su historial), seguros y cargos, y las partes de cada
  * cuota; también las cuotas reemplazadas. 4 = pagos de verdad: cada pago con su reparto (también los reversados), por
- * qué cambiaron las condiciones y lo que los pagos cubrieron de cada cuota.
+ * qué cambiaron las condiciones y lo que los pagos cubrieron de cada cuota. 5 = tarjetas (datos, extractos y compras a
+ * cuotas), tasas de cambio, lo que llegó en otra moneda en cada transferencia, lo que se repite (con cada vez confirmada
+ * o saltada) y los planes de pago.
  */
-export const FINANCE_BACKUP_VERSION = 4;
-const ACCEPTED_VERSIONS = [1, 2, 3, 4];
-const MAX_ROWS = 50_000;
-const MAX_DATE = '2200-12-31';
+export const FINANCE_BACKUP_VERSION = 5;
+const ACCEPTED_VERSIONS = [1, 2, 3, 4, 5];
 const HEX = /^#[0-9A-Fa-f]{6}$/;
-
-type Obj = Record<string, unknown>;
-const isObj = (v: unknown): v is Obj =>
-  typeof v === 'object' && v !== null && !Array.isArray(v);
-const list = (v: unknown): unknown[] => {
-  if (v === undefined || v === null) return [];
-  if (!Array.isArray(v))
-    throw new BadRequestException(
-      'El respaldo de FerFinance tiene un formato inesperado.',
-    );
-  if (v.length > MAX_ROWS)
-    throw new BadRequestException(
-      'El respaldo es demasiado grande para importarlo de una vez.',
-    );
-  return v;
-};
-const money = (v: unknown): number | null =>
-  typeof v === 'number' && Number.isFinite(v) && v >= 0.01 && v <= MAX_AMOUNT
-    ? Math.round(v * 100) / 100
-    : null;
-/** Un saldo o un ajuste: puede ser negativo. */
-const signedMoney = (v: unknown): number | null =>
-  typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= MAX_AMOUNT
-    ? Math.round(v * 100) / 100
-    : null;
-const instant = (v: unknown): Date | null => {
-  if (typeof v !== 'string') return null;
-  const d = new Date(v);
-  return Number.isNaN(d.getTime()) ? null : d;
-};
-const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
-const num = (v: { toString(): string } | null): number | null =>
-  v === null ? null : decimalToNumber(v);
 
 export type FinanceImportReport = {
   accounts: number;
@@ -95,6 +74,14 @@ export type FinanceImportReport = {
   installments: number;
   /** Pagos de créditos con su reparto (respaldo v4). */
   creditPayments: number;
+  /** Respaldo v5: tarjetas, tasas de cambio, lo que se repite y los planes. */
+  cardProfiles: number;
+  cardStatements: number;
+  cardPurchases: number;
+  fxRates: number;
+  recurrings: number;
+  recurringOccurrences: number;
+  paymentPlans: number;
 };
 
 const TX_TYPES = [
@@ -123,42 +110,50 @@ export class FinanceExportService {
   ) {}
 
   async exportJson(userId: string) {
-    const [accounts, categories, transactions, keywords, shortcuts, credits] =
-      await Promise.all([
-        this.prisma.financeAccount.findMany({
-          where: { userId },
-          orderBy: { createdAt: 'asc' },
-        }),
-        this.prisma.financeCategory.findMany({
-          where: { userId },
-          orderBy: [{ kind: 'asc' }, { sortOrder: 'asc' }],
-        }),
-        this.prisma.financeTransaction.findMany({
-          where: { userId },
-          orderBy: [{ date: 'asc' }, { createdAt: 'asc' }],
-        }),
-        this.prisma.financeKeyword.findMany({
-          where: { userId },
-          orderBy: { keyword: 'asc' },
-        }),
-        this.prisma.financeShortcut.findMany({
-          where: { userId },
-          orderBy: { sortOrder: 'asc' },
-        }),
-        this.prisma.credit.findMany({
-          where: { userId },
-          orderBy: { createdAt: 'asc' },
-          include: {
-            installments: { orderBy: [{ dueDate: 'asc' }, { seq: 'asc' }] },
-            terms: { orderBy: { version: 'asc' } },
-            charges: { orderBy: { createdAt: 'asc' } },
-            payments: {
-              orderBy: { createdAt: 'asc' },
-              include: { allocations: true },
-            },
+    const [
+      accounts,
+      categories,
+      transactions,
+      keywords,
+      shortcuts,
+      credits,
+      planning,
+    ] = await Promise.all([
+      this.prisma.financeAccount.findMany({
+        where: { userId },
+        orderBy: { createdAt: 'asc' },
+      }),
+      this.prisma.financeCategory.findMany({
+        where: { userId },
+        orderBy: [{ kind: 'asc' }, { sortOrder: 'asc' }],
+      }),
+      this.prisma.financeTransaction.findMany({
+        where: { userId },
+        orderBy: [{ date: 'asc' }, { createdAt: 'asc' }],
+      }),
+      this.prisma.financeKeyword.findMany({
+        where: { userId },
+        orderBy: { keyword: 'asc' },
+      }),
+      this.prisma.financeShortcut.findMany({
+        where: { userId },
+        orderBy: { sortOrder: 'asc' },
+      }),
+      this.prisma.credit.findMany({
+        where: { userId },
+        orderBy: { createdAt: 'asc' },
+        include: {
+          installments: { orderBy: [{ dueDate: 'asc' }, { seq: 'asc' }] },
+          terms: { orderBy: { version: 'asc' } },
+          charges: { orderBy: { createdAt: 'asc' } },
+          payments: {
+            orderBy: { createdAt: 'asc' },
+            include: { allocations: true },
           },
-        }),
-      ]);
+        },
+      }),
+      exportPlanning(this.prisma, userId),
+    ]);
     return {
       app: FINANCE_BACKUP_APP,
       version: FINANCE_BACKUP_VERSION,
@@ -199,6 +194,9 @@ export class FinanceExportService {
         accountId: t.accountId,
         toAccountId: t.toAccountId,
         amount: decimalToNumber(t.amount),
+        /** Transferencia entre monedas: lo que llegó (en la moneda de la cuenta destino) y la tasa. */
+        toAmount: num(t.toAmount),
+        fxRate: num(t.fxRate),
         date: toDateKey(t.date),
         categoryId: t.categoryId,
         merchant: t.merchant,
@@ -343,6 +341,7 @@ export class FinanceExportService {
           })),
         })),
       })),
+      ...planning,
     };
   }
 
@@ -356,9 +355,10 @@ export class FinanceExportService {
     const accountName = new Map(
       data.accounts.map((a) => [
         a.id,
-        a.archivedAt ? `${a.name} (archivada)` : a.name,
+        `${a.name}${a.currency && a.currency !== 'COP' ? ` (${a.currency})` : ''}${a.archivedAt ? ' (archivada)' : ''}`,
       ]),
     );
+    const currencyOf = new Map(data.accounts.map((a) => [a.id, a.currency]));
     const byId = new Map(data.categories.map((c) => [c.id, c]));
     const categoryName = (id: string | null) => {
       const c = id ? byId.get(id) : undefined;
@@ -369,7 +369,12 @@ export class FinanceExportService {
     const rows: { date: string; cells: (string | number | null)[] }[] = [];
     for (const t of data.transactions) {
       const category = categoryName(t.categoryId);
-      const title = t.note || t.merchant || category || TX_TYPE_LABEL[t.type];
+      const arrived =
+        t.toAmount !== null && t.toAccountId
+          ? ` (llegaron ${t.toAmount} ${currencyOf.get(t.toAccountId) ?? ''})`
+          : '';
+      const title =
+        (t.note || t.merchant || category || TX_TYPE_LABEL[t.type]) + arrived;
       const signed =
         t.type === FinanceTxType.INCOME || t.type === FinanceTxType.ADJUSTMENT
           ? t.amount
@@ -530,6 +535,13 @@ export class FinanceExportService {
       credits: 0,
       installments: 0,
       creditPayments: 0,
+      cardProfiles: 0,
+      cardStatements: 0,
+      cardPurchases: 0,
+      fxRates: 0,
+      recurrings: 0,
+      recurringOccurrences: 0,
+      paymentPlans: 0,
     };
 
     const accountMap = await this.importAccounts(userId, body.accounts, report);
@@ -538,12 +550,13 @@ export class FinanceExportService {
       body.categories,
       report,
     );
-    await this.importTransactions(
+    const txMap = await this.importTransactions(
       userId,
       body,
       accountMap,
       categoryMap,
       report,
+      referencedTxIds(body),
     );
     await this.importKeywords(
       userId,
@@ -559,7 +572,19 @@ export class FinanceExportService {
       categoryMap,
       report,
     );
-    await this.importCredits(userId, body.credits, accountMap, report);
+    const creditMap = await this.importCredits(
+      userId,
+      body.credits,
+      accountMap,
+      report,
+    );
+    await importPlanning(
+      this.prisma,
+      userId,
+      body,
+      { accountMap, categoryMap, creditMap, txMap },
+      report,
+    );
     return report;
   }
 
@@ -709,17 +734,31 @@ export class FinanceExportService {
     return categoryMap;
   }
 
-  /** Movimientos (y los ingresos de un respaldo viejo): ya está si coinciden tipo, cuentas, día, monto y nota. */
+  /**
+   * Movimientos (y los ingresos de un respaldo viejo): ya está si coinciden tipo, cuentas, día, monto y nota. Devuelve
+   * el id nuevo de los que usan las compras de tarjeta y lo que se repite (`referenced`), para enlazarlos.
+   */
   private async importTransactions(
     userId: string,
     body: Obj,
     accountMap: Map<string, string>,
     categoryMap: Map<string, string>,
     report: FinanceImportReport,
+    referenced: Set<string>,
   ) {
+    const txMap = new Map<string, string>();
+    const currencyOf = new Map(
+      (
+        await this.prisma.financeAccount.findMany({
+          where: { userId },
+          select: { id: true, currency: true },
+        })
+      ).map((a) => [a.id, a.currency]),
+    );
     const existing = await this.prisma.financeTransaction.findMany({
       where: { userId },
       select: {
+        id: true,
         type: true,
         accountId: true,
         toAccountId: true,
@@ -737,8 +776,8 @@ export class FinanceExportService {
       note: string | null,
     ) =>
       `${type}|${accountId}|${toAccountId ?? ''}|${date}|${Math.round(amount)}|${note ?? ''}`;
-    const seen = new Set(
-      existing.map((e) =>
+    const seen = new Map<string, string | null>(
+      existing.map((e) => [
         keyOf(
           e.type,
           e.accountId,
@@ -747,11 +786,20 @@ export class FinanceExportService {
           decimalToNumber(e.amount),
           e.note,
         ),
-      ),
+        e.id,
+      ]),
     );
     const data: Prisma.FinanceTransactionCreateManyInput[] = [];
+    const isReferenced = (r: Obj) =>
+      typeof r.id === 'string' && referenced.has(r.id);
+    const rows = list(body.transactions).filter(isObj);
+    // Primero los que hay que enlazar: si otro igual llega antes, se quedaría sin su id.
+    const ordered = [
+      ...rows.filter(isReferenced),
+      ...rows.filter((r) => !isReferenced(r)),
+    ];
 
-    for (const r of list(body.transactions).filter(isObj)) {
+    for (const r of ordered) {
       const type = oneOf(r.type, TX_TYPES, FinanceTxType.EXPENSE);
       if (r.type !== type) continue;
       const accountId = str(r.accountId)
@@ -774,19 +822,47 @@ export class FinanceExportService {
         continue;
       const note = cleanText(r.note, 300);
       const k = keyOf(type, accountId, toAccountId ?? null, date, amount, note);
-      if (seen.has(k)) continue;
-      seen.add(k);
+      if (seen.has(k)) {
+        const id = seen.get(k);
+        if (id && isReferenced(r)) txMap.set(r.id as string, id);
+        continue;
+      }
+      // Entre monedas distintas hace falta lo que llegó; sin eso no se sabe cuánto entró a la otra cuenta.
+      let cross: { toAmount: number | null; fxRate: number | null } = {
+        toAmount: null,
+        fxRate: null,
+      };
+      if (type === FinanceTxType.TRANSFER && toAccountId) {
+        const from = currencyOf.get(accountId) ?? 'COP';
+        const to = currencyOf.get(toAccountId) ?? 'COP';
+        if (from !== to) {
+          const arrived = money(r.toAmount);
+          if (arrived === null) continue;
+          try {
+            cross = crossCurrency(
+              { currency: from },
+              { currency: to },
+              amount,
+              arrived,
+            );
+          } catch {
+            continue;
+          }
+        }
+      }
       const categoryId =
         (type === FinanceTxType.INCOME || type === FinanceTxType.EXPENSE) &&
         str(r.categoryId)
           ? (categoryMap.get(r.categoryId as string) ?? null)
           : null;
-      data.push({
+      const row: Prisma.FinanceTransactionCreateManyInput = {
         userId,
         type,
         accountId,
         toAccountId: toAccountId ?? null,
         amount,
+        toAmount: cross.toAmount,
+        fxRate: cross.fxRate,
         date: parseDateKey(date),
         categoryId,
         merchant: cleanText(r.merchant, 120),
@@ -798,7 +874,18 @@ export class FinanceExportService {
         ),
         rawText: cleanText(r.rawText, 500),
         createdAt: instant(r.createdAt) ?? undefined,
-      });
+      };
+      if (isReferenced(r)) {
+        // Se crea de una vez para saber su id (una compra de tarjeta o un fijo confirmado lo usa).
+        const created = await this.prisma.financeTransaction.create({
+          data: row,
+        });
+        txMap.set(r.id as string, created.id);
+        seen.set(k, created.id);
+      } else {
+        data.push(row);
+        seen.set(k, null);
+      }
       report.transactions++;
     }
 
@@ -820,7 +907,7 @@ export class FinanceExportService {
         note,
       );
       if (seen.has(k)) continue;
-      seen.add(k);
+      seen.set(k, null);
       data.push({
         userId,
         type: FinanceTxType.INCOME,
@@ -837,6 +924,7 @@ export class FinanceExportService {
       await this.prisma.financeTransaction.createMany({
         data: data.slice(k, k + 1000),
       });
+    return txMap;
   }
 
   private async importKeywords(
@@ -953,6 +1041,7 @@ export class FinanceExportService {
     const creditByName = new Map(
       credits.map((c) => [`${c.accountId}|${normTitle(c.name)}`, c]),
     );
+    const creditMap = new Map<string, string>();
     for (const r of list(value).filter(isObj)) {
       const accountId =
         typeof r.accountId === 'string'
@@ -966,6 +1055,7 @@ export class FinanceExportService {
         (typeof r.id === 'string' ? creditById.get(r.id) : undefined) ??
         creditByName.get(`${accountId}|${normTitle(name)}`);
       if (found) {
+        if (typeof r.id === 'string') creditMap.set(r.id, found.id);
         // A uno con tabla (o desde un respaldo con tabla) no se le suman cuotas sueltas: duplicaría las de las
         // condiciones nuevas.
         if (found.mode === CreditMode.FINANCIAL || r.mode === 'FINANCIAL')
@@ -990,13 +1080,14 @@ export class FinanceExportService {
       }
       const financial = importedFinancial(r, accountMap);
       if (financial) {
-        await this.createImportedFinancial(
+        const id = await this.createImportedFinancial(
           userId,
           accountId,
           name,
           r,
           financial,
         );
+        if (typeof r.id === 'string') creditMap.set(r.id, id);
         report.credits++;
         report.installments += financial.installments.length;
         report.creditPayments += financial.payments.length;
@@ -1012,7 +1103,7 @@ export class FinanceExportService {
           : pending
             ? CreditStatus.ACTIVE
             : CreditStatus.PAID_OFF;
-      await this.prisma.credit.create({
+      const created = await this.prisma.credit.create({
         data: {
           userId,
           accountId,
@@ -1026,9 +1117,11 @@ export class FinanceExportService {
           installments: { create: installments },
         },
       });
+      if (typeof r.id === 'string') creditMap.set(r.id, created.id);
       report.credits++;
       report.installments += installments.length;
     }
+    return creditMap;
   }
 
   /**
@@ -1041,7 +1134,7 @@ export class FinanceExportService {
     name: string,
     r: Record<string, unknown>,
     f: ImportedFinancial,
-  ) {
+  ): Promise<string> {
     const now = new Date();
     reconcileImportedPayments(f, accountId, now);
     const visible = f.installments.filter(
@@ -1055,7 +1148,7 @@ export class FinanceExportService {
         : pending
           ? CreditStatus.ACTIVE
           : CreditStatus.PAID_OFF;
-    await this.prisma.$transaction(async (tx) => {
+    return this.prisma.$transaction(async (tx) => {
       const credit = await tx.credit.create({
         data: {
           userId,
@@ -1157,6 +1250,7 @@ export class FinanceExportService {
           where: { id: { in: ids } },
           data: { supersededPaymentId: paymentId },
         });
+      return credit.id;
     });
   }
 

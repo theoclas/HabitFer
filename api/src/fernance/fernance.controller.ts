@@ -82,6 +82,7 @@ import { FernanceQuickService } from './fernance-quick.service';
 import { FernanceSummaryService } from './fernance-summary.service';
 import { FernanceTransactionsService } from './fernance-transactions.service';
 import { FinanceExportService } from './finance-export.service';
+import { FernancePlansService } from './fernance-plans.service';
 
 @Controller('fernance/accounts')
 @UseGuards(JwtAuthGuard)
@@ -204,6 +205,7 @@ export class FernanceCreditsController {
     private credits: FernanceCreditsService,
     private finance: FernanceCreditFinanceService,
     private payments: FernanceCreditPaymentsService,
+    private plans: FernancePlansService,
   ) {}
 
   @Get()
@@ -218,8 +220,10 @@ export class FernanceCreditsController {
 
   /** Indicadores de todos los créditos y «Tu camino hacia una vida sin deudas». (Antes de `:id`.) */
   @Get('overview')
-  overview(@CurrentUser() user: AuthUserPayload) {
-    return this.finance.overview(user.userId);
+  async overview(@CurrentUser() user: AuthUserPayload) {
+    // Con las tarjetas y los planes (fase 3); si la proyección falla, como antes.
+    const path = await this.plans.pathInputs(user.userId);
+    return this.finance.overview(user.userId, path ?? undefined);
   }
 
   @Get(':id')

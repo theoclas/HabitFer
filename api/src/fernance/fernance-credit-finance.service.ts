@@ -61,7 +61,11 @@ import {
   type InstallmentDraft,
   type TermsData,
 } from './fernance-credit-finance.utils';
-import { buildCreditsOverview } from './fernance-credit-overview.utils';
+import {
+  buildCreditsOverview,
+  type OverviewCard,
+  type OverviewPlan,
+} from './fernance-credit-overview.utils';
 import {
   activeExtras,
   coverageByInstallment,
@@ -981,9 +985,28 @@ export class FernanceCreditFinanceService {
     return { ...comparison, assumptions, messages };
   }
 
-  /** Indicadores de todos tus créditos y «Tu camino hacia una vida sin deudas». */
-  async overview(userId: string) {
+  /**
+   * Indicadores de todos tus créditos y «Tu camino hacia una vida sin deudas». `path` trae las tarjetas y la
+   * proyección de los planes (fase 3); sin eso, las tarjetas solo se nombran.
+   */
+  async overview(
+    userId: string,
+    path?: { cards: OverviewCard[]; plans: OverviewPlan[] },
+  ) {
     const today = localTodayKey();
+    if (path) {
+      const rows = await this.prisma.credit.findMany({
+        where: { userId, account: { archivedAt: null } },
+        orderBy: { createdAt: 'asc' },
+        include: CREDIT_INCLUDE,
+      });
+      return buildCreditsOverview(
+        rows.map((r) => serializeCredit(r, today)),
+        today,
+        path.cards,
+        path.plans,
+      );
+    }
     const [rows, cards] = await Promise.all([
       this.prisma.credit.findMany({
         where: { userId, account: { archivedAt: null } },

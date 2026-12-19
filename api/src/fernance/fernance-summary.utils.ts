@@ -72,6 +72,8 @@ export type DueItem = {
   daysLate?: number;
   /** Cuota de un crédito con tasa: se paga con «Registrar pago», no con «Pagar» (solo si lo es). */
   financial?: boolean;
+  /** La moneda del crédito, si no es pesos (`amount` va en esa moneda). */
+  currency?: string;
 };
 
 export type ProjectionMonth = {
@@ -121,6 +123,13 @@ export function buildSummary(input: SummaryInput) {
   const { range, todayKey, scope, lookups } = input;
   const includesToday = isDateInRange(todayKey, range.from, range.to);
   const nameOf = (id: string) => lookups.accounts.get(id)?.name ?? 'Cuenta';
+  const currencyOf = (id: string) =>
+    lookups.accounts.get(id)?.currency ?? 'COP';
+  // Si se mezclan monedas, los totales van en pesos (con la tasa vigente en la fecha de la cuota).
+  const toScope = (amount: number, currency: string, dateKey: string) =>
+    lookups.toBase && currency !== 'COP'
+      ? (lookups.toBase(amount, currency, dateKey) ?? 0)
+      : amount;
 
   let committed = 0;
   let overdueTotal = 0;
@@ -218,6 +227,8 @@ export function buildSummary(input: SummaryInput) {
       const due = add(inst.amount, -(inst.covered ?? 0));
       if (due <= 0) continue;
 
+      const currency = currencyOf(credit.accountId);
+      const dueInScope = toScope(due, currency, inst.dueKey);
       const item: DueItem = {
         id: inst.id,
         creditId: credit.id,
@@ -227,12 +238,13 @@ export function buildSummary(input: SummaryInput) {
         dueDate: inst.dueKey,
         amount: due,
         ...(credit.financial ? { financial: true } : {}),
+        ...(currency !== 'COP' ? { currency } : {}),
       };
       const late = inst.dueKey < todayKey;
       if (late) {
         const daysLate = daysBetween(inst.dueKey, todayKey);
         overdue.push({ ...item, daysLate });
-        overdueTotal = add(overdueTotal, due);
+        overdueTotal = add(overdueTotal, dueInScope);
       } else {
         upcoming.push(item);
       }
@@ -240,7 +252,7 @@ export function buildSummary(input: SummaryInput) {
       const inRange = isDateInRange(inst.dueKey, range.from, range.to);
       const carriedOver = late && includesToday && inst.dueKey < range.from;
       if (inRange || carriedOver) {
-        committed = add(committed, due);
+        committed = add(committed, dueInScope);
         legacy.push({
           id: inst.id,
           type: late ? 'installment_overdue' : 'installment_pending',
@@ -265,7 +277,7 @@ export function buildSummary(input: SummaryInput) {
           total: 0,
           installments: [],
         };
-        bucket.total = add(bucket.total, due);
+        bucket.total = add(bucket.total, dueInScope);
         bucket.installments.push({
           id: inst.id,
           creditId: credit.id,

@@ -1,0 +1,669 @@
+import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  CreditPaymentStatus,
+  FinanceAccountKind,
+  FinanceOccurrenceStatus,
+  FinanceTxType,
+  InstallmentStatus,
+  type FinanceAccount,
+  type FinanceAccountType,
+} from '@prisma/client';
+import { localTodayKey, parseDateKey, toDateKey } from '../common/date.utils';
+import { PrismaService } from '../prisma/prisma.service';
+import {
+  addDaysKey,
+  buildCashflow,
+  cyclesFrom,
+  daysBetween,
+  MAX_CASHFLOW_DAYS,
+  monthBudget,
+  monthRange,
+  occurrencesBetween,
+  pickRate,
+  type BudgetLine,
+  type CashEvent,
+  type DateKey,
+  type FxRateRow,
+} from './engine';
+import { runEngine } from './fernance-credit-finance.utils';
+import { FernanceFxService } from './fernance-fx.service';
+import { FernanceLedgerService } from './fernance-ledger.service';
+import { txToItem } from './fernance-movements.utils';
+import { FernancePlansService, type DebtMeta } from './fernance-plans.service';
+import {
+  FernanceRecurringService,
+  pendingOccurrences,
+  ruleOf,
+  type ActiveRecurring,
+} from './fernance-recurring.service';
+import { toMovementTx } from './fernance-transactions.service';
+import { decimalToNumber, paidKeyOf, roundMoney } from './fernance.utils';
+
+const isCardAccount = (a: { kind: FinanceAccountKind }) =>
+  a.kind === FinanceAccountKind.CREDIT_CARD;
+
+/** Pasa un valor de una moneda a otra con las tasas (vía pesos). null = falta una tasa. */
+function converter(
+  rows: FxRateRow[],
+  target: string,
+  mode: 'REFERENCE' | 'BUDGET',
+) {
+  const missing = new Set<string>();
+  const rate = (cur: string, on: DateKey | null) => {
+    if (cur === 'COP') return 1;
+    const pick = pickRate(rows, cur, mode, on);
+    if (!pick) {
+      missing.add(cur);
+      return null;
+    }
+    return Number(pick.rate);
+  };
+  const convert = (amount: number, from: string, on: DateKey | null = null) => {
+    if (from === target) return amount;
+    const toCop = rate(from, on);
+    if (toCop === null) return null;
+    const cop = amount * toCop;
+    if (target === 'COP') return roundMoney(cop);
+    const back = rate(target, on);
+    return back === null ? null : roundMoney(cop / back);
+  };
+  return { convert, missing };
+}
+
+/** La moneda en que se muestran varias cuentas: la de todas si es una sola; si se mezclan, pesos. */
+function viewCurrency(accounts: FinanceAccount[]) {
+  const set = new Set(accounts.map((a) => a.currency));
+  return set.size === 1 ? [...set][0] : 'COP';
+}
+
+/**
+ * Planear: el presupuesto de un mes («te queda») y el calendario de la plata día a día. Todo es proyección: lo
+ * proyectado nunca cambia el saldo real; lo real sale de los movimientos. Un ingreso futuro no suma al saldo hasta que
+ * lo confirmas.
+ */
+@Injectable()
+export class FernancePlanningService {
+  constructor(
+    private prisma: PrismaService,
+    private ledger: FernanceLedgerService,
+    private fx: FernanceFxService,
+    private recurring: FernanceRecurringService,
+    private plans: FernancePlansService,
+  ) {}
+
+  /** Lo que se pagó de verdad a cada deuda entre dos fechas, desde las cuentas que se miran. */
+  private async debtPayments(
+    userId: string,
+    ids: string[],
+    from: DateKey,
+    to: DateKey,
+  ) {
+    if (to < from || !ids.length) return [];
+    const [payments, installments, cardFlows] = await Promise.all([
+      this.prisma.creditPayment.findMany({
+        where: {
+          userId,
+          status: CreditPaymentStatus.ACTIVE,
+          accountId: { in: ids },
+          date: { gte: parseDateKey(from), lte: parseDateKey(to) },
+        },
+        select: { creditId: true, date: true, amount: true, accountId: true },
+      }),
+      this.prisma.creditInstallment.findMany({
+        where: {
+          credit: { userId },
+          status: InstallmentStatus.PAID,
+          paidByPayments: false,
+        },
+        select: {
+          creditId: true,
+          status: true,
+          dueDate: true,
+          amount: true,
+          paidAt: true,
+          paidDate: true,
+          paidAmount: true,
+          paidAccountId: true,
+          credit: { select: { accountId: true } },
+        },
+      }),
+      this.prisma.financeTransaction.findMany({
+        where: {
+          userId,
+          type: FinanceTxType.TRANSFER,
+          accountId: { in: ids },
+          toAccount: { kind: FinanceAccountKind.CREDIT_CARD },
+          date: { gte: parseDateKey(from), lte: parseDateKey(to) },
+        },
+        select: {
+          toAccountId: true,
+          date: true,
+          amount: true,
+          accountId: true,
+        },
+      }),
+    ]);
+    const out: {
+      key: string;
+      date: DateKey;
+      amount: number;
+      accountId: string;
+    }[] = [];
+    for (const p of payments)
+      out.push({
+        key: `credit:${p.creditId}`,
+        date: toDateKey(p.date),
+        amount: decimalToNumber(p.amount),
+        accountId: p.accountId,
+      });
+    for (const i of installments) {
+      const key = paidKeyOf(i);
+      const account = i.paidAccountId ?? i.credit.accountId;
+      if (!key || key < from || key > to || !ids.includes(account)) continue;
+      out.push({
+        key: `credit:${i.creditId}`,
+        date: key,
+        amount: decimalToNumber(i.paidAmount ?? i.amount),
+        accountId: account,
+      });
+    }
+    for (const t of cardFlows)
+      out.push({
+        key: `card:${t.toAccountId}`,
+        date: toDateKey(t.date),
+        amount: decimalToNumber(t.amount),
+        accountId: t.accountId,
+      });
+    return out;
+  }
+
+  /**
+   * El presupuesto de un mes: ingresos y gastos fijos, ahorro, pagos de deudas (con su plan, si tienen) y lo que te
+   * queda. En el mes de hoy, lo de las deudas que ya pasó sale de lo pagado de verdad y lo que falta, del plan.
+   */
+  async budget(userId: string, monthIn?: string, book?: FinanceAccountType) {
+    const today = localTodayKey();
+    const month = monthIn ?? today.slice(0, 7);
+    const { from, to } = runEngine(() => monthRange(month));
+    const scope = await this.ledger.scope(userId, null, book ?? null);
+    const inScope = (id: string | null | undefined) =>
+      !!id && scope.ids.has(id);
+    const byId = new Map(scope.accounts.map((a) => [a.id, a]));
+    const shown = scope.accounts.filter(
+      (a) => scope.ids.has(a.id) && !isCardAccount(a),
+    );
+    const currency = viewCurrency(
+      shown.length ? shown : scope.accounts.filter((a) => scope.ids.has(a.id)),
+    );
+    const [rates, recurrings, all] = await Promise.all([
+      this.fx.rows(userId),
+      this.recurring.activeRows(userId),
+      this.plans.projectAll(userId),
+    ]);
+    const { convert, missing } = converter(rates, currency, 'BUDGET');
+    const lines: BudgetLine[] = [];
+    const notes: string[] = [...all.notes];
+    const cardsPaidByRecurring = new Set<string>();
+    const cardCharges: {
+      name: string;
+      card: string;
+      cardId: string;
+      total: number;
+      dates: DateKey[];
+    }[] = [];
+
+    for (const r of recurrings) {
+      const acc = byId.get(r.accountId);
+      if (!acc) continue;
+      const target = r.toAccountId ? (byId.get(r.toAccountId) ?? null) : null;
+      const fromIn = inScope(r.accountId);
+      const toIn = inScope(r.toAccountId);
+      const rule = ruleOf(r);
+      const skipped = new Set(
+        r.occurrences
+          .filter((o) => o.status === FinanceOccurrenceStatus.SKIPPED)
+          .map((o) => toDateKey(o.dueDate)),
+      );
+      const dates = runEngine(() => occurrencesBetween(rule, from, to))
+        .filter((o) => !skipped.has(o.dueDate))
+        .map((o) => o.date);
+      if (!dates.length) continue;
+      const each = convert(decimalToNumber(r.amount), acc.currency, from);
+      if (each === null) continue;
+      const base = {
+        name: r.name,
+        amount: each,
+        dates: dates.map((date) => ({ date })),
+        estimated: r.estimated || acc.currency !== currency,
+        ref: `recurring:${r.id}`,
+      };
+      if (r.type === FinanceTxType.INCOME) {
+        if (fromIn && !isCardAccount(acc))
+          lines.push({ ...base, kind: 'INCOME' });
+      } else if (r.type === FinanceTxType.EXPENSE) {
+        if (!fromIn) continue;
+        if (isCardAccount(acc)) {
+          // Se carga a la tarjeta: sale de tu plata cuando pagas la tarjeta (no se cuenta dos veces).
+          cardCharges.push({
+            name: r.name,
+            card: acc.name,
+            cardId: acc.id,
+            total: roundMoney(each * dates.length),
+            dates,
+          });
+          continue;
+        }
+        lines.push({ ...base, kind: 'EXPENSE' });
+      } else if (r.type === FinanceTxType.TRANSFER && target) {
+        if (fromIn && isCardAccount(target)) {
+          lines.push({ ...base, kind: 'DEBT', card: true });
+          cardsPaidByRecurring.add(target.id);
+        } else if (fromIn && target.kind === FinanceAccountKind.INVESTMENT) {
+          lines.push({ ...base, kind: 'SAVINGS' });
+        } else if (fromIn && !toIn) {
+          lines.push({
+            ...base,
+            name: `${r.name} (a ${target.name})`,
+            kind: 'EXPENSE',
+          });
+        } else if (!fromIn && toIn) {
+          lines.push({
+            ...base,
+            name: `${r.name} (de ${acc.name})`,
+            kind: 'INCOME',
+          });
+        }
+      }
+    }
+
+    // Las deudas: lo pagado de verdad (hasta ayer, en el mes de hoy o en uno pasado) y lo que falta según el plan.
+    const paidUntil = to < today ? to : addDaysKey(today, -1);
+    const paid = await this.debtPayments(
+      userId,
+      [...scope.ids],
+      from,
+      paidUntil,
+    );
+    for (const d of all.projection.debts) {
+      const m = all.meta.get(d.key) as DebtMeta;
+      const payer = m.fromAccountId ?? m.accountId;
+      if (!inScope(payer) && !(m.kind === 'card' && inScope(m.accountId)))
+        continue;
+      if (m.kind === 'card' && cardsPaidByRecurring.has(m.id)) continue;
+      const dates: { date: DateKey; amount: number }[] = [];
+      let ok = true;
+      for (const p of paid.filter((x) => x.key === d.key)) {
+        const v = convert(
+          p.amount,
+          byId.get(p.accountId)?.currency ?? m.currency,
+          p.date,
+        );
+        if (v === null) ok = false;
+        else dates.push({ date: p.date, amount: v });
+      }
+      for (const r of d.rows) {
+        // Lo pendiente del mes (también lo que venció este mes y no se ha pagado).
+        if (r.date < from || r.date > to || Number(r.payment) <= 0) continue;
+        const v = convert(Number(r.payment), m.currency, r.date);
+        if (v === null) ok = false;
+        else dates.push({ date: r.date, amount: v });
+      }
+      if (!ok || !dates.length) continue;
+      lines.push({
+        name: m.name,
+        kind: 'DEBT',
+        amount: 0,
+        dates,
+        card: m.kind === 'card',
+        estimated:
+          m.kind === 'card' || m.currency !== currency || d.rateEstimated,
+        ref: d.key,
+      });
+    }
+    // Las tarjetas sin un pago que proyectar: sus cargos fijos cuentan como lo que habrá que pagarle.
+    const projectedCards = new Set(
+      lines.filter((l) => l.card).map((l) => l.ref?.replace('card:', '')),
+    );
+    for (const c of cardCharges) {
+      if (projectedCards.has(c.cardId) || cardsPaidByRecurring.has(c.cardId))
+        continue;
+      lines.push({
+        name: `${c.name} (con ${c.card})`,
+        kind: 'DEBT',
+        amount: 0,
+        dates: c.dates.map((date) => ({
+          date,
+          amount: c.total / c.dates.length,
+        })),
+        card: true,
+        estimated: true,
+      });
+    }
+    if (missing.size)
+      notes.push(
+        `Falta la tasa de ${[...missing].join(' y ')}: lo que está en esa moneda no se sumó. Escríbela en «Tasas de cambio».`,
+      );
+    const result = runEngine(() => monthBudget(lines, month));
+    return {
+      ...result,
+      currency,
+      today,
+      from,
+      to,
+      /** Cargos fijos a tarjetas: se pagan con la tarjeta (ya van en su pago). */
+      cardCharges,
+      notes,
+      missingRates: [...missing],
+    };
+  }
+
+  /**
+   * El calendario de la plata: cuentas de plata (no tarjetas), día por día. Lo de antes de hoy es real (los
+   * movimientos); desde hoy es proyectado: los fijos sin confirmar, las cuotas y los pagos de tarjetas según su plan.
+   * Un ingreso que ya pasó sin confirmar no se cuenta (no se sabe si llegó); un gasto que ya pasó sin confirmar se
+   * cuenta hoy, como pendiente.
+   */
+  async calendar(
+    userId: string,
+    q: {
+      from?: string;
+      to?: string;
+      book?: FinanceAccountType;
+      accountId?: string;
+    },
+  ) {
+    const today = localTodayKey();
+    const from = q.from ?? `${today.slice(0, 7)}-01`;
+    const to = q.to ?? runEngine(() => monthRange(from.slice(0, 7))).to;
+    if (to < from)
+      throw new BadRequestException('«Hasta» es antes de «desde».');
+    if (daysBetween(from, to) + 1 > MAX_CASHFLOW_DAYS)
+      throw new BadRequestException(
+        `El calendario muestra hasta ${MAX_CASHFLOW_DAYS} días de una vez.`,
+      );
+    const scope = await this.ledger.scope(
+      userId,
+      q.accountId ?? null,
+      q.book ?? null,
+    );
+    if (scope.account && isCardAccount(scope.account))
+      throw new BadRequestException(
+        'El calendario es de las cuentas de plata: las fechas de una tarjeta están en su detalle.',
+      );
+    const cash = scope.accounts.filter(
+      (a) => scope.ids.has(a.id) && !isCardAccount(a),
+    );
+    const ids = new Set(cash.map((a) => a.id));
+    const byId = new Map(scope.accounts.map((a) => [a.id, a]));
+    const currency = viewCurrency(cash);
+    const [rates, recurrings, all, txRows, openingBalances] = await Promise.all(
+      [
+        this.fx.rows(userId),
+        this.recurring.activeRows(userId),
+        this.plans.projectAll(userId),
+        ids.size
+          ? this.prisma.financeTransaction.findMany({
+              where: {
+                userId,
+                date: { gte: parseDateKey(from), lte: parseDateKey(to) },
+                OR: [
+                  { accountId: { in: [...ids] } },
+                  { toAccountId: { in: [...ids] } },
+                ],
+              },
+            })
+          : [],
+        ids.size
+          ? this.ledger.balances(userId, addDaysKey(from, -1), [...ids])
+          : new Map<string, number>(),
+      ],
+    );
+    const { convert, missing } = converter(rates, currency, 'REFERENCE');
+    const notes: string[] = [];
+    let opening = 0;
+    for (const a of cash) {
+      const v = convert(
+        openingBalances.get(a.id) ?? 0,
+        a.currency,
+        addDaysKey(from, -1),
+      );
+      if (v !== null) opening += v;
+    }
+    const events: CashEvent[] = [];
+
+    // Lo real: movimientos, pagos a créditos y cuotas pagadas a la manera de antes.
+    const lookups = await this.ledger.lookups(userId, scope.accounts);
+    // Solo si se mezclan monedas: entonces todo se ve en pesos (toBase siempre pasa a pesos).
+    if (new Set(cash.map((a) => a.currency)).size > 1)
+      lookups.toBase = (amount, cur, date) => convert(amount, cur, date);
+    for (const r of txRows) {
+      const item = txToItem(toMovementTx(r), lookups, ids);
+      if (!item.effect) continue;
+      events.push({
+        date: item.date,
+        amount: item.effect,
+        kind:
+          r.type === FinanceTxType.ADJUSTMENT
+            ? item.effect > 0
+              ? 'INCOME'
+              : 'EXPENSE'
+            : (r.type as CashEvent['kind']),
+        label:
+          r.type === FinanceTxType.TRANSFER && !r.note && !r.merchant
+            ? item.effect < 0
+              ? `Transferencia a ${item.toAccountName ?? 'otra cuenta'}`
+              : `Transferencia de ${item.accountName}`
+            : item.title,
+        projected: false,
+        ref: `tx:${r.id}`,
+        ...(byId.get(r.accountId)?.currency !== currency
+          ? {
+              currency: byId.get(r.accountId)?.currency,
+              originalAmount: item.amount.toFixed(2),
+            }
+          : {}),
+      });
+    }
+    const realDebt = await this.debtPayments(userId, [...ids], from, to);
+    for (const p of realDebt) {
+      if (p.key.startsWith('card:')) continue; // las transferencias a tarjetas ya están en los movimientos
+      const v = convert(
+        p.amount,
+        byId.get(p.accountId)?.currency ?? currency,
+        p.date,
+      );
+      if (v === null) continue;
+      const m = all.meta.get(p.key);
+      events.push({
+        date: p.date,
+        amount: -v,
+        kind: 'INSTALLMENT',
+        label: `Pago: ${m?.name ?? 'crédito'}`,
+        projected: false,
+        ref: p.key,
+      });
+    }
+
+    // Lo proyectado, desde hoy. Si el calendario empieza después de hoy, lo proyectado de antes va en el saldo inicial.
+    const projected = (start: DateKey, end: DateKey) => {
+      const out: CashEvent[] = [];
+      for (const r of recurrings)
+        this.recurringEvents(r, ids, byId, start, end, today, convert, out);
+      for (const d of all.projection.debts) {
+        const m = all.meta.get(d.key) as DebtMeta;
+        const payer = m.fromAccountId;
+        if (!payer || !ids.has(payer)) continue;
+        const payerCur = byId.get(payer)?.currency ?? currency;
+        for (const r of d.rows) {
+          const payment = Number(r.payment);
+          if (payment <= 0 || r.date > end) continue;
+          // Lo vencido sin pagar se cuenta hoy (solo en el tramo que empieza hoy).
+          const overdue = r.date < today;
+          if (overdue ? start !== today : r.date < start) continue;
+          // La deuda está en su moneda; se paga desde la cuenta en la suya (vía pesos si son distintas).
+          const v = convert(payment, m.currency, r.date);
+          if (v === null) continue;
+          out.push({
+            date: overdue ? today : r.date,
+            amount: -v,
+            kind:
+              m.kind === 'card'
+                ? 'CARD_PAYMENT'
+                : m.plan
+                  ? 'PLAN_PAYMENT'
+                  : 'INSTALLMENT',
+            label:
+              m.kind === 'card'
+                ? `Pago tarjeta: ${m.name}`
+                : `${m.plan ? 'Plan' : 'Cuota'}: ${m.name}`,
+            projected: true,
+            overdue,
+            estimated:
+              m.kind === 'card' || d.rateEstimated || payerCur !== m.currency,
+            ref: d.key,
+            ...(overdue ? { dueDate: r.date } : {}),
+            ...(m.currency !== currency
+              ? { currency: m.currency, originalAmount: payment.toFixed(2) }
+              : {}),
+          });
+        }
+      }
+      return out;
+    };
+    if (from > today) {
+      // El saldo con que empieza un mes futuro: el real de hoy más lo proyectado hasta el día antes.
+      for (const e of projected(today, addDaysKey(from, -1)))
+        opening += Number(e.amount);
+    }
+    const start = from > today ? from : today;
+    if (to >= today) {
+      events.push(...projected(start, to));
+      // Los cortes de las tarjetas que se pagan desde estas cuentas (solo como aviso).
+      const cards = await this.prisma.creditCardProfile.findMany({
+        where: {
+          userId,
+          payFromAccountId: { in: [...ids] },
+          statementDay: { not: null },
+          dueDay: { not: null },
+        },
+        include: { account: { select: { name: true, archivedAt: true } } },
+      });
+      for (const c of cards) {
+        if (c.account.archivedAt) continue;
+        for (const cy of runEngine(() =>
+          cyclesFrom(start, c.statementDay as number, c.dueDay as number, 4),
+        ))
+          if (cy.cutoff <= to)
+            events.push({
+              date: cy.cutoff,
+              amount: 0,
+              kind: 'CARD_CUTOFF',
+              label: `Corte: ${c.account.name}`,
+              projected: true,
+              ref: `card:${c.accountId}`,
+            });
+      }
+    }
+    // Las deudas sin cuenta de pago: un aviso por cada una que tenga pagos en estas fechas.
+    const unassigned = all.projection.debts.filter((d) => {
+      const m = all.meta.get(d.key) as DebtMeta;
+      return (
+        !m.fromAccountId && d.rows.some((r) => r.date >= start && r.date <= to)
+      );
+    });
+    for (const d of unassigned)
+      notes.push(
+        `Elige de qué cuenta pagas «${d.name}» para verla en el calendario.`,
+      );
+    if (missing.size)
+      notes.push(
+        `Falta la tasa de ${[...missing].join(' y ')}: lo que está en esa moneda no se sumó.`,
+      );
+    const flow = runEngine(() =>
+      buildCashflow({ from, to, today, opening: roundMoney(opening), events }),
+    );
+    return {
+      ...flow,
+      currency,
+      today,
+      accounts: cash.map((a) => ({
+        id: a.id,
+        name: a.name,
+        currency: a.currency,
+      })),
+      notes: [...new Set(notes)],
+      missingRates: [...missing],
+    };
+  }
+
+  /** Las veces de un fijo en el calendario: lo que entra o sale de las cuentas que se miran. */
+  private recurringEvents(
+    r: ActiveRecurring,
+    ids: Set<string>,
+    byId: Map<string, FinanceAccount>,
+    start: DateKey,
+    to: DateKey,
+    today: DateKey,
+    convert: (
+      amount: number,
+      from: string,
+      on?: DateKey | null,
+    ) => number | null,
+    events: CashEvent[],
+  ) {
+    const acc = byId.get(r.accountId);
+    if (!acc) return;
+    const fromIn = ids.has(r.accountId);
+    const toIn = !!r.toAccountId && ids.has(r.toAccountId);
+    let sign = 0;
+    if (r.type === FinanceTxType.INCOME) sign = fromIn ? 1 : 0;
+    else if (r.type === FinanceTxType.EXPENSE) sign = fromIn ? -1 : 0;
+    else if (r.type === FinanceTxType.TRANSFER)
+      sign = fromIn && !toIn ? -1 : !fromIn && toIn ? 1 : 0;
+    if (!sign) return;
+    const rule = ruleOf(r);
+    const done = new Set(r.occurrences.map((o) => toDateKey(o.dueDate)));
+    const amount = decimalToNumber(r.amount);
+    const kind =
+      r.type === FinanceTxType.TRANSFER
+        ? 'TRANSFER'
+        : r.type === FinanceTxType.INCOME
+          ? 'INCOME'
+          : 'EXPENSE';
+    // Lo que llega a una cuenta de otra moneda se cuenta en la moneda de origen (vía pesos).
+    const currencyOf = acc.currency;
+    for (const o of runEngine(() => occurrencesBetween(rule, start, to))) {
+      if (done.has(o.dueDate)) continue;
+      const v = convert(amount, currencyOf, o.date);
+      if (v === null) continue;
+      events.push({
+        date: o.date,
+        amount: sign * v,
+        kind,
+        label: r.name,
+        projected: true,
+        estimated: r.estimated,
+        ref: `recurring:${r.id}`,
+        dueDate: o.dueDate,
+      });
+    }
+    if (start === today)
+      for (const o of pendingOccurrences(rule, done, today)) {
+        const v = convert(amount, currencyOf, o.date);
+        if (v === null) continue;
+        // Un ingreso sin confirmar no suma (no se sabe si llegó); un gasto sin confirmar se cuenta hoy.
+        events.push({
+          date: today,
+          amount: sign > 0 ? 0 : -v,
+          kind,
+          label: sign > 0 ? `Sin confirmar: ${r.name}` : `Pendiente: ${r.name}`,
+          ...(sign > 0 ? { expected: String(roundMoney(v)) } : {}),
+          projected: true,
+          overdue: true,
+          estimated: r.estimated,
+          ref: `recurring:${r.id}`,
+          dueDate: o.dueDate,
+        });
+      }
+  }
+}

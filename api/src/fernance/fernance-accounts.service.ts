@@ -18,7 +18,7 @@ import {
   ReconcileAccountDto,
   UpdateFinanceAccountDto,
 } from './dto/account.dto';
-import { decimalToNumber, roundMoney, roundPesos } from './fernance.utils';
+import { decimalToNumber, roundIn, roundMoney } from './fernance.utils';
 import { FernanceLedgerService } from './fernance-ledger.service';
 
 export function serializeAccount(
@@ -140,15 +140,44 @@ export class FernanceAccountsService {
         color: dto.color ?? '#D4AF37',
         institution: cleanInstitution(dto.institution) ?? null,
         last4: cleanLast4(dto.last4) ?? null,
+        currency: dto.currency ?? 'COP',
         openingBalance:
-          dto.openingBalance !== undefined ? roundPesos(dto.openingBalance) : 0,
+          dto.openingBalance !== undefined
+            ? roundIn(dto.currency, dto.openingBalance)
+            : 0,
       },
     });
     return this.getOne(userId, row.id);
   }
 
+  /**
+   * La moneda de una cuenta solo cambia mientras no tenga nada anotado: cambiarla después convertiría lo que ya
+   * pasó sin ninguna tasa.
+   */
+  private async assertCurrencyChangeable(userId: string, id: string) {
+    const [txs, credits, recurrings, purchases] = await Promise.all([
+      this.prisma.financeTransaction.count({
+        where: { userId, OR: [{ accountId: id }, { toAccountId: id }] },
+      }),
+      this.prisma.credit.count({ where: { userId, accountId: id } }),
+      this.prisma.financeRecurring.count({
+        where: { userId, OR: [{ accountId: id }, { toAccountId: id }] },
+      }),
+      this.prisma.creditCardPurchase.count({
+        where: { userId, accountId: id },
+      }),
+    ]);
+    if (txs + credits + recurrings + purchases > 0)
+      throw new BadRequestException(
+        'La moneda se cambia solo si la cuenta no tiene movimientos, créditos, fijos ni compras. Crea una cuenta nueva en la otra moneda.',
+      );
+  }
+
   async update(userId: string, id: string, dto: UpdateFinanceAccountDto) {
-    await this.assertAccount(userId, id);
+    const account = await this.assertAccount(userId, id);
+    const currency = dto.currency ?? account.currency;
+    if (dto.currency && dto.currency !== account.currency)
+      await this.assertCurrencyChangeable(userId, id);
     await this.prisma.financeAccount.update({
       where: { id },
       data: {
@@ -158,9 +187,10 @@ export class FernanceAccountsService {
         color: dto.color,
         institution: cleanInstitution(dto.institution),
         last4: cleanLast4(dto.last4),
+        currency: dto.currency,
         openingBalance:
           dto.openingBalance !== undefined
-            ? roundPesos(dto.openingBalance)
+            ? roundIn(currency, dto.openingBalance)
             : undefined,
       },
     });
@@ -181,11 +211,12 @@ export class FernanceAccountsService {
       throw new BadRequestException(
         'El saldo del banco no puede ser de una fecha que no ha llegado.',
       );
-    const bank = roundPesos(dto.balance);
+    const bank = roundIn(account.currency, dto.balance);
     const current =
       (await this.ledger.balances(userId, dateKey, [id])).get(id) ?? 0;
     const diff = roundMoney(bank - current);
-    const adjust = Math.abs(diff) >= 1;
+    // En pesos, un ajuste de menos de $ 1 no vale la pena; en dólares o euros, sí cuentan los centavos.
+    const adjust = Math.abs(diff) >= (account.currency === 'COP' ? 1 : 0.01);
     const moment = new Date();
     await this.prisma.$transaction(async (tx) => {
       if (adjust)

@@ -2,12 +2,29 @@ import type { serializeCredit } from './fernance-credits.service';
 import { roundMoney } from './fernance.utils';
 
 /**
- * Indicadores de los créditos y «Tu camino hacia una vida sin deudas» (versión inicial). Puro: recibe los créditos
- * ya serializados. La fecha sin deudas solo se afirma cuando no falta información; si falta, dice qué.
+ * Indicadores de los créditos y «Tu camino hacia una vida sin deudas». Puro: recibe los créditos ya serializados y,
+ * desde la fase 3, la proyección de los planes (créditos y tarjetas). La fecha sin deudas solo se afirma cuando no
+ * falta información; si falta, dice qué.
  */
 
 export type OverviewCredit = ReturnType<typeof serializeCredit>;
-export type OverviewCard = { id: string; name: string; balance: number };
+export type OverviewCard = {
+  id: string;
+  name: string;
+  /** El saldo de la cuenta (negativo = se debe), en la moneda de la tarjeta. */
+  balance: number;
+  currency?: string;
+  /** Lo que se debe en pesos (con la tasa de referencia si es de otra moneda); null = falta la tasa. */
+  baseDebt?: number | null;
+};
+/** Una deuda proyectada con su plan (o con lo que pide el contrato): «credit:<id>» o «card:<id>». */
+export type OverviewPlan = {
+  key: string;
+  payoffDate: string | null;
+  /** Lo que queda libre cada mes al terminarla (en la moneda de la deuda). */
+  freedMonthly: number | null;
+  hasPlan: boolean;
+};
 
 /** Qué parte de la deuda es tuya: toda (propia), la tuya (compartida) o nada (de alguien a quien ayudas). */
 export function ownShare(c: Pick<OverviewCredit, 'ownership' | 'ownSharePct'>) {
@@ -27,7 +44,10 @@ export function buildCreditsOverview(
   credits: OverviewCredit[],
   todayKey: string,
   cards: OverviewCard[],
+  /** Con la proyección de los planes, las fechas salen de ahí y las tarjetas con un pago planeado ya cuentan. */
+  plans?: OverviewPlan[],
 ) {
+  const planOf = new Map((plans ?? []).map((p) => [p.key, p]));
   const month = todayKey.slice(0, 7);
   const active = credits.filter((c) => c.status === 'ACTIVE');
   const finished = credits.filter((c) => c.status === 'PAID_OFF');
@@ -83,20 +103,62 @@ export function buildCreditsOverview(
       };
   }
 
-  // «Tu camino»: solo las deudas tuyas (propias y tu parte de las compartidas).
-  const own = active
+  // «Tu camino»: solo las deudas tuyas (propias y tu parte de las compartidas). Con plan, su fecha y su pago salen
+  // de la proyección (que también tiene en cuenta lo que piensas pagar cada mes).
+  const own: {
+    id: string;
+    kind: 'credit' | 'card';
+    name: string;
+    endDate: string | null;
+    monthly: number;
+    pending: number;
+    financial: boolean;
+    hasPlan: boolean;
+  }[] = active
     .filter((c) => ownShare(c) > 0)
-    .map((c) => ({
-      id: c.id,
-      name: c.name,
-      endDate: lastPendingDate(c),
-      monthly: roundMoney(c.installmentAmount * ownShare(c)),
-      pending: roundMoney(c.pendingTotal * ownShare(c)),
-      financial: c.mode === 'FINANCIAL',
-    }))
-    .sort((a, b) => (a.endDate ?? '9999').localeCompare(b.endDate ?? '9999'));
+    .map((c) => {
+      const p = planOf.get(`credit:${c.id}`);
+      return {
+        id: c.id,
+        kind: 'credit' as const,
+        name: c.name,
+        endDate: p?.payoffDate ?? lastPendingDate(c),
+        monthly: roundMoney(
+          (p?.freedMonthly ?? c.installmentAmount) * ownShare(c),
+        ),
+        pending: roundMoney(c.pendingTotal * ownShare(c)),
+        financial: c.mode === 'FINANCIAL',
+        hasPlan: p?.hasPlan ?? false,
+      };
+    });
   const withoutInfo = own.filter((c) => !c.financial);
   const cardsWithDebt = cards.filter((c) => c.balance < 0);
+  // Una tarjeta cuenta cuando se sabe cómo la pagas (un pago planeado, un plan o un extracto) y su valor en pesos.
+  const cardsCounted: typeof cardsWithDebt = [];
+  const cardsWithoutPlan: typeof cardsWithDebt = [];
+  const cardsWithoutRate: typeof cardsWithDebt = [];
+  if (plans)
+    for (const c of cardsWithDebt) {
+      const p = planOf.get(`card:${c.id}`);
+      const debt = c.baseDebt === undefined ? -c.balance : c.baseDebt;
+      if (debt === null) cardsWithoutRate.push(c);
+      else if (!p?.payoffDate) cardsWithoutPlan.push(c);
+      else {
+        cardsCounted.push(c);
+        const toBase = -c.balance > 0 ? debt / -c.balance : 1;
+        own.push({
+          id: c.id,
+          kind: 'card',
+          name: c.name,
+          endDate: p.payoffDate,
+          monthly: roundMoney((p.freedMonthly ?? 0) * toBase),
+          pending: roundMoney(debt),
+          financial: true,
+          hasPlan: p.hasPlan,
+        });
+      }
+    }
+  own.sort((a, b) => (a.endDate ?? '9999').localeCompare(b.endDate ?? '9999'));
   const pendingReasons: string[] = [];
   if (withoutInfo.length)
     pendingReasons.push(
@@ -104,11 +166,21 @@ export function buildCreditsOverview(
         ? `Falta la información financiera de «${withoutInfo[0].name}» (tasa y saldo).`
         : `Falta la información financiera de ${withoutInfo.length} créditos (tasa y saldo).`,
     );
-  if (cardsWithDebt.length)
+  if (!plans && cardsWithDebt.length)
     pendingReasons.push(
       cardsWithDebt.length === 1
         ? `La tarjeta «${cardsWithDebt[0].name}» tiene saldo por pagar y todavía no se cuenta aquí.`
         : `${cardsWithDebt.length} tarjetas tienen saldo por pagar y todavía no se cuentan aquí.`,
+    );
+  if (cardsWithoutPlan.length)
+    pendingReasons.push(
+      cardsWithoutPlan.length === 1
+        ? `Falta saber cuánto le pagas a «${cardsWithoutPlan[0].name}» cada mes: escribe tu pago planeado o hazle un plan.`
+        : `Falta saber cuánto les pagas cada mes a ${cardsWithoutPlan.length} tarjetas: escribe tu pago planeado o hazles un plan.`,
+    );
+  for (const c of cardsWithoutRate)
+    pendingReasons.push(
+      `Falta la tasa de cambio de ${c.currency ?? 'la moneda'} para sumar «${c.name}».`,
     );
   const scheduledEnd = own.reduce<string | null>(
     (max, c) => (c.endDate && (!max || c.endDate > max) ? c.endDate : max),
@@ -144,6 +216,7 @@ export function buildCreditsOverview(
       nextToFinish: next
         ? {
             creditId: next.id,
+            kind: next.kind,
             name: next.name,
             endDate: next.endDate,
             freedMonthly: next.monthly,
@@ -158,15 +231,22 @@ export function buildCreditsOverview(
         .filter((c) => c.endDate)
         .map((c) => ({
           creditId: c.id,
+          kind: c.kind,
           name: c.name,
           endDate: c.endDate,
           freedMonthly: c.monthly,
+          hasPlan: c.hasPlan,
         })),
       cards: cardsWithDebt.map((c) => ({
         id: c.id,
         name: c.name,
         balance: roundMoney(c.balance),
+        currency: c.currency ?? 'COP',
+        counted: cardsCounted.includes(c),
+        payoffDate: planOf.get(`card:${c.id}`)?.payoffDate ?? null,
       })),
+      /** Con la proyección de los planes (fase 3): tarjetas con pago planeado y abonos ya cuentan. */
+      withPlans: !!plans,
     },
   };
 }

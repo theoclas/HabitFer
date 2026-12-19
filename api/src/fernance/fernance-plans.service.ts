@@ -1,0 +1,687 @@
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  CreditStatus,
+  FinanceAccountKind,
+  PaymentPlanStepKind,
+  Prisma,
+} from '@prisma/client';
+import { localTodayKey, parseDateKey, toDateKey } from '../common/date.utils';
+import { PrismaService } from '../prisma/prisma.service';
+import { PlanStepDto, PreviewPlanDto, SavePlanDto } from './dto/plan.dto';
+import {
+  dec,
+  EngineError,
+  fmtEM,
+  projectDebt,
+  projectPlans,
+  type DateKey,
+  type DebtProjection,
+  type DebtSpec,
+  type PlanStepSpec,
+  type PlansProjection,
+} from './engine';
+import { FernanceCardsService } from './fernance-cards.service';
+import { runEngine } from './fernance-credit-finance.utils';
+import { CREDIT_INCLUDE, serializeCredit } from './fernance-credits.service';
+import { FernanceAccountsService } from './fernance-accounts.service';
+import type {
+  OverviewCard,
+  OverviewPlan,
+} from './fernance-credit-overview.utils';
+import { FernanceFxService } from './fernance-fx.service';
+import { roundMoney } from './fernance.utils';
+
+export type DebtMeta = {
+  key: string;
+  kind: 'credit' | 'card';
+  id: string;
+  name: string;
+  currency: string;
+  /** La cuenta de la deuda (la del crédito o la tarjeta misma). */
+  accountId: string;
+  /** De dónde sale el pago: la del plan, o la del crédito / la de pago de la tarjeta. */
+  fromAccountId: string | null;
+  ownership: string;
+  balance: number;
+  rateLabel: string | null;
+  /** El pago mensual que anotaste (el del crédito o el de la tarjeta): sin él, en una tarjeta el plan dice el pago del mes. */
+  plannedPayment: number | null;
+  plan: {
+    id: string;
+    fromAccountId: string | null;
+    note: string | null;
+    steps: ReturnType<typeof stepOut>[];
+  } | null;
+};
+
+type PlanRow = Prisma.FinancePaymentPlanGetPayload<{
+  include: { steps: true };
+}>;
+type StepRow = PlanRow['steps'][number];
+
+const keyOrNull = (d: Date | null | undefined) => (d ? toDateKey(d) : null);
+
+function stepOut(s: StepRow) {
+  return {
+    id: s.id,
+    kind: s.kind,
+    amount: s.amount === null ? null : Number(s.amount.toString()),
+    startDate: keyOrNull(s.startDate),
+    endDate: keyOrNull(s.endDate),
+    repetitions: s.repetitions,
+    afterCreditId: s.afterCreditId,
+    afterCardAccountId: s.afterCardAccountId,
+    label: s.label,
+  };
+}
+
+function stepSpec(s: {
+  kind: string;
+  amount: number | null;
+  startDate: string | null;
+  endDate: string | null;
+  repetitions: number | null;
+  afterCreditId: string | null;
+  afterCardAccountId: string | null;
+  label: string | null;
+}): PlanStepSpec {
+  return {
+    kind: s.kind as PlanStepSpec['kind'],
+    amount: s.amount,
+    startDate: s.startDate,
+    endDate: s.endDate,
+    repetitions: s.repetitions,
+    afterDebt: s.afterCreditId
+      ? `credit:${s.afterCreditId}`
+      : s.afterCardAccountId
+        ? `card:${s.afterCardAccountId}`
+        : null,
+    label: s.label,
+  };
+}
+
+const dtoStep = (s: PlanStepDto) => ({
+  kind: s.kind,
+  amount: s.amount ?? null,
+  startDate: s.startDate ?? null,
+  endDate: s.endDate ?? null,
+  repetitions: s.repetitions ?? null,
+  afterCreditId: s.afterCreditId ?? null,
+  afterCardAccountId: s.afterCardAccountId ?? null,
+  label: s.label?.trim() || null,
+});
+
+const emFromEa = (ea: string) => dec(1).plus(ea).pow(dec(1).div(12)).minus(1);
+const dayOf = (key: DateKey) => Number(key.slice(8, 10));
+
+/**
+ * Planes de pago: cómo piensas pagar cada deuda (pagos mensuales por periodos, abonos, liquidar, o «al terminar X,
+ * pasar lo que pagabas a Y»). Son solo proyecciones: nunca mueven plata. Sin plan, cada deuda se proyecta con lo que
+ * pide su contrato (o con lo que piensas pagar cada mes, si lo escribiste).
+ */
+@Injectable()
+export class FernancePlansService {
+  private readonly logger = new Logger(FernancePlansService.name);
+
+  constructor(
+    private prisma: PrismaService,
+    private cards: FernanceCardsService,
+    private accounts: FernanceAccountsService,
+    private fx: FernanceFxService,
+  ) {}
+
+  /** Las deudas que se pueden proyectar, listas para el motor. `override` cambia los pasos de una (vista previa). */
+  async debts(
+    userId: string,
+    today: DateKey,
+    override?: {
+      key: string;
+      steps: PlanStepSpec[];
+      fromAccountId?: string | null;
+    },
+  ) {
+    const [credits, cardAccounts, plans] = await Promise.all([
+      this.prisma.credit.findMany({
+        where: {
+          userId,
+          status: CreditStatus.ACTIVE,
+          account: { archivedAt: null },
+        },
+        orderBy: { createdAt: 'asc' },
+        include: {
+          ...CREDIT_INCLUDE,
+          account: {
+            select: {
+              id: true,
+              name: true,
+              color: true,
+              archivedAt: true,
+              currency: true,
+            },
+          },
+        },
+      }),
+      this.prisma.financeAccount.findMany({
+        where: {
+          userId,
+          archivedAt: null,
+          kind: FinanceAccountKind.CREDIT_CARD,
+        },
+        orderBy: { createdAt: 'asc' },
+        include: { cardProfile: true },
+      }),
+      this.prisma.financePaymentPlan.findMany({
+        where: { userId },
+        include: {
+          steps: { orderBy: [{ sort: 'asc' }, { createdAt: 'asc' }] },
+        },
+      }),
+    ]);
+    const specs: DebtSpec[] = [];
+    const meta = new Map<string, DebtMeta>();
+    const notes: string[] = [];
+    const planFor = (key: string) =>
+      plans.find((p) =>
+        key.startsWith('credit:')
+          ? p.creditId === key.slice(7)
+          : p.cardAccountId === key.slice(5),
+      ) ?? null;
+    const stepsFor = (key: string, plan: PlanRow | null) =>
+      override && override.key === key
+        ? override.steps
+        : (plan?.steps ?? []).map((s) => stepSpec(stepOut(s)));
+    const fromFor = (
+      key: string,
+      plan: PlanRow | null,
+      fallback: string | null,
+    ) =>
+      override && override.key === key && override.fromAccountId !== undefined
+        ? (override.fromAccountId ?? fallback)
+        : (plan?.fromAccountId ?? fallback);
+
+    for (const row of credits) {
+      const c = serializeCredit(row, today);
+      const pending = c.installments.filter(
+        (i) => i.status === 'PENDING' && i.remaining > 0,
+      );
+      if (!pending.length) continue;
+      const key = `credit:${c.id}`;
+      const plan = planFor(key);
+      const terms = c.terms;
+      const financial =
+        c.mode === 'FINANCIAL' &&
+        terms !== null &&
+        c.principalOutstanding !== null;
+      const rate =
+        financial && terms
+          ? terms.hasInterest && terms.eaRate
+            ? emFromEa(terms.eaRate)
+            : terms.hasInterest
+              ? null
+              : dec(0)
+          : null;
+      const dues = pending.map((i) => {
+        const covered = i.coveredAmount ?? 0;
+        const interest = i.interestPart ?? 0;
+        const charges = (i.insurancePart ?? 0) + (i.feesPart ?? 0);
+        return {
+          date: i.dueDate,
+          amount: i.remaining,
+          interest: financial
+            ? Math.max(0, roundMoney(interest - covered))
+            : null,
+          charges: financial
+            ? Math.max(0, roundMoney(charges - Math.max(0, covered - interest)))
+            : null,
+        };
+      });
+      const balance = financial
+        ? (c.principalOutstanding as number)
+        : roundMoney(pending.reduce((s, i) => s + i.remaining, 0));
+      specs.push({
+        key,
+        name: c.name,
+        balance,
+        monthlyRate: rate === null ? null : rate.toString(),
+        noRateInfo: !financial,
+        rateEstimated:
+          terms?.rateSource === 'USER_ESTIMATE' ||
+          terms?.rateSource === 'IMPLIED',
+        dues,
+        duesCloseDebt: true,
+        firstPaymentDate: pending[0].dueDate,
+        paymentDay: c.paymentDay ?? dayOf(pending[0].dueDate),
+        defaultPayment: c.plannedPayment,
+        steps: stepsFor(key, plan),
+        today,
+      });
+      meta.set(key, {
+        key,
+        kind: 'credit',
+        id: c.id,
+        name: c.name,
+        currency: row.account.currency,
+        accountId: c.accountId,
+        fromAccountId: fromFor(key, plan, c.accountId),
+        ownership: c.ownership,
+        balance,
+        rateLabel: rate === null ? null : fmtEM(rate),
+        plannedPayment: c.plannedPayment ?? null,
+        plan: plan
+          ? {
+              id: plan.id,
+              fromAccountId: plan.fromAccountId,
+              note: plan.note,
+              steps: plan.steps.map(stepOut),
+            }
+          : null,
+      });
+    }
+
+    const built = await this.cards.build(
+      userId,
+      cardAccounts.map((a) => ({ account: a, profile: a.cardProfile })),
+    );
+    const cards = built.map((c) => ({
+      id: c.id,
+      name: c.name,
+      currency: c.currency,
+      debt: c.debt,
+    }));
+    for (const card of built) {
+      const key = `card:${card.id}`;
+      const plan = planFor(key);
+      if (card.debt <= 0 && !plan) continue;
+      const steps = stepsFor(key, plan);
+      const first =
+        card.next?.date ??
+        card.cycles?.next.due ??
+        steps
+          .map((s) => s.startDate)
+          .filter((d): d is string => !!d)
+          .sort()[0] ??
+        null;
+      if (!first) {
+        notes.push(
+          `Escribe los días de corte y de pago de «${card.name}» para proyectar cómo la pagas.`,
+        );
+        continue;
+      }
+      const profile = card.profile;
+      specs.push({
+        key,
+        name: card.name,
+        balance: card.debt,
+        monthlyRate: profile?.monthlyRate ?? null,
+        rateEstimated: profile?.rateSource === 'USER_ESTIMATE',
+        monthlyFee: profile?.handlingFee ?? null,
+        dues: card.dues,
+        duesCloseDebt: false,
+        firstPaymentDate: first,
+        paymentDay: profile?.dueDay ?? dayOf(first),
+        defaultPayment: profile?.plannedPayment ?? null,
+        steps,
+        today,
+      });
+      meta.set(key, {
+        key,
+        kind: 'card',
+        id: card.id,
+        name: card.name,
+        currency: card.currency,
+        accountId: card.id,
+        fromAccountId: fromFor(key, plan, profile?.payFromAccountId ?? null),
+        ownership: 'OWN',
+        balance: card.debt,
+        rateLabel: profile?.rate?.labels.em ?? null,
+        plannedPayment:
+          profile?.plannedPayment === null ||
+          profile?.plannedPayment === undefined
+            ? null
+            : Number(profile.plannedPayment),
+        plan: plan
+          ? {
+              id: plan.id,
+              fromAccountId: plan.fromAccountId,
+              note: plan.note,
+              steps: plan.steps.map(stepOut),
+            }
+          : null,
+      });
+    }
+    // Una deuda que el motor no acepta (datos raros) no tumba las demás: se aparta con su aviso.
+    const valid: DebtSpec[] = [];
+    for (const spec of specs) {
+      try {
+        projectDebt(spec);
+        valid.push(spec);
+      } catch (e) {
+        if (!(e instanceof EngineError)) throw e;
+        meta.delete(spec.key);
+        notes.push(`No pude proyectar «${spec.name}»: ${e.message}`);
+      }
+    }
+    // Un «al terminar X» hacia una deuda apartada queda sin resolver: el motor lo avisa, no se rompe.
+    return { specs: valid, meta, notes, cards };
+  }
+
+  /** Todas las deudas proyectadas juntas (los «al terminar X» se resuelven entre ellas). */
+  async projectAll(
+    userId: string,
+    override?: {
+      key: string;
+      steps: PlanStepSpec[];
+      fromAccountId?: string | null;
+    },
+  ) {
+    const today = localTodayKey();
+    const { specs, meta, notes, cards } = await this.debts(
+      userId,
+      today,
+      override,
+    );
+    const projection: PlansProjection = runEngine(() => projectPlans(specs));
+    return { today, projection, meta, notes, cards };
+  }
+
+  /**
+   * Lo que «Tu camino» necesita: las tarjetas (con lo que se debe en pesos) y cuándo termina cada deuda según su plan.
+   * Si algo falla, devuelve null y «Tu camino» sigue como antes (sin tarjetas).
+   */
+  async pathInputs(
+    userId: string,
+  ): Promise<{ cards: OverviewCard[]; plans: OverviewPlan[] } | null> {
+    try {
+      const [{ projection, cards }, fx] = await Promise.all([
+        this.projectAll(userId),
+        this.fx.converter(userId),
+      ]);
+      return {
+        cards: cards.map((c) => ({
+          id: c.id,
+          name: c.name,
+          balance: c.debt > 0 ? -c.debt : 0,
+          currency: c.currency,
+          baseDebt:
+            c.currency === 'COP' ? c.debt : fx.latestToBase(c.debt, c.currency),
+        })),
+        plans: projection.debts.map((d) => ({
+          key: d.key,
+          payoffDate: d.payoffDate,
+          freedMonthly: d.freed ? Number(d.freed.monthly) : null,
+          hasPlan: d.hasPlan,
+        })),
+      };
+    } catch (e) {
+      this.logger.warn(
+        `No se pudo proyectar «Tu camino» con los planes: ${e instanceof Error ? e.name : 'error'}`,
+      );
+      return null;
+    }
+  }
+
+  private shape(p: DebtProjection, meta: DebtMeta, names: Map<string, string>) {
+    return {
+      ...meta,
+      fromAccountName: meta.fromAccountId
+        ? (names.get(meta.fromAccountId) ?? null)
+        : null,
+      projection: p,
+    };
+  }
+
+  /** La fecha sin deudas de las tuyas (no cuenta las de alguien a quien ayudas). */
+  private ownDebtFree(
+    projection: PlansProjection,
+    meta: Map<string, DebtMeta>,
+  ) {
+    const own = projection.debts.filter(
+      (d) => meta.get(d.key)?.ownership !== 'THIRD_PARTY',
+    );
+    if (!own.length) return null;
+    if (own.some((d) => !d.payoffDate)) return null;
+    return own.reduce<string | null>(
+      (max, d) => (!max || (d.payoffDate as string) > max ? d.payoffDate : max),
+      null,
+    );
+  }
+
+  private async accountNames(userId: string) {
+    const rows = await this.prisma.financeAccount.findMany({
+      where: { userId },
+      select: { id: true, name: true },
+    });
+    return new Map(rows.map((r) => [r.id, r.name]));
+  }
+
+  /** Todas tus deudas con su plan (o sin él) y cuándo termina cada una. */
+  async overview(userId: string) {
+    const { today, projection, meta, notes } = await this.projectAll(userId);
+    const names = await this.accountNames(userId);
+    return {
+      today,
+      debts: projection.debts.map((d) =>
+        this.shape(d, meta.get(d.key) as DebtMeta, names),
+      ),
+      debtFreeDate: this.ownDebtFree(projection, meta),
+      timeline: projection.timeline.map((t) => ({
+        ...t,
+        currency: meta.get(t.key)?.currency ?? 'COP',
+      })),
+      notes,
+    };
+  }
+
+  /** Revisa los pasos (cada tipo con lo suyo) y que «al terminar» apunte a otra deuda tuya. */
+  private async checkSteps(userId: string, key: string, steps: PlanStepDto[]) {
+    for (const [i, s] of steps.entries()) {
+      const n = `Paso ${i + 1}`;
+      if ((s.kind === 'RECURRING' || s.kind === 'ONE_TIME') && !s.amount)
+        throw new BadRequestException(`${n}: escribe el valor.`);
+      if (s.kind !== 'ROLLOVER' && !s.startDate)
+        throw new BadRequestException(`${n}: escribe la fecha.`);
+      if (s.endDate && s.startDate && s.endDate < s.startDate)
+        throw new BadRequestException(
+          `${n}: la fecha final va después del inicio.`,
+        );
+      if (s.kind === 'ROLLOVER') {
+        if (!!s.afterCreditId === !!s.afterCardAccountId)
+          throw new BadRequestException(
+            `${n}: elige la deuda que termina primero.`,
+          );
+        const other = s.afterCreditId
+          ? `credit:${s.afterCreditId}`
+          : `card:${s.afterCardAccountId}`;
+        if (other === key)
+          throw new BadRequestException(
+            `${n}: elige otra deuda, no esta misma.`,
+          );
+        const exists = s.afterCreditId
+          ? await this.prisma.credit.count({
+              where: { id: s.afterCreditId, userId },
+            })
+          : await this.prisma.financeAccount.count({
+              where: {
+                id: s.afterCardAccountId as string,
+                userId,
+                kind: FinanceAccountKind.CREDIT_CARD,
+              },
+            });
+        if (!exists)
+          throw new NotFoundException(`${n}: no encontré esa deuda.`);
+      }
+    }
+  }
+
+  private async target(
+    userId: string,
+    t: { creditId?: string; cardAccountId?: string },
+  ) {
+    if (!!t.creditId === !!t.cardAccountId)
+      throw new BadRequestException('Elige el crédito o la tarjeta del plan.');
+    if (t.creditId) {
+      const credit = await this.prisma.credit.findFirst({
+        where: { id: t.creditId, userId },
+        select: { id: true, status: true, name: true },
+      });
+      if (!credit) throw new NotFoundException('No encontré ese crédito.');
+      if (credit.status !== CreditStatus.ACTIVE)
+        throw new BadRequestException(`«${credit.name}» ya no está activo.`);
+      return {
+        key: `credit:${credit.id}`,
+        creditId: credit.id,
+        cardAccountId: null,
+      };
+    }
+    const card = await this.accounts.assertActiveAccount(
+      userId,
+      t.cardAccountId as string,
+    );
+    if (card.kind !== FinanceAccountKind.CREDIT_CARD)
+      throw new BadRequestException(
+        `«${card.name}» no es una tarjeta de crédito.`,
+      );
+    return { key: `card:${card.id}`, creditId: null, cardAccountId: card.id };
+  }
+
+  private async checkFrom(
+    userId: string,
+    fromAccountId: string | null | undefined,
+  ) {
+    if (!fromAccountId) return;
+    const from = await this.accounts.assertActiveAccount(userId, fromAccountId);
+    if (from.kind === FinanceAccountKind.CREDIT_CARD)
+      throw new BadRequestException(
+        'Elige una cuenta de donde sale la plata (no una tarjeta).',
+      );
+  }
+
+  /** Antes (con el plan guardado) y después (con estos pasos). No guarda. */
+  async preview(userId: string, dto: PreviewPlanDto) {
+    const t = await this.target(userId, dto);
+    await this.checkSteps(userId, t.key, dto.steps);
+    await this.checkFrom(userId, dto.fromAccountId);
+    const steps = dto.steps.map((s) => stepSpec(dtoStep(s)));
+    const [before, after] = await Promise.all([
+      this.projectAll(userId),
+      this.projectAll(userId, {
+        key: t.key,
+        steps,
+        fromAccountId: dto.fromAccountId,
+      }),
+    ]);
+    const pick = (r: typeof before) =>
+      r.projection.debts.find((d) => d.key === t.key) ?? null;
+    const b = pick(before);
+    const a = pick(after);
+    if (!a)
+      throw new BadRequestException(
+        [...after.notes, 'Esta deuda no tiene saldo que proyectar.'][0],
+      );
+    const names = await this.accountNames(userId);
+    return {
+      today: after.today,
+      key: t.key,
+      before: b,
+      after: this.shape(a, after.meta.get(t.key) as DebtMeta, names),
+      debtFreeBefore: this.ownDebtFree(before.projection, before.meta),
+      debtFreeAfter: this.ownDebtFree(after.projection, after.meta),
+      difference:
+        b && a
+          ? {
+              interest: roundMoney(
+                Number(a.totalInterest) - Number(b.totalInterest),
+              ),
+              paid: roundMoney(Number(a.totalPaid) - Number(b.totalPaid)),
+              payoffBefore: b.payoffDate,
+              payoffAfter: a.payoffDate,
+            }
+          : null,
+      /** Lo que cambia en las otras deudas (por un «al terminar»). */
+      others: after.projection.debts
+        .filter((d) => d.key !== t.key)
+        .map((d) => {
+          const old = before.projection.debts.find((x) => x.key === d.key);
+          return {
+            key: d.key,
+            name: d.name,
+            payoffBefore: old?.payoffDate ?? null,
+            payoffAfter: d.payoffDate,
+          };
+        })
+        .filter((d) => d.payoffBefore !== d.payoffAfter),
+    };
+  }
+
+  /** Guarda el plan de un crédito o una tarjeta (reemplaza sus pasos). Solo proyecta: no mueve plata. */
+  async save(
+    userId: string,
+    t: { creditId?: string; cardAccountId?: string },
+    dto: SavePlanDto,
+  ) {
+    const target = await this.target(userId, t);
+    await this.checkSteps(userId, target.key, dto.steps);
+    await this.checkFrom(userId, dto.fromAccountId);
+    const steps = dto.steps.map(dtoStep);
+    // Que el motor lo acepte antes de guardarlo.
+    await this.projectAll(userId, {
+      key: target.key,
+      steps: steps.map(stepSpec),
+      fromAccountId: dto.fromAccountId,
+    });
+    await this.prisma.$transaction(async (tx) => {
+      const where = target.creditId
+        ? { creditId: target.creditId }
+        : { cardAccountId: target.cardAccountId as string };
+      const plan = await tx.financePaymentPlan.upsert({
+        where,
+        create: {
+          userId,
+          creditId: target.creditId,
+          cardAccountId: target.cardAccountId,
+          fromAccountId: dto.fromAccountId ?? null,
+          note: dto.note?.trim() || null,
+        },
+        update: {
+          fromAccountId:
+            dto.fromAccountId === undefined ? undefined : dto.fromAccountId,
+          note: dto.note === undefined ? undefined : dto.note.trim() || null,
+        },
+      });
+      await tx.financePaymentPlanStep.deleteMany({
+        where: { planId: plan.id },
+      });
+      if (steps.length)
+        await tx.financePaymentPlanStep.createMany({
+          data: steps.map((s, i) => ({
+            planId: plan.id,
+            kind: s.kind as PaymentPlanStepKind,
+            amount: s.amount,
+            startDate: s.startDate ? parseDateKey(s.startDate) : null,
+            endDate: s.endDate ? parseDateKey(s.endDate) : null,
+            repetitions: s.repetitions,
+            afterCreditId: s.afterCreditId,
+            afterCardAccountId: s.afterCardAccountId,
+            label: s.label,
+            sort: i,
+          })),
+        });
+    });
+    return this.overview(userId);
+  }
+
+  /** Quita el plan: la deuda vuelve a proyectarse con lo que pide su contrato. */
+  async remove(userId: string, planId: string) {
+    const plan = await this.prisma.financePaymentPlan.findFirst({
+      where: { id: planId, userId },
+    });
+    if (!plan) throw new NotFoundException('No encontré ese plan.');
+    await this.prisma.financePaymentPlan.delete({ where: { id: planId } });
+    return this.overview(userId);
+  }
+}

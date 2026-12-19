@@ -48,6 +48,14 @@ export type MovementItem = {
   breakdown: MovementBreakdown | null;
   /** Solo en los pagos: cuota, abono o cancelación. */
   paymentKind: CreditPaymentKindName | null;
+  /** La moneda de la cuenta (la de `amount`). */
+  currency: string;
+  /** El monto en la moneda de lo que se mira (el mismo si todo es de una moneda; en pesos si se mezclan). */
+  baseAmount: number;
+  /** Transferencia entre monedas distintas: lo que llegó (en la moneda de la cuenta destino) y la tasa real. */
+  toAmount: number | null;
+  toCurrency: string | null;
+  fxRate: number | null;
 };
 
 export type MovementTx = {
@@ -63,6 +71,9 @@ export type MovementTx = {
   source: string | null;
   needsReview: boolean;
   createdAt: string | null;
+  /** Transferencia entre monedas: lo que llegó, en la moneda de la cuenta destino. */
+  toAmount?: number | null;
+  fxRate?: number | null;
 };
 
 export type MovementInstallment = {
@@ -94,9 +105,33 @@ export type MovementPayment = {
 };
 
 export type MovementLookups = {
-  accounts: Map<string, { name: string; color: string | null }>;
+  accounts: Map<
+    string,
+    { name: string; color: string | null; currency?: string }
+  >;
   categories: Map<string, { name: string; icon: string | null }>;
+  /**
+   * Solo si lo que se mira mezcla monedas: pasa un valor a pesos con la tasa vigente en su fecha (null = no hay
+   * tasa; esa parte no se suma). Sin esto, todo está en una sola moneda y no se convierte nada.
+   */
+  toBase?:
+    | ((amount: number, currency: string, dateKey: string) => number | null)
+    | null;
 };
+
+const currencyOf = (lookups: MovementLookups, accountId: string | null) =>
+  (accountId ? lookups.accounts.get(accountId)?.currency : undefined) ?? 'COP';
+
+/** Un valor en la moneda de lo que se mira (sin conversión si todo es de una moneda). */
+function inScopeCurrency(
+  lookups: MovementLookups,
+  amount: number,
+  currency: string,
+  dateKey: string,
+): number {
+  if (!lookups.toBase || currency === 'COP') return amount;
+  return lookups.toBase(amount, currency, dateKey) ?? 0;
+}
 
 export type MovementTotals = {
   income: number;
@@ -123,13 +158,17 @@ export const TYPE_LABELS: Record<MovementType, string> = {
   INSTALLMENT: 'Cuota',
 };
 
-/** Lo que un movimiento le hace a un grupo de cuentas (una cuenta, un libro o todas). */
+/**
+ * Lo que un movimiento le hace a un grupo de cuentas (una cuenta, un libro o todas). En una transferencia entre
+ * monedas, `toAmount` es lo que llegó (por defecto, lo mismo que salió).
+ */
 export function effectOn(
   type: MovementType,
   accountId: string,
   toAccountId: string | null,
   amount: number,
   scope: Set<string>,
+  toAmount: number = amount,
 ): number {
   const inScope = (id: string | null) => id !== null && scope.has(id);
   switch (type) {
@@ -141,7 +180,7 @@ export function effectOn(
       return inScope(accountId) ? -amount : 0;
     case 'TRANSFER':
       return add(
-        inScope(toAccountId) ? amount : 0,
+        inScope(toAccountId) ? toAmount : 0,
         inScope(accountId) ? -amount : 0,
       );
   }
@@ -157,13 +196,34 @@ export function txToItem(
   const category = tx.categoryId
     ? lookups.categories.get(tx.categoryId)
     : undefined;
+  const fromCur = currencyOf(lookups, tx.accountId);
+  const toCur = tx.toAccountId ? currencyOf(lookups, tx.toAccountId) : null;
+  const arrived = tx.type === 'TRANSFER' ? (tx.toAmount ?? tx.amount) : null;
+  // En pesos, una transferencia con pesos de un lado ya dice cuánto vale el otro lado (su tasa real).
+  const fromBase =
+    lookups.toBase && fromCur !== 'COP' && toCur === 'COP' && arrived !== null
+      ? arrived
+      : inScopeCurrency(lookups, tx.amount, fromCur, tx.dateKey);
+  const toBase =
+    arrived === null || toCur === null
+      ? fromBase
+      : lookups.toBase && toCur !== 'COP' && fromCur === 'COP'
+        ? tx.amount
+        : inScopeCurrency(lookups, arrived, toCur, tx.dateKey);
   return {
     id: tx.id,
     kind: 'tx',
     type: tx.type,
     date: tx.dateKey,
     amount: tx.amount,
-    effect: effectOn(tx.type, tx.accountId, tx.toAccountId, tx.amount, scope),
+    effect: effectOn(
+      tx.type,
+      tx.accountId,
+      tx.toAccountId,
+      fromBase,
+      scope,
+      toBase,
+    ),
     title: tx.note || tx.merchant || category?.name || TYPE_LABELS[tx.type],
     accountId: tx.accountId,
     accountName: account?.name ?? 'Cuenta',
@@ -182,6 +242,11 @@ export function txToItem(
     createdAt: tx.createdAt,
     breakdown: null,
     paymentKind: null,
+    currency: fromCur,
+    baseAmount: fromBase,
+    toAmount: tx.type === 'TRANSFER' && toCur !== fromCur ? arrived : null,
+    toCurrency: tx.type === 'TRANSFER' ? toCur : null,
+    fxRate: tx.fxRate ?? null,
   };
 }
 
@@ -191,13 +256,20 @@ export function installmentToItem(
   scope: Set<string>,
 ): MovementItem {
   const account = lookups.accounts.get(inst.accountId);
+  const currency = currencyOf(lookups, inst.accountId);
+  const baseAmount = inScopeCurrency(
+    lookups,
+    inst.amount,
+    currency,
+    inst.dateKey,
+  );
   return {
     id: inst.id,
     kind: 'installment',
     type: 'INSTALLMENT',
     date: inst.dateKey,
     amount: inst.amount,
-    effect: effectOn('INSTALLMENT', inst.accountId, null, inst.amount, scope),
+    effect: effectOn('INSTALLMENT', inst.accountId, null, baseAmount, scope),
     title: `Cuota: ${inst.creditName}`,
     accountId: inst.accountId,
     accountName: account?.name ?? 'Cuenta',
@@ -216,6 +288,11 @@ export function installmentToItem(
     createdAt: null,
     breakdown: inst.breakdown ?? null,
     paymentKind: null,
+    currency,
+    baseAmount,
+    toAmount: null,
+    toCurrency: null,
+    fxRate: null,
   };
 }
 
@@ -231,6 +308,8 @@ export function paymentToItem(
   scope: Set<string>,
 ): MovementItem {
   const account = lookups.accounts.get(p.accountId);
+  const currency = currencyOf(lookups, p.accountId);
+  const baseAmount = inScopeCurrency(lookups, p.amount, currency, p.dateKey);
   const label =
     p.kind === 'INSTALLMENT' && p.extraAmount > 0
       ? 'Cuota y abono'
@@ -241,7 +320,7 @@ export function paymentToItem(
     type: 'INSTALLMENT',
     date: p.dateKey,
     amount: p.amount,
-    effect: effectOn('INSTALLMENT', p.accountId, null, p.amount, scope),
+    effect: effectOn('INSTALLMENT', p.accountId, null, baseAmount, scope),
     title: `${label}: ${p.creditName}`,
     accountId: p.accountId,
     accountName: account?.name ?? 'Cuenta',
@@ -260,6 +339,11 @@ export function paymentToItem(
     createdAt: p.createdAt,
     breakdown: p.breakdown,
     paymentKind: p.kind,
+    currency,
+    baseAmount,
+    toAmount: null,
+    toCurrency: null,
+    fxRate: null,
   };
 }
 
@@ -289,17 +373,21 @@ export function movementTotals(items: MovementItem[]): MovementTotals {
   for (const m of items) {
     t.net = add(t.net, m.effect);
     if (m.effect === 0) continue;
+    // En la moneda de lo que se mira (en pesos si se mezclan monedas).
+    const amount = m.baseAmount ?? m.amount;
+    const k = m.amount ? amount / m.amount : 1;
     if (m.breakdown) {
-      t.creditPrincipal = add(t.creditPrincipal, m.breakdown.principal);
+      t.creditPrincipal = add(t.creditPrincipal, m.breakdown.principal * k);
       t.creditCost = add(
         t.creditCost,
-        add(add(m.breakdown.interest, m.breakdown.charges), m.breakdown.other),
+        add(add(m.breakdown.interest, m.breakdown.charges), m.breakdown.other) *
+          k,
       );
     }
-    if (m.type === 'INCOME') t.income = add(t.income, m.amount);
-    else if (m.type === 'EXPENSE') t.expense = add(t.expense, m.amount);
+    if (m.type === 'INCOME') t.income = add(t.income, amount);
+    else if (m.type === 'EXPENSE') t.expense = add(t.expense, amount);
     else if (m.type === 'INSTALLMENT')
-      t.installments = add(t.installments, m.amount);
+      t.installments = add(t.installments, amount);
     else if (m.type === 'ADJUSTMENT')
       t.adjustments = add(t.adjustments, m.effect);
     else if (m.effect > 0) t.transfersIn = add(t.transfersIn, m.effect);

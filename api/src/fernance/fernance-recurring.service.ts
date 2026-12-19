@@ -1,0 +1,569 @@
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  FinanceAccountKind,
+  FinanceOccurrenceStatus,
+  FinanceRecurrence,
+  FinanceTxSource,
+  FinanceTxType,
+  FinanceWeekendShift,
+  Prisma,
+  type FinanceAccount,
+  type FinanceAccountType,
+  type FinanceRecurring,
+} from '@prisma/client';
+import { localTodayKey, parseDateKey, toDateKey } from '../common/date.utils';
+import { PrismaService } from '../prisma/prisma.service';
+import {
+  ConfirmRecurringDto,
+  CreateRecurringDto,
+  OccurrenceDto,
+  UpdateRecurringDto,
+} from './dto/recurring.dto';
+import {
+  addDaysKey,
+  isOccurrenceDue,
+  longDateEs,
+  occurrencesBetween,
+  shiftWeekend,
+  timesPerMonth,
+  type DateKey,
+  type RecurrenceRule,
+} from './engine';
+import { runEngine } from './fernance-credit-finance.utils';
+import { decimalToNumber, roundIn, roundMoney } from './fernance.utils';
+import { FernanceAccountsService } from './fernance-accounts.service';
+import {
+  clean,
+  crossCurrency,
+  FernanceTransactionsService,
+} from './fernance-transactions.service';
+
+/** Cuánto hacia atrás se ofrecen las veces sin confirmar. */
+export const PENDING_LOOKBACK_DAYS = 62;
+
+type RecurringRow = FinanceRecurring & {
+  account: FinanceAccount;
+  toAccount: FinanceAccount | null;
+  category: { id: string; name: string; icon: string | null } | null;
+  occurrences: {
+    dueDate: Date;
+    status: FinanceOccurrenceStatus;
+    transactionId: string | null;
+  }[];
+};
+
+export function ruleOf(r: {
+  frequency: FinanceRecurrence | string;
+  startDate: Date;
+  endDate: Date | null;
+  intervalCount: number;
+  dayOfMonth: number | null;
+  secondDay: number | null;
+  month: number | null;
+  weekendShift: FinanceWeekendShift | string;
+}): RecurrenceRule {
+  return {
+    frequency: r.frequency as RecurrenceRule['frequency'],
+    startDate: toDateKey(r.startDate),
+    endDate: r.endDate ? toDateKey(r.endDate) : null,
+    intervalCount: r.intervalCount,
+    dayOfMonth: r.dayOfMonth,
+    secondDay: r.secondDay,
+    month: r.month,
+    weekendShift: r.weekendShift as RecurrenceRule['weekendShift'],
+  };
+}
+
+/** Las veces que ya pasaron y no se han confirmado ni saltado (las más viejas primero). */
+export function pendingOccurrences(
+  rule: RecurrenceRule,
+  done: Set<string>,
+  today: DateKey,
+) {
+  const from = addDaysKey(today, -PENDING_LOOKBACK_DAYS);
+  return occurrencesBetween(rule, from, addDaysKey(today, -1)).filter(
+    (o) => !done.has(o.dueDate),
+  );
+}
+
+const INCLUDE = {
+  account: true,
+  toAccount: true,
+  category: { select: { id: true, name: true, icon: true } },
+  occurrences: {
+    select: { dueDate: true, status: true, transactionId: true },
+    orderBy: { dueDate: 'desc' },
+    take: 60,
+  },
+} satisfies Prisma.FinanceRecurringInclude;
+
+/**
+ * Lo que se repite: la quincena, el arriendo, la prima de junio, el ahorro programado. Es una proyección: no mueve
+ * plata ni toca el saldo hasta que confirmas cada vez, y entonces crea un solo movimiento real (una vez por fecha,
+ * aunque se confirme dos veces). Borrar ese movimiento deja la vez otra vez por confirmar.
+ */
+@Injectable()
+export class FernanceRecurringService {
+  constructor(
+    private prisma: PrismaService,
+    private accounts: FernanceAccountsService,
+    private transactions: FernanceTransactionsService,
+  ) {}
+
+  serialize(r: RecurringRow, today: DateKey) {
+    const rule = ruleOf(r);
+    const done = new Set(r.occurrences.map((o) => toDateKey(o.dueDate)));
+    const archived = r.archivedAt !== null;
+    // La próxima vez que falta: desde hoy, sin las ya confirmadas o saltadas (la de hoy, si ya se confirmó).
+    const next = archived
+      ? null
+      : (runEngine(() =>
+          occurrencesBetween(rule, today, addDaysKey(today, 800)),
+        ).find((o) => !done.has(o.dueDate)) ?? null);
+    const pending = archived ? [] : pendingOccurrences(rule, done, today);
+    const amount = decimalToNumber(r.amount);
+    const last = r.occurrences.find(
+      (o) => o.status === FinanceOccurrenceStatus.CONFIRMED,
+    );
+    return {
+      id: r.id,
+      type: r.type,
+      name: r.name,
+      amount,
+      estimated: r.estimated,
+      accountId: r.accountId,
+      accountName: r.account.name,
+      accountKind: r.account.kind,
+      currency: r.account.currency,
+      toAccountId: r.toAccountId,
+      toAccountName: r.toAccount?.name ?? null,
+      toAccountKind: r.toAccount?.kind ?? null,
+      toCurrency: r.toAccount?.currency ?? null,
+      categoryId: r.categoryId,
+      categoryName: r.category?.name ?? null,
+      categoryIcon: r.category?.icon ?? null,
+      frequency: r.frequency,
+      intervalCount: r.intervalCount,
+      dayOfMonth: r.dayOfMonth,
+      secondDay: r.secondDay,
+      month: r.month,
+      startDate: toDateKey(r.startDate),
+      endDate: r.endDate ? toDateKey(r.endDate) : null,
+      weekendShift: r.weekendShift,
+      note: r.note,
+      archived,
+      /** Lo que pesa en un mes típico (la quincena dos veces, la prima 1/12). */
+      monthly: roundMoney(amount * timesPerMonth(rule)),
+      next,
+      /** Veces que ya pasaron sin confirmar ni saltar (de los últimos dos meses). */
+      pending,
+      lastConfirmed: last
+        ? {
+            dueDate: toDateKey(last.dueDate),
+            transactionId: last.transactionId,
+          }
+        : null,
+      occurrences: r.occurrences.slice(0, 12).map((o) => ({
+        dueDate: toDateKey(o.dueDate),
+        status: o.status,
+        transactionId: o.transactionId,
+      })),
+    };
+  }
+
+  /** Los fijos de un libro (o todos), con la siguiente vez y lo que falta por confirmar. */
+  async list(userId: string, book?: FinanceAccountType, archived = false) {
+    const rows = await this.prisma.financeRecurring.findMany({
+      where: {
+        userId,
+        archivedAt: archived ? { not: null } : null,
+        ...(book ? { account: { type: book } } : {}),
+      },
+      include: INCLUDE,
+      orderBy: [{ type: 'asc' }, { createdAt: 'asc' }],
+    });
+    const today = localTodayKey();
+    return rows.map((r) => this.serialize(r, today));
+  }
+
+  private async assertRecurring(userId: string, id: string) {
+    const row = await this.prisma.financeRecurring.findFirst({
+      where: { id, userId },
+      include: INCLUDE,
+    });
+    if (!row) throw new NotFoundException('No encontré ese fijo.');
+    return row;
+  }
+
+  async getOne(userId: string, id: string) {
+    return this.serialize(
+      await this.assertRecurring(userId, id),
+      localTodayKey(),
+    );
+  }
+
+  /** Revisa cuentas, categoría y regla; devuelve lo que se guarda. */
+  private async checked(
+    userId: string,
+    input: {
+      type: FinanceTxType;
+      name: string;
+      amount: number;
+      estimated: boolean;
+      accountId: string;
+      toAccountId: string | null;
+      categoryId: string | null;
+      frequency: FinanceRecurrence;
+      intervalCount: number;
+      dayOfMonth: number | null;
+      secondDay: number | null;
+      month: number | null;
+      startDate: string;
+      endDate: string | null;
+      weekendShift: FinanceWeekendShift;
+      note: string | null;
+    },
+    current?: {
+      accountId: string;
+      toAccountId: string | null;
+      categoryId: string | null;
+    },
+  ) {
+    const account =
+      current && current.accountId === input.accountId
+        ? await this.accounts.assertAccount(userId, input.accountId)
+        : await this.accounts.assertActiveAccount(userId, input.accountId);
+    let toAccountId: string | null = null;
+    if (input.type === FinanceTxType.TRANSFER) {
+      if (!input.toAccountId)
+        throw new BadRequestException('Elige a qué cuenta llega la plata.');
+      if (input.toAccountId === input.accountId)
+        throw new BadRequestException(
+          'La cuenta de salida y la de llegada deben ser distintas.',
+        );
+      const to =
+        current && current.toAccountId === input.toAccountId
+          ? await this.accounts.assertAccount(userId, input.toAccountId)
+          : await this.accounts.assertActiveAccount(userId, input.toAccountId);
+      toAccountId = to.id;
+    }
+    const categoryId =
+      input.type === FinanceTxType.TRANSFER || !input.categoryId
+        ? null
+        : await this.transactions.checkCategory(
+            userId,
+            input.categoryId,
+            input.type,
+            current?.categoryId ?? null,
+          );
+    if (input.endDate && input.endDate < input.startDate)
+      throw new BadRequestException('La fecha final va después del inicio.');
+    if (input.frequency === FinanceRecurrence.SEMIMONTHLY) {
+      const first = input.dayOfMonth ?? 15;
+      const second = input.secondDay ?? 30;
+      if (second <= first)
+        throw new BadRequestException(
+          'En la quincena, el segundo día va después del primero.',
+        );
+    }
+    const rule: RecurrenceRule = {
+      frequency: input.frequency,
+      startDate: input.startDate,
+      endDate: input.endDate,
+      intervalCount: input.intervalCount,
+      dayOfMonth: input.dayOfMonth,
+      secondDay: input.secondDay,
+      month: input.month,
+      weekendShift: input.weekendShift,
+    };
+    runEngine(() => occurrencesBetween(rule, input.startDate, input.startDate));
+    return {
+      type: input.type,
+      name: input.name.trim().slice(0, 80),
+      amount: roundIn(account.currency, input.amount),
+      estimated: input.estimated,
+      accountId: account.id,
+      toAccountId,
+      categoryId,
+      frequency: input.frequency,
+      intervalCount: input.intervalCount,
+      dayOfMonth: input.dayOfMonth,
+      secondDay:
+        input.frequency === FinanceRecurrence.SEMIMONTHLY
+          ? input.secondDay
+          : null,
+      month: input.frequency === FinanceRecurrence.YEARLY ? input.month : null,
+      startDate: parseDateKey(input.startDate),
+      endDate: input.endDate ? parseDateKey(input.endDate) : null,
+      weekendShift: input.weekendShift,
+      note: input.note,
+    };
+  }
+
+  async create(userId: string, dto: CreateRecurringDto) {
+    const data = await this.checked(userId, {
+      type: dto.type as FinanceTxType,
+      name: dto.name,
+      amount: dto.amount,
+      estimated: dto.estimated ?? false,
+      accountId: dto.accountId,
+      toAccountId: dto.toAccountId ?? null,
+      categoryId: dto.categoryId ?? null,
+      frequency: dto.frequency as FinanceRecurrence,
+      intervalCount: dto.intervalCount ?? 1,
+      dayOfMonth: dto.dayOfMonth ?? null,
+      secondDay: dto.secondDay ?? null,
+      month: dto.month ?? null,
+      startDate: dto.startDate,
+      endDate: dto.endDate ?? null,
+      weekendShift: (dto.weekendShift ?? 'NONE') as FinanceWeekendShift,
+      note: clean(dto.note, 300) ?? null,
+    });
+    const row = await this.prisma.financeRecurring.create({
+      data: { ...data, userId },
+    });
+    return this.getOne(userId, row.id);
+  }
+
+  /**
+   * Cambia un fijo. Lo ya confirmado no cambia (son movimientos reales); lo que viene se proyecta con lo nuevo. El
+   * tipo no cambia: un ingreso que pasa a gasto es otro fijo.
+   */
+  async update(userId: string, id: string, dto: UpdateRecurringDto) {
+    const row = await this.assertRecurring(userId, id);
+    const pick = <T>(v: T | undefined, cur: T) => (v === undefined ? cur : v);
+    const data = await this.checked(
+      userId,
+      {
+        type: row.type,
+        name: dto.name ?? row.name,
+        amount: dto.amount ?? decimalToNumber(row.amount),
+        estimated: dto.estimated ?? row.estimated,
+        accountId: dto.accountId ?? row.accountId,
+        toAccountId: pick(dto.toAccountId, row.toAccountId),
+        categoryId: pick(dto.categoryId, row.categoryId),
+        frequency: (dto.frequency ?? row.frequency) as FinanceRecurrence,
+        intervalCount: dto.intervalCount ?? row.intervalCount,
+        dayOfMonth: pick(dto.dayOfMonth, row.dayOfMonth),
+        secondDay: pick(dto.secondDay, row.secondDay),
+        month: pick(dto.month, row.month),
+        startDate: dto.startDate ?? toDateKey(row.startDate),
+        endDate: pick(dto.endDate, row.endDate ? toDateKey(row.endDate) : null),
+        weekendShift: (dto.weekendShift ??
+          row.weekendShift) as FinanceWeekendShift,
+        note:
+          dto.note !== undefined ? (clean(dto.note, 300) ?? null) : row.note,
+      },
+      {
+        accountId: row.accountId,
+        toAccountId: row.toAccountId,
+        categoryId: row.categoryId,
+      },
+    );
+    await this.prisma.financeRecurring.update({ where: { id }, data });
+    return this.getOne(userId, id);
+  }
+
+  /** Pausar: ya no proyecta. Lo confirmado se queda en los movimientos. */
+  async archive(userId: string, id: string) {
+    await this.assertRecurring(userId, id);
+    await this.prisma.financeRecurring.update({
+      where: { id },
+      data: { archivedAt: new Date() },
+    });
+    return this.getOne(userId, id);
+  }
+
+  async restore(userId: string, id: string) {
+    const row = await this.assertRecurring(userId, id);
+    if (row.account.archivedAt)
+      throw new BadRequestException(
+        `La cuenta «${row.account.name}» está archivada: restáurala primero.`,
+      );
+    await this.prisma.financeRecurring.update({
+      where: { id },
+      data: { archivedAt: null },
+    });
+    return this.getOne(userId, id);
+  }
+
+  private assertDue(row: RecurringRow, dueDate: string) {
+    if (!runEngine(() => isOccurrenceDue(ruleOf(row), dueDate)))
+      throw new BadRequestException(
+        `El ${longDateEs(dueDate)} no le toca a «${row.name}».`,
+      );
+  }
+
+  /**
+   * Confirma una vez: crea el movimiento real. Si esa vez ya está confirmada (doble clic, reintento o dos pedidos a
+   * la vez), no crea otro: devuelve el que ya existe.
+   */
+  async confirm(userId: string, id: string, dto: ConfirmRecurringDto) {
+    const row = await this.assertRecurring(userId, id);
+    this.assertDue(row, dto.dueDate);
+    const dueDate = parseDateKey(dto.dueDate);
+    const existing = await this.prisma.financeRecurringOccurrence.findUnique({
+      where: { recurringId_dueDate: { recurringId: id, dueDate } },
+    });
+    if (existing?.status === FinanceOccurrenceStatus.CONFIRMED)
+      return {
+        alreadyConfirmed: true,
+        recurring: await this.getOne(userId, id),
+      };
+
+    const account = await this.accounts.assertActiveAccount(
+      userId,
+      row.accountId,
+    );
+    const toAccount = row.toAccountId
+      ? await this.accounts.assertActiveAccount(userId, row.toAccountId)
+      : null;
+    const amount = roundIn(
+      account.currency,
+      dto.amount ?? decimalToNumber(row.amount),
+    );
+    const fx = crossCurrency(account, toAccount, amount, dto.toAmount);
+    const date = dto.date ?? shiftWeekend(dto.dueDate, row.weekendShift);
+    // La categoría solo si sigue activa (una archivada no se usa en movimientos nuevos).
+    const categoryId =
+      row.category && row.type !== FinanceTxType.TRANSFER
+        ? ((
+            await this.prisma.financeCategory.findFirst({
+              where: { id: row.category.id, userId, archivedAt: null },
+              select: { id: true },
+            })
+          )?.id ?? null)
+        : null;
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        if (existing)
+          await tx.financeRecurringOccurrence.deleteMany({
+            where: { id: existing.id },
+          });
+        // Primero la vez: si otro pedido la confirmó al mismo tiempo, la llave única frena este y no queda doble.
+        const occurrence = await tx.financeRecurringOccurrence.create({
+          data: {
+            userId,
+            recurringId: id,
+            dueDate,
+            status: FinanceOccurrenceStatus.CONFIRMED,
+          },
+        });
+        const movement = await tx.financeTransaction.create({
+          data: {
+            userId,
+            type: row.type,
+            accountId: account.id,
+            toAccountId: toAccount?.id ?? null,
+            amount,
+            toAmount: fx.toAmount,
+            fxRate: fx.fxRate,
+            date: parseDateKey(date),
+            categoryId,
+            merchant: row.type === FinanceTxType.TRANSFER ? null : row.name,
+            note:
+              row.type === FinanceTxType.TRANSFER
+                ? (row.note ?? row.name)
+                : row.note,
+            source: FinanceTxSource.MANUAL,
+          },
+        });
+        await tx.financeRecurringOccurrence.update({
+          where: { id: occurrence.id },
+          data: { transactionId: movement.id },
+        });
+      });
+    } catch (e) {
+      if (
+        e instanceof Prisma.PrismaClientKnownRequestError &&
+        e.code === 'P2002'
+      )
+        return {
+          alreadyConfirmed: true,
+          recurring: await this.getOne(userId, id),
+        };
+      throw e;
+    }
+    return {
+      alreadyConfirmed: false,
+      recurring: await this.getOne(userId, id),
+    };
+  }
+
+  /** Saltar una vez (este mes no hubo): deja de salir como pendiente y no se proyecta. */
+  async skip(userId: string, id: string, dto: OccurrenceDto) {
+    const row = await this.assertRecurring(userId, id);
+    this.assertDue(row, dto.dueDate);
+    const dueDate = parseDateKey(dto.dueDate);
+    const existing = await this.prisma.financeRecurringOccurrence.findUnique({
+      where: { recurringId_dueDate: { recurringId: id, dueDate } },
+    });
+    if (existing?.status === FinanceOccurrenceStatus.CONFIRMED)
+      throw new BadRequestException(
+        'Esa vez ya está confirmada: deshaz la confirmación primero.',
+      );
+    if (!existing)
+      try {
+        await this.prisma.financeRecurringOccurrence.create({
+          data: {
+            userId,
+            recurringId: id,
+            dueDate,
+            status: FinanceOccurrenceStatus.SKIPPED,
+          },
+        });
+      } catch (e) {
+        if (!(
+          e instanceof Prisma.PrismaClientKnownRequestError &&
+          e.code === 'P2002'
+        ))
+          throw e;
+      }
+    return this.getOne(userId, id);
+  }
+
+  /** Deshacer: borra la confirmación y su movimiento (o el «saltar»); esa vez vuelve a quedar pendiente. */
+  async unconfirm(userId: string, id: string, dto: OccurrenceDto) {
+    await this.assertRecurring(userId, id);
+    const occurrence = await this.prisma.financeRecurringOccurrence.findUnique({
+      where: {
+        recurringId_dueDate: {
+          recurringId: id,
+          dueDate: parseDateKey(dto.dueDate),
+        },
+      },
+    });
+    if (occurrence) {
+      if (occurrence.transactionId)
+        // La vez se va con el movimiento (en cascada).
+        await this.prisma.financeTransaction.deleteMany({
+          where: { id: occurrence.transactionId, userId },
+        });
+      await this.prisma.financeRecurringOccurrence.deleteMany({
+        where: { id: occurrence.id },
+      });
+    }
+    return this.getOne(userId, id);
+  }
+
+  /** Los fijos activos con sus veces hechas (para el calendario y el presupuesto). */
+  async activeRows(userId: string) {
+    return this.prisma.financeRecurring.findMany({
+      where: { userId, archivedAt: null },
+      include: INCLUDE,
+    });
+  }
+}
+
+export type SerializedRecurring = ReturnType<
+  FernanceRecurringService['serialize']
+>;
+export type ActiveRecurring = Awaited<
+  ReturnType<FernanceRecurringService['activeRows']>
+>[number];
+export const isCard = (a: { kind: FinanceAccountKind }) =>
+  a.kind === FinanceAccountKind.CREDIT_CARD;

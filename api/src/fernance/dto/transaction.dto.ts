@@ -55,6 +55,11 @@ export class CreateTransactionDto {
   @IsMoney('El monto')
   amount!: number;
 
+  /** Transferencia entre monedas distintas: lo que llegó, en la moneda de la cuenta de llegada. */
+  @IsOptional()
+  @IsMoney('Lo que llegó')
+  toAmount?: number;
+
   @IsDateKey()
   date!: string;
 
@@ -109,6 +114,11 @@ export class UpdateTransactionDto {
   @IsOptional()
   @IsBalance('El monto')
   amount?: number;
+
+  /** Transferencia entre monedas distintas: lo que llegó. */
+  @IsOptional()
+  @IsMoney('Lo que llegó')
+  toAmount?: number;
 
   @IsOptional()
   @IsDateKey()
