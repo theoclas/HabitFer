@@ -20,6 +20,8 @@ import { categoryLabel, categoryTree, dayHeading, firstReconciled, groupByDay } 
 import { MOVEMENT_TYPE_LABELS, type CategoryKind, type MovementItem, type MovementType, type MovementsResponse } from "../types";
 
 const BASE = "/app/fernance";
+/** Filtro especial: los pagos a créditos que llevaron intereses, seguros o cargos (lo que te cuestan tus deudas). */
+const CREDIT_COSTS = "credit-costs";
 const TYPES: MovementType[] = ["EXPENSE", "INCOME", "TRANSFER", "INSTALLMENT", "ADJUSTMENT"];
 
 function readType(value: string | null): MovementType | "" {
@@ -164,14 +166,17 @@ export function MovementsPage() {
           value={categoryId ?? undefined}
           onChange={(v: string | undefined) => setCategoryId(v ?? null)}
           optionFilterProp="label"
-          options={(["EXPENSE", "INCOME"] as CategoryKind[]).map((k) => ({
-            label: k === "EXPENSE" ? "Gastos" : "Ingresos",
-            title: k,
-            options: categoryTree(categories, k).flatMap(({ parent, children }) => [
-              { value: parent.id, label: `${parent.icon ?? ""} ${parent.name}`.trim() },
-              ...children.map((c) => ({ value: c.id, label: `    ${c.icon ?? ""} ${categoryLabel(categories, c.id)}` })),
-            ]),
-          }))}
+          options={[
+            ...(["EXPENSE", "INCOME"] as CategoryKind[]).map((k) => ({
+              label: k === "EXPENSE" ? "Gastos" : "Ingresos",
+              title: k,
+              options: categoryTree(categories, k).flatMap(({ parent, children }) => [
+                { value: parent.id, label: `${parent.icon ?? ""} ${parent.name}`.trim() },
+                ...children.map((c) => ({ value: c.id, label: `    ${c.icon ?? ""} ${categoryLabel(categories, c.id)}` })),
+              ]),
+            })),
+            { label: "Créditos", title: "CREDIT", options: [{ value: CREDIT_COSTS, label: "💸 Intereses y cargos de tus créditos" }] },
+          ]}
         />
       </label>
       <div className="ff-field ff-field--row">
@@ -272,6 +277,11 @@ export function MovementsPage() {
           {data.totals.adjustments !== 0 && (
             <span>
               Ajustes <b>{formatMoneyInSigned(data.totals.adjustments, cur)}</b>
+            </span>
+          )}
+          {categoryId === CREDIT_COSTS && (
+            <span className="ff-totals__net">
+              Te costaron tus deudas <Money value={data.totals.creditCost ?? 0} tone="out" currency={cur} />
             </span>
           )}
           {(data.totals.creditPrincipal ?? 0) + (data.totals.creditCost ?? 0) > 0 && (

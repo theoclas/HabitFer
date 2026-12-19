@@ -10,11 +10,12 @@ import { ScopeSelector } from "../components/ScopeSelector";
 import { CreditStatusChip, EmptyState, longDate } from "../components/bits";
 import { CreditWizard } from "../components/credit/CreditWizard";
 import { DebtFreePath } from "../components/credit/DebtFreePath";
+import { PayMoreSlider } from "../components/forecast/PayMoreSlider";
 import { FfHelp } from "../components/FfHelp";
 import { Money } from "../components/Money";
 import { useFinanceContext } from "../context/FinanceContext";
 import { CREDIT_KIND_ICONS, capitalProgressSince, creditTags } from "../credit-form";
-import { dueLabel, formatMoney, fullDate, monthYear } from "../money";
+import { dueLabel, formatMoney, formatMoneyIn, fullDate, monthYear } from "../money";
 import type { Credit, CreditsOverview } from "../types";
 
 const BASE = "/app/fernance";
@@ -70,18 +71,18 @@ function CreditCard({ credit, today, onOpen }: { credit: Credit; today: string; 
             </>
           ) : (
             <>
-              {credit.paidCount} de {count} cuotas · pagado <b>{formatMoney(credit.paidTotal)}</b>
+              {credit.paidCount} de {count} cuotas · pagado <b>{formatMoneyIn(credit.paidTotal, credit.currency)}</b>
             </>
           )}
         </span>
         <span>
-          Falta <b>{formatMoney(credit.pendingTotal)}</b>
+          Falta <b>{formatMoneyIn(credit.pendingTotal, credit.currency)}</b>
         </span>
       </span>
       {credit.mode === "FINANCIAL" && credit.principalOutstanding !== null && (
         <span className="ff-credit__nums">
           <span>
-            Capital pendiente <b>{formatMoney(credit.principalOutstanding)}</b>
+            Capital pendiente <b>{formatMoneyIn(credit.principalOutstanding, credit.currency)}</b>
           </span>
           {credit.terms?.rateLabels && <span>{credit.terms.rateLabels.ea}</span>}
         </span>
@@ -89,8 +90,8 @@ function CreditCard({ credit, today, onOpen }: { credit: Credit; today: string; 
       {credit.status === "ACTIVE" && next && (
         <p className={`ff-credit__next${late ? " is-late" : ""}`}>
           {late
-            ? `${credit.overdueCount > 1 ? `${credit.overdueCount} cuotas vencidas` : "Cuota vencida"}: ${formatMoney(credit.overdueTotal)} · ${dueLabel(next.dueDate, today)}`
-            : `Próxima: ${longDate(next.dueDate, today)} · ${formatMoney(next.amount)} · ${dueLabel(next.dueDate, today)}`}
+            ? `${credit.overdueCount > 1 ? `${credit.overdueCount} cuotas vencidas` : "Cuota vencida"}: ${formatMoneyIn(credit.overdueTotal, credit.currency)} · ${dueLabel(next.dueDate, today)}`
+            : `Próxima: ${longDate(next.dueDate, today)} · ${formatMoneyIn(next.amount, credit.currency)} · ${dueLabel(next.dueDate, today)}`}
         </p>
       )}
       {credit.status === "PAID_OFF" && <p className="ff-credit__next">Pagado del todo. ¡Bien!</p>}
@@ -113,7 +114,8 @@ function CreditKpis({ o, today }: { o: CreditsOverview; today: string }) {
             </>
           ) : (
             "Cuotas por pagar"
-          )}</span>
+          )}
+          {o.converted ? " · lo de otra moneda, en pesos con la tasa (estimado)" : ""}</span>
       </div>
       <div className="ff-tile">
         <span className="ff-tile__label ff-help-label">
@@ -140,7 +142,7 @@ function CreditKpis({ o, today }: { o: CreditsOverview; today: string }) {
       </div>
       <div className={`ff-tile${o.overdue.count ? " ff-tile--late" : ""}`}>
         <span className="ff-tile__label">{o.overdue.count ? "Vencido" : "Próximo vencimiento"}</span>
-        <span className="ff-tile__value">{o.overdue.count ? formatMoney(o.overdue.total) : next ? formatMoney(next.amount) : "—"}</span>
+        <span className="ff-tile__value">{o.overdue.count ? formatMoney(o.overdue.total) : next ? formatMoneyIn(next.amount, next.currency) : "—"}</span>
         <span className="ff-tile__sub">
           {o.overdue.count
             ? `${o.overdue.count === 1 ? "1 cuota vencida" : `${o.overdue.count} cuotas vencidas`}`
@@ -237,6 +239,7 @@ export function CreditsPage() {
       {overview && overview.counts.active + overview.counts.finished > 0 && (
         <section className="ff-credits-top" aria-label="Todos tus créditos">
           <DebtFreePath overview={overview} />
+          {overview.counts.active > 0 && <PayMoreSlider />}
           <CreditKpis o={overview} today={today} />
           {scoped && <p className="ff-hint">Estas cifras son de todos tus créditos; la lista de abajo, de lo que escogiste.</p>}
         </section>

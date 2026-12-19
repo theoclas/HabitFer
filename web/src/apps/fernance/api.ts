@@ -63,6 +63,22 @@ import type {
   RedeferPayload,
   RedeferPreview,
   SavePlanPayload,
+  Capacity,
+  CapacityPayload,
+  DebtPath,
+  Goal,
+  GoalPayload,
+  GoalsResponse,
+  Health,
+  PlanningSettings,
+  Projection,
+  ProjectionQuery,
+  Scenario,
+  ScenarioComparison,
+  ScenarioPayload,
+  SettingsPayload,
+  StrategiesPayload,
+  StrategiesResponse,
 } from "./types";
 
 /** Lo que se mira: una cuenta, un libro o todo. */
@@ -539,4 +555,107 @@ export async function fetchBudget(params: { month?: string; book?: FinanceAccoun
 export async function fetchCalendar(params: { from?: string; to?: string; book?: FinanceAccountType; accountId?: string } = {}) {
   const { data } = await api.get<Cashflow>("/fernance/calendar", { params });
   return data;
+}
+
+/* ---------- Fase 4: planear ---------- */
+
+/** La proyección de la plata (nunca toca el saldo real). */
+export async function fetchProjection(query: ProjectionQuery) {
+  const { months, ...rest } = query;
+  const { data } = await api.get<Projection>("/fernance/forecast/projection", {
+    params: { ...rest, ...(months ? { months: String(months) } : {}) },
+  });
+  return data;
+}
+
+export async function fetchHealth() {
+  const { data } = await api.get<Health>("/fernance/forecast/health");
+  return data;
+}
+
+export async function fetchPlanningSettings() {
+  const { data } = await api.get<PlanningSettings>("/fernance/forecast/settings");
+  return data;
+}
+
+export async function savePlanningSettings(payload: SettingsPayload) {
+  const { data } = await api.put<PlanningSettings>("/fernance/forecast/settings", payload);
+  return data;
+}
+
+/** Capacidad de endeudamiento con lo que quieras cambiar (no guarda nada). */
+export async function computeCapacity(payload: CapacityPayload, signal?: AbortSignal) {
+  const { data } = await api.post<Capacity>("/fernance/forecast/capacity", payload, { signal });
+  return data;
+}
+
+/** Las estrategias de pago con el mismo presupuesto (no guarda nada). */
+export async function compareStrategies(payload: StrategiesPayload, signal?: AbortSignal) {
+  const { data } = await api.post<StrategiesResponse>("/fernance/forecast/strategies", payload, { signal });
+  return data;
+}
+
+/** «Tu camino sin deudas»: los puntos del deslizador, ya calculados. */
+export async function fetchDebtPath() {
+  const { data } = await api.get<DebtPath>("/fernance/forecast/path");
+  return data;
+}
+
+export async function fetchScenarios() {
+  const { data } = await api.get<Scenario[]>("/fernance/scenarios");
+  return data;
+}
+
+/** Un escenario sin guardarlo: antes y después. */
+export async function previewScenario(payload: ScenarioPayload, signal?: AbortSignal) {
+  const { data } = await api.post<ScenarioComparison>("/fernance/scenarios/preview", payload, { signal });
+  return data;
+}
+
+export async function previewSavedScenario(id: string, signal?: AbortSignal) {
+  const { data } = await api.post<ScenarioComparison>("/fernance/scenarios/" + id + "/preview", {}, { signal });
+  return data;
+}
+
+export async function createScenario(payload: ScenarioPayload) {
+  const { data } = await api.post<Scenario>("/fernance/scenarios", payload);
+  return data;
+}
+
+export async function updateScenario(id: string, payload: ScenarioPayload) {
+  const { data } = await api.put<Scenario>("/fernance/scenarios/" + id, payload);
+  return data;
+}
+
+export async function deleteScenario(id: string) {
+  await api.delete("/fernance/scenarios/" + id);
+}
+
+export async function fetchGoals() {
+  const { data } = await api.get<GoalsResponse>("/fernance/goals");
+  return data;
+}
+
+export async function createGoal(payload: GoalPayload) {
+  const { data } = await api.post<Goal>("/fernance/goals", payload);
+  return data;
+}
+
+export async function updateGoal(id: string, payload: GoalPayload) {
+  const { data } = await api.patch<Goal>("/fernance/goals/" + id, payload);
+  return data;
+}
+
+export async function archiveGoal(id: string) {
+  const { data } = await api.post<Goal>("/fernance/goals/" + id + "/archive");
+  return data;
+}
+
+export async function restoreGoal(id: string) {
+  const { data } = await api.post<Goal>("/fernance/goals/" + id + "/restore");
+  return data;
+}
+
+export async function deleteGoal(id: string) {
+  await api.delete("/fernance/goals/" + id);
 }

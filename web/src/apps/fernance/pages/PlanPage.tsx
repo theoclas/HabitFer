@@ -4,6 +4,12 @@ import { useSearchParams } from "react-router-dom";
 import { todayKey } from "../../../utils/dates";
 import { apiErrorMessage } from "../../habitfer/format";
 import { fetchRecurring } from "../api";
+import { GoalsView } from "../components/forecast/GoalsView";
+import { HealthView } from "../components/forecast/HealthView";
+import { PayMoreSlider } from "../components/forecast/PayMoreSlider";
+import { ProjectionView } from "../components/forecast/ProjectionView";
+import { ScenariosView } from "../components/forecast/ScenariosView";
+import { StrategiesCard } from "../components/forecast/StrategiesCard";
 import { BudgetCard } from "../components/plan/BudgetCard";
 import { CashCalendar } from "../components/plan/CashCalendar";
 import { ConfirmOccurrenceModal, type ConfirmTarget } from "../components/plan/ConfirmOccurrenceModal";
@@ -14,17 +20,29 @@ import { ScopeSelector } from "../components/ScopeSelector";
 import { useFinanceContext } from "../context/FinanceContext";
 import type { Recurring } from "../types";
 
-type Tab = "calendario" | "fijos" | "planes";
-const TABS: Tab[] = ["calendario", "fijos", "planes"];
+type Tab = "calendario" | "proyeccion" | "fijos" | "planes" | "simular" | "salud" | "metas";
+const TABS: { value: Tab; label: string }[] = [
+  { value: "calendario", label: "Calendario" },
+  { value: "proyeccion", label: "Proyección" },
+  { value: "fijos", label: "Fijos y tu mes" },
+  { value: "planes", label: "Deudas" },
+  { value: "simular", label: "Simular" },
+  { value: "salud", label: "Salud" },
+  { value: "metas", label: "Metas" },
+];
+const isTab = (v: string | null): v is Tab => TABS.some((t) => t.value === v);
 
 /**
- * Planear: el calendario de la plata (lo real y lo proyectado), tus fijos con lo que te queda cada mes, y tus planes
- * para salir de deudas. Nada de esto mueve plata: lo proyectado se vuelve real solo cuando lo confirmas.
+ * Planear: el calendario de la plata (lo real y lo proyectado), la proyección a meses, tus fijos con lo que te queda cada
+ * mes, tus deudas (planes y estrategias), escenarios para simular, tu salud financiera y tus metas. Nada de esto mueve
+ * plata: lo proyectado se vuelve real solo cuando lo confirmas.
  */
 export function PlanPage() {
   const { scopeParams, dataVersion, bumpData } = useFinanceContext();
   const [params, setParams] = useSearchParams();
-  const tab: Tab = TABS.includes(params.get("tab") as Tab) ? (params.get("tab") as Tab) : "calendario";
+  const rawTab = params.get("tab");
+  const tab: Tab = isTab(rawTab) ? rawTab : "calendario";
+  const scenarioId = params.get("escenario");
   const today = todayKey();
   const [month, setMonth] = useState(() => today.slice(0, 7));
   const [items, setItems] = useState<Recurring[] | null>(null);
@@ -60,12 +78,14 @@ export function PlanPage() {
     if (showArchived) void loadArchived();
   }, [showArchived, loadArchived, dataVersion]);
 
-  const setTab = (t: Tab) =>
+  const setTab = (t: Tab, escenario: string | null = null) =>
     setParams(
       (p) => {
         const next = new URLSearchParams(p);
         if (t === "calendario") next.delete("tab");
         else next.set("tab", t);
+        if (escenario) next.set("escenario", escenario);
+        else next.delete("escenario");
         return next;
       },
       { replace: true },
@@ -89,20 +109,13 @@ export function PlanPage() {
         <ScopeSelector />
       </div>
 
-      <Segmented
-        aria-label="Secciones de Planear"
-        className="ff-tabs"
-        block
-        value={tab}
-        onChange={(v) => setTab(v as Tab)}
-        options={[
-          { value: "calendario", label: "Calendario" },
-          { value: "fijos", label: "Fijos y tu mes" },
-          { value: "planes", label: "Salir de deudas" },
-        ]}
-      />
+      <div className="ff-tabscroll">
+        <Segmented aria-label="Secciones de Planear" className="ff-tabs ff-tabs--scroll" value={tab} onChange={(v) => setTab(v as Tab)} options={TABS} />
+      </div>
 
       {tab === "calendario" && <CashCalendar recurrings={items} onConfirm={setConfirm} />}
+
+      {tab === "proyeccion" && <ProjectionView scenarioId={scenarioId} onScenario={(id) => setTab("proyeccion", id)} />}
 
       {tab === "fijos" && (
         <div className="ff-plan-grid">
@@ -123,7 +136,19 @@ export function PlanPage() {
         </div>
       )}
 
-      {tab === "planes" && <PlansList />}
+      {tab === "planes" && (
+        <div className="ff-stack">
+          <PlansList />
+          <PayMoreSlider inPlanner />
+          <StrategiesCard />
+        </div>
+      )}
+
+      {tab === "simular" && <ScenariosView onOpenProjection={(id) => setTab("proyeccion", id)} />}
+
+      {tab === "salud" && <HealthView />}
+
+      {tab === "metas" && <GoalsView />}
 
       <RecurringFormModal
         open={form.open}

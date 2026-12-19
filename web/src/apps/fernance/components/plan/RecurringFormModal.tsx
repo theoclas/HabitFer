@@ -30,6 +30,7 @@ type Draft = {
   endDate: string | null;
   weekendShift: WeekendShift;
   note: string;
+  family: boolean;
 };
 
 function initial(r: Recurring | null, defaults: { type?: RecurringType; accountId?: string | null }): Draft {
@@ -50,6 +51,7 @@ function initial(r: Recurring | null, defaults: { type?: RecurringType; accountI
       endDate: r.endDate,
       weekendShift: r.weekendShift,
       note: r.note ?? "",
+      family: r.family,
     };
   const today = todayKey();
   return {
@@ -68,6 +70,7 @@ function initial(r: Recurring | null, defaults: { type?: RecurringType; accountI
     endDate: null,
     weekendShift: "NONE",
     note: "",
+    family: false,
   };
 }
 
@@ -136,6 +139,8 @@ export function RecurringFormModal({ open, recurring = null, defaults = {}, onCl
       endDate: d.frequency === "ONCE" ? null : d.endDate,
       weekendShift: d.weekendShift,
       note: d.note.trim(),
+      // Un ingreso no es una responsabilidad familiar.
+      family: d.type === "INCOME" ? false : d.family,
     };
     try {
       const r = recurring ? await updateRecurring(recurring.id, payload) : await createRecurring(payload);
@@ -192,6 +197,11 @@ export function RecurringFormModal({ open, recurring = null, defaults = {}, onCl
         <Checkbox checked={d.estimated} onChange={(e) => set({ estimated: e.target.checked })}>
           El valor cambia cada vez (es un estimado: al confirmar escribes el real)
         </Checkbox>
+        {d.type !== "INCOME" && (
+          <Checkbox checked={d.family} onChange={(e) => set({ family: e.target.checked })}>
+            Es una responsabilidad familiar (lo que das para tu familia: en Salud y en la proyección va aparte)
+          </Checkbox>
+        )}
         <div className="ff-field">
           <span className="ff-field__label">{d.type === "INCOME" ? "Entra a" : "Sale de"}</span>
           <AccountChips label="Cuenta" value={d.accountId} onChange={(id) => set({ accountId: id, ...(d.toAccountId === id ? { toAccountId: null } : {}) })} />

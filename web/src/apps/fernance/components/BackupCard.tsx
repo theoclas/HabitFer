@@ -47,6 +47,9 @@ export function BackupCard({ onImported }: { onImported: () => void }) {
           [r.recurrings ?? 0, "fijos"],
           [r.recurringOccurrences ?? 0, "confirmaciones de fijos"],
           [r.paymentPlans ?? 0, "planes de pago"],
+          [r.planningSettings ?? 0, "ajustes de planear"],
+          [r.scenarios ?? 0, "escenarios"],
+          [r.goals ?? 0, "metas"],
         ] as const
       )
         .filter(([n]) => n > 0)

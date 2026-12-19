@@ -1034,6 +1034,10 @@ dl.ff-kv { margin: 0; }
 .ff-compare__table td { color: var(--ff-ink); }
 .ff-compare__table tr.is-strong td { font-weight: 700; color: var(--ff-esmeralda); }
 .ff-compare__table--3 { min-width: 540px; }
+/* Las cifras no se parten; la fecha de «Lo más bajo» va debajo, en pequeño. */
+.ff-scencmp .ff-compare__table--3 td { white-space: nowrap; }
+.ff-scencmp .ff-compare__table--3 th[scope="row"] { min-width: 8.5em; }
+.ff-compare__sub { display: block; font-size: 0.78rem; font-weight: 400; color: var(--ff-muted); }
 .ff-compare__swipe { display: none; }
 @media (max-width: 600px) { .ff-compare__swipe { display: block; margin: 0; } }
 .ff-compare__notes { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 0.86rem; color: var(--ff-body); }
@@ -1434,3 +1438,149 @@ dl.ff-kv { margin: 0; }
 @media (min-width: 1024px) and (max-width: 1099px) {
   .ff-dash__side { top: 120px; }
 }
+
+/* ---------- Fase 4: planear (proyección, salud, estrategias, escenarios y metas) ---------- */
+/* Una columna que nunca crece por una tabla ancha: la tabla se desliza dentro de su tarjeta. */
+.ff-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; min-width: 0; }
+
+/* Las siete secciones de Planear: en una fila que se desliza si no caben (nunca se parten las palabras). */
+.ff-tabscroll { max-width: 100%; overflow-x: auto; scrollbar-width: thin; padding-bottom: 2px; }
+.ff-tabs--scroll { max-width: none; }
+.ff-tabscroll .ff-tabs--scroll .ant-segmented-item-label { white-space: nowrap; overflow: visible; text-overflow: clip; }
+@media (max-width: 560px) {
+  .ff-tabscroll .ff-tabs--scroll .ant-segmented-item-label { font-size: 0.84rem; padding: 0 10px; }
+}
+
+/* Proyección */
+/* Las seis cifras de arriba: tres por fila (dos en la tableta, una en el teléfono); una cifra nunca se parte. */
+.ff-sums--money { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ff-sums--money dd { overflow-wrap: normal; white-space: nowrap; }
+.ff-sums--money dd small { white-space: normal; }
+@media (max-width: 900px) { .ff-sums--money { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .ff-sums--money { grid-template-columns: minmax(0, 1fr); } }
+.ff-projbar { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px 12px; align-items: end; min-width: 0; }
+.ff-projbar .ant-select,
+.ff-projbar .ant-picker { width: 100%; }
+.ff-varline { display: grid; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--ff-sunk); min-width: 0; }
+.ff-varline .ff-hint { margin: 0; }
+.ff-varline__edit { display: grid; gap: 8px; max-width: 420px; }
+.ff-projtable { overflow-x: auto; min-width: 0; border: 1px solid var(--ff-line); border-radius: 14px; }
+.ff-projtable:focus-visible { outline: 2px solid var(--ff-oro-fill); outline-offset: 2px; }
+.ff-projtable .ff-compare__table { width: max-content; min-width: 100%; }
+.ff-projtable .ff-compare__table td,
+.ff-projtable .ff-compare__table thead th { white-space: nowrap; }
+.ff-projtable .ff-compare__table tr:last-child > * { border-bottom: 0; }
+.ff-projtable__corner { position: sticky; left: 0; z-index: 1; background: var(--ff-surface); text-align: left !important; }
+.ff-projtable__red { display: block; font-size: 0.72rem; font-weight: 600; color: var(--ff-cobre); }
+.ff-projcards { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; min-width: 0; }
+.ff-projcards .ff-amort__card > summary { grid-template-columns: minmax(0, 1fr) auto; }
+.ff-projcards .ff-amort__card > summary > b { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--ff-ink); text-align: right; }
+.ff-projcards .ff-amort__card > summary > b.ff-amount--out { color: var(--ff-cobre); }
+.ff-projcards .ff-amort__card > summary .ff-chip { grid-column: 1 / -1; }
+.ff-projcard__title { font-weight: 700; color: var(--ff-ink); min-width: 0; overflow-wrap: anywhere; }
+.ff-projcard__title small { font-weight: 600; color: var(--ff-muted); }
+.ff-projcard__top { list-style: none; margin: 0; padding: 0 12px 12px; display: grid; gap: 4px; font-size: 0.82rem; color: var(--ff-body); }
+.ff-projcard__top li { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+.ff-projcard__top li > span { min-width: 0; overflow-wrap: anywhere; }
+.ff-projcard__top b { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--ff-ink); }
+.ff-projcard__top b.ff-amount--in { color: var(--ff-esmeralda); }
+
+/* Salud financiera */
+/* Salud en el teléfono: una cifra por renglón, para que los valores grandes no se partan. */
+@media (max-width: 560px) { .ff-tiles--stack { grid-template-columns: minmax(0, 1fr); } }
+.ff-health { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; min-width: 0; }
+.ff-tile__value--date { font-size: 1rem; overflow-wrap: normal; }
+.ff-ranges { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.ff-ranges__list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 0.84rem; color: var(--ff-body); }
+.ff-ranges__list li { display: inline-flex; align-items: center; gap: 6px; }
+.ff-budget__lines li.ff-budget__total { border-top: 2px solid var(--ff-line); border-bottom: 0; font-weight: 700; color: var(--ff-ink); }
+.ff-loadbars { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; min-width: 0; }
+/* Columnas fijas: las barras de todos los meses arrancan y miden igual, así las rayas de los rangos quedan alineadas. */
+.ff-loadbars li { display: grid; grid-template-columns: 8.6em minmax(0, 1fr) 9.2em; gap: 10px; align-items: center; font-size: 0.82rem; }
+.ff-loadbars__month { color: var(--ff-muted); font-weight: 600; white-space: nowrap; }
+.ff-loadbars__bar { position: relative; height: 10px; border-radius: 99px; background: var(--ff-sunk); }
+.ff-loadbars__bar > i { display: block; height: 100%; border-radius: inherit; background: var(--ff-faint); }
+.ff-loadbars__bar > i.is-ok { background: var(--ff-esmeralda); }
+.ff-loadbars__bar > i.is-gold { background: var(--ff-oro-fill); }
+.ff-loadbars__bar > i.is-late { background: var(--ff-cobre); }
+.ff-loadbars__mark { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--ff-surface); box-shadow: 0 0 0 1px var(--ff-faint); }
+.ff-loadbars__value { font-variant-numeric: tabular-nums; color: var(--ff-ink); white-space: nowrap; text-align: right; }
+@media (max-width: 420px) {
+  .ff-loadbars li { grid-template-columns: 8.6em minmax(0, 1fr); }
+  .ff-loadbars__value { grid-column: 2; text-align: left; color: var(--ff-body); }
+}
+.ff-cardsuse { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; min-width: 0; }
+.ff-cardsuse > li { display: grid; gap: 6px; min-width: 0; }
+.ff-cardsuse__top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; font-weight: 600; }
+.ff-cardsuse__top a { min-width: 0; overflow-wrap: anywhere; }
+
+/* Capacidad de endeudamiento */
+.ff-capacity { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
+.ff-capacity__hero { display: grid; justify-items: start; gap: 4px; padding: 12px 14px; border-radius: 14px; background: var(--ff-esmeralda-soft); }
+.ff-capacity__hero .ff-solve__big { margin: 0; }
+.ff-capacity__form { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 12px; padding-top: 10px; align-items: end; }
+.ff-capacity__form > .ff-actions,
+.ff-capacity__form > .ff-hint,
+.ff-capacity__loan { grid-column: 1 / -1; }
+.ff-capacity__loan { display: grid; gap: 6px; }
+
+/* ¿Qué pasa si pagas más? */
+.ff-paymore__slider { padding: 0 10px; }
+.ff-paymore__slider .ant-slider-mark-text { white-space: nowrap; }
+.ff-paymore__out { display: grid; gap: 8px; }
+.ff-paymore__lead { margin: 0; font-size: 1rem; line-height: 1.45; color: var(--ff-ink); }
+.ff-path--light { margin: 0; }
+.ff-path--light > div { background: var(--ff-sunk); border-color: transparent; }
+.ff-path--light dt { color: var(--ff-muted); }
+.ff-path--light dd { color: var(--ff-ink); }
+.ff-path--light dd small { font: 600 0.8rem/1.3 var(--ff-text); color: var(--ff-muted); }
+
+/* Estrategias */
+.ff-strat__inputs { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 18px; }
+.ff-strat__inputs .ff-plan__field { flex: 0 1 260px; }
+/* En el teléfono el texto del interruptor se parte en renglones en vez de empujar la tarjeta. */
+.ff-strat__inputs .ff-field--switch { flex: 1 1 260px; min-width: 0; }
+.ff-compare__table--strat { min-width: 760px; }
+.ff-compare__table--strat th[scope="row"] { min-width: 8.5em; }
+.ff-compare__table--strat td { white-space: nowrap; }
+.ff-compare__table--strat thead th { white-space: normal; vertical-align: bottom; }
+.ff-compare__table--strat thead th .ff-chip { display: flex; width: fit-content; margin: 4px 0 0 auto; }
+.ff-compare__table--strat .is-picked { background: var(--ff-oro-soft); }
+.ff-compare__table--strat thead th.is-picked { color: var(--ff-ink); }
+.ff-strat__detail { display: grid; gap: 10px; padding: 12px 14px; border: 1px solid var(--ff-line); border-radius: 14px; min-width: 0; }
+.ff-strat__detail .ff-hint { margin: 0; }
+.ff-strat__seq { margin: 0; font-size: 0.88rem; color: var(--ff-body); overflow-wrap: anywhere; }
+.ff-strat__order { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; counter-reset: ff-order; }
+.ff-strat__order li { counter-increment: ff-order; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 6px 10px; border-radius: 10px; background: var(--ff-sunk); font-size: 0.9rem; color: var(--ff-ink); }
+.ff-strat__order li::before { content: counter(ff-order); display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 99px; background: var(--ff-oro-soft); color: var(--ff-oro); font-weight: 700; font-size: 0.76rem; }
+.ff-strat__order li > span:first-of-type { min-width: 0; overflow-wrap: anywhere; }
+.ff-strat__weights { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 4px 18px; }
+.ff-strat__debts { list-style: none; margin: 8px 0 0; padding: 0; display: grid; min-width: 0; }
+.ff-strat__debts li { display: grid; gap: 2px; padding: 7px 0; border-bottom: 1px solid var(--ff-line); font-size: 0.88rem; color: var(--ff-ink); overflow-wrap: anywhere; }
+.ff-strat__debts li:last-child { border-bottom: 0; }
+
+/* Escenarios */
+.ff-scen { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; min-width: 0; }
+.ff-scen__list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; }
+.ff-scen__item { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 12px; border: 1px solid var(--ff-line); border-radius: 14px; background: var(--ff-surface); min-width: 0; }
+.ff-scen__item.is-open { border-color: var(--ff-oro-fill); }
+.ff-scen__head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.ff-scen__head .ff-row__main { flex: 1 1 240px; }
+.ff-scen__head .ff-row__title { white-space: normal; overflow-wrap: anywhere; }
+.ff-scen__head .ff-actions { flex-wrap: wrap; }
+.ff-scen__strategy { display: grid; gap: 10px; }
+.ff-scen__preview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding-top: 14px; border-top: 1px solid var(--ff-line); min-width: 0; }
+.ff-scencmp { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
+
+/* Metas */
+.ff-goals { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; min-width: 0; }
+.ff-goals__list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 12px; min-width: 0; }
+.ff-goal { display: grid; gap: 8px; align-content: start; padding: 14px; border: 1px solid var(--ff-line); border-radius: 16px; background: var(--ff-surface); min-width: 0; }
+.ff-goal.is-archived { border-style: dashed; background: transparent; }
+.ff-goal__top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.ff-goal__name { font: 700 1rem/1.3 var(--ff-display); color: var(--ff-ink); min-width: 0; overflow-wrap: anywhere; }
+.ff-goal__nums { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 0.84rem; color: var(--ff-body); }
+.ff-goal__nums > span { min-width: 0; overflow-wrap: anywhere; }
+.ff-goal__nums b { font-variant-numeric: tabular-nums; color: var(--ff-ink); white-space: nowrap; }
+.ff-goal__facts { margin: 0; padding-left: 18px; display: grid; gap: 3px; font-size: 0.84rem; color: var(--ff-body); }
+.ff-goal__warn { color: var(--ff-cobre); font-weight: 600; }

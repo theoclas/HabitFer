@@ -21,7 +21,7 @@ import { PlanEditor } from "../components/plan/PlanEditor";
 import { ReplanModal } from "../components/ReplanModal";
 import { useFinanceContext } from "../context/FinanceContext";
 import { CREDIT_KIND_ICONS, capitalProgressSince, creditTags } from "../credit-form";
-import { dueLabel, formatMoney, shortDate } from "../money";
+import { dueLabel, formatMoneyIn, shortDate } from "../money";
 import type { Credit, CreditInstallment, CreditScheduleResponse } from "../types";
 
 const BASE = "/app/fernance";
@@ -194,6 +194,8 @@ export function CreditDetailPage() {
   const openFinancial = changeable ? () => setFinancialOpen(true) : null;
   // En un crédito con tasa se paga con «Registrar pago»: el botón va en la cuota más vieja por pagar.
   const firstPendingId = credit.installments.find((i) => i.status === "PENDING")?.id ?? null;
+  // Las cifras del crédito van en su moneda (USD 1.250,00); en pesos se ven como siempre.
+  const fmc = (v: string | number | null | undefined) => formatMoneyIn(v, credit.currency);
 
   const toggleCancel = () => {
     if (cancelled) {
@@ -232,7 +234,7 @@ export function CreditDetailPage() {
   const removeInstallment = (inst: CreditInstallment, k: number) => {
     modal.confirm({
       title: `¿Borrar la cuota ${k} de ${count}?`,
-      content: `Vence el ${longDate(inst.dueDate)} por ${formatMoney(inst.amount)}. El total del crédito baja en ese valor.`,
+      content: `Vence el ${longDate(inst.dueDate)} por ${fmc(inst.amount)}. El total del crédito baja en ese valor.`,
       okText: "Borrar cuota",
       okType: "danger",
       cancelText: "Volver",
@@ -295,11 +297,11 @@ export function CreditDetailPage() {
                 <span className="ff-help-label">
                   Capital pendiente <FfHelp term="capital" />
                 </span>
-                <b>{credit.principalOutstanding !== null ? formatMoney(credit.principalOutstanding) : "—"}</b>
+                <b>{credit.principalOutstanding !== null ? fmc(credit.principalOutstanding) : "—"}</b>
               </div>
               <div>
                 <span>Falta con intereses</span>
-                <b>{formatMoney(credit.pendingTotal)}</b>
+                <b>{fmc(credit.pendingTotal)}</b>
               </div>
               <div>
                 <span>Tasa</span>
@@ -310,15 +312,15 @@ export function CreditDetailPage() {
             <>
               <div>
                 <span>Total</span>
-                <b>{formatMoney(credit.totalAmount)}</b>
+                <b>{fmc(credit.totalAmount)}</b>
               </div>
               <div>
                 <span>Pagado</span>
-                <b>{formatMoney(credit.paidTotal)}</b>
+                <b>{fmc(credit.paidTotal)}</b>
               </div>
               <div>
                 <span>Falta</span>
-                <b>{formatMoney(credit.pendingTotal)}</b>
+                <b>{fmc(credit.pendingTotal)}</b>
               </div>
             </>
           )}
@@ -332,7 +334,7 @@ export function CreditDetailPage() {
         </span>
         <p className="ff-hint">
           {capitalText ? `${capitalText} · ` : ""}
-          {credit.paidCount} de {count} cuotas pagadas{credit.overdueCount ? ` · ${credit.overdueCount} vencidas por ${formatMoney(credit.overdueTotal)}` : ""}.
+          {credit.paidCount} de {count} cuotas pagadas{credit.overdueCount ? ` · ${credit.overdueCount} vencidas por ${fmc(credit.overdueTotal)}` : ""}.
         </p>
 
         {!financial && changeable && (
@@ -396,14 +398,14 @@ export function CreditDetailPage() {
                   </span>
                   <span className="ff-inst__main">
                     <span className="ff-row__title">
-                      Cuota {k} de {count} · <Money value={inst.amount} cents={financial} />
+                      Cuota {k} de {count} · <Money value={inst.amount} cents={financial} currency={credit.currency} />
                     </span>
                     <span className="ff-row__meta">
                       {paid ? (
                         <>
                           <span className="ff-chip ff-chip--ok">Pagada</span>
                           el {longDate(inst.paidDate ?? inst.dueDate, today)}
-                          {!byPayments && inst.paidAmount !== null && inst.paidAmount !== inst.amount ? <> · pagaste {formatMoney(inst.paidAmount)}</> : null}
+                          {!byPayments && inst.paidAmount !== null && inst.paidAmount !== inst.amount ? <> · pagaste {fmc(inst.paidAmount)}</> : null}
                           {inst.paidAccountId ? <> · desde {accountName(inst.paidAccountId)}</> : null}
                         </>
                       ) : (
@@ -413,7 +415,7 @@ export function CreditDetailPage() {
                           {covered > 0 && (
                             <>
                               {" "}
-                              · <span className="ff-chip">Pagada en parte</span> faltan {formatMoney(inst.remaining ?? inst.amount - covered)}
+                              · <span className="ff-chip">Pagada en parte</span> faltan {fmc(inst.remaining ?? inst.amount - covered)}
                             </>
                           )}
                         </>
@@ -422,14 +424,14 @@ export function CreditDetailPage() {
                     {parts && (
                       <span className="ff-row__meta ff-inst__parts">
                         <span>
-                          <i className="ff-swatch ff-swatch--capital" aria-hidden="true" /> Capital {formatMoney(inst.principalPart)}
+                          <i className="ff-swatch ff-swatch--capital" aria-hidden="true" /> Capital {fmc(inst.principalPart)}
                         </span>
                         <span>
-                          <i className="ff-swatch ff-swatch--interest" aria-hidden="true" /> Intereses {formatMoney(inst.interestPart)}
+                          <i className="ff-swatch ff-swatch--interest" aria-hidden="true" /> Intereses {fmc(inst.interestPart)}
                         </span>
                         {(inst.insurancePart ?? 0) + (inst.feesPart ?? 0) > 0 && (
                           <span>
-                            <i className="ff-swatch ff-swatch--insurance" aria-hidden="true" /> Seguros {formatMoney((inst.insurancePart ?? 0) + (inst.feesPart ?? 0))}
+                            <i className="ff-swatch ff-swatch--insurance" aria-hidden="true" /> Seguros {fmc((inst.insurancePart ?? 0) + (inst.feesPart ?? 0))}
                           </span>
                         )}
                       </span>
@@ -495,7 +497,7 @@ export function CreditDetailPage() {
               <ul>
                 {credit.replacedInstallments.map((i) => (
                   <li key={i.id}>
-                    {longDate(i.dueDate, today)} · {formatMoney(i.amount)} · {i.supersededReason ? REPLACED_LABELS[i.supersededReason] : "Reemplazada"}
+                    {longDate(i.dueDate, today)} · {fmc(i.amount)} · {i.supersededReason ? REPLACED_LABELS[i.supersededReason] : "Reemplazada"}
                   </li>
                 ))}
               </ul>

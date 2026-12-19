@@ -536,7 +536,14 @@ export type CreditsOverview = {
   principalOutstanding: number;
   month: { key: string; total: number; paid: number; pending: number; interest: number };
   overdue: { count: number; total: number };
-  nextDue: { creditId: string; name: string; dueDate: string; amount: number; daysLate: number } | null;
+  /** El valor va en la moneda del crédito (`currency`); las sumas de arriba, en pesos. */
+  nextDue: { creditId: string; name: string; dueDate: string; amount: number; daysLate: number; currency?: string } | null;
+  /** Las sumas van en pesos: lo de otra moneda, con la tasa de referencia (estimado). */
+  currency?: "COP";
+  /** Hay créditos en otra moneda pasados a pesos. */
+  converted?: boolean;
+  /** Créditos en otra moneda que no se sumaron porque falta su tasa. */
+  withoutRate?: { id: string; name: string; currency: string }[];
   path: {
     currentDebt: number;
     monthlyCommitted: number;
@@ -806,6 +813,10 @@ export type FinanceImportReport = {
   recurrings?: number;
   recurringOccurrences?: number;
   paymentPlans?: number;
+  /** Respaldo v6: ajustes de planear, escenarios y metas. */
+  planningSettings?: number;
+  scenarios?: number;
+  goals?: number;
 };
 
 /** Los libros. */
@@ -1327,6 +1338,8 @@ export type Recurring = {
   endDate: string | null;
   weekendShift: WeekendShift;
   note: string | null;
+  /** Una responsabilidad familiar (lo que das para tu familia). */
+  family: boolean;
   archived: boolean;
   monthly: number;
   next: Occurrence | null;
@@ -1352,6 +1365,7 @@ export type RecurringPayload = {
   endDate?: string | null;
   weekendShift?: WeekendShift;
   note?: string;
+  family?: boolean;
 };
 export type ConfirmRecurringPayload = { dueDate: string; amount?: number; date?: string; toAmount?: number };
 export type ConfirmRecurringResult = { alreadyConfirmed: boolean; recurring: Recurring };
@@ -1500,4 +1514,443 @@ export type Cashflow = {
   accounts: { id: string; name: string; currency: string }[];
   notes: string[];
   missingRates: string[];
+};
+
+/* ---------- Fase 4: planear (proyección, salud, estrategias, escenarios y metas) ---------- */
+
+export type ProjectionLine =
+  | "INCOME"
+  | "EXTRA_INCOME"
+  | "OTHER_IN"
+  | "FIXED"
+  | "VARIABLE"
+  | "MIN_PAYMENT"
+  | "EXTRA_PAYMENT"
+  | "SAVINGS"
+  | "FAMILY"
+  | "OTHER_OUT";
+export type ProjectionView = "DAY" | "WEEK" | "QUINCENA" | "MONTH" | "YEAR";
+export type ProjectionItem = { date: string; label: string; amount: string; line: ProjectionLine; estimated: boolean; ref?: string };
+export type ProjectionPeriod = {
+  key: string;
+  from: string;
+  to: string;
+  opening: string;
+  /** Lo de cada línea en el periodo, en positivo. */
+  lines: Record<ProjectionLine, string>;
+  income: string;
+  expense: string;
+  net: string;
+  closing: string;
+  lowest: string;
+  lowestDate: string;
+  redDays: number;
+  /** Termina en positivo pero algún día queda en rojo. */
+  hiddenRed: boolean;
+  debt: string | null;
+  top: ProjectionItem[];
+};
+export type VariableEstimate = { monthly: number; source: "SETTING" | "AVERAGE" | "NONE"; months: number };
+export type Projection = {
+  from: string;
+  to: string;
+  view: ProjectionView;
+  opening: string;
+  closing: string;
+  income: string;
+  expense: string;
+  lines: Record<ProjectionLine, string>;
+  periods: ProjectionPeriod[];
+  lowest: { date: string; balance: string };
+  firstRedDay: string | null;
+  redDays: number;
+  redStretches: { from: string; to: string; lowest: string; lowestDate: string }[];
+  endDebt: string | null;
+  variableMonthly: string;
+  today: string;
+  currency: string;
+  accounts: { id: string; name: string; currency: string }[];
+  variable: VariableEstimate;
+  scenario: Scenario | null;
+  notes: string[];
+  assumptions: string[];
+  missingRates: string[];
+};
+export type ProjectionQuery = {
+  months?: number;
+  to?: string;
+  view?: ProjectionView;
+  book?: FinanceAccountType;
+  accountId?: string;
+  scenarioId?: string;
+};
+
+export type StrategyMethod = "AVALANCHE" | "SNOWBALL" | "CASHFLOW" | "CUSTOM" | "COMBINED";
+export type StrategyWeights = { interest: number; liquidity: number; currency: number; count: number; endDate: number };
+export type StrategyChoice = {
+  method: StrategyMethod;
+  extraMonthly: number;
+  rollover: boolean;
+  customOrder: string[];
+  weights: StrategyWeights | null;
+};
+
+export type PlanningSettings = {
+  saved: boolean;
+  loadLow: number;
+  loadModerate: number;
+  loadHigh: number;
+  cardAlertPct: number;
+  capacityLimitPct: number;
+  variableMonthly: number | null;
+  essentialMonthly: number | null;
+  familyMonthly: number | null;
+  minSavingsMonthly: number | null;
+  reserveMonthly: number | null;
+  strategy: StrategyChoice | null;
+  updatedAt: string | null;
+};
+export type SettingsPayload = Partial<Omit<PlanningSettings, "saved" | "updatedAt" | "strategy">> & {
+  strategy?: (Partial<StrategyChoice> & { method: StrategyMethod }) | null;
+};
+
+export type LoadLevel = "LOW" | "MODERATE" | "ELEVATED" | "HIGH";
+export type HealthMonth = {
+  month: string;
+  income: string;
+  extraIncome: string;
+  fixed: string;
+  variable: string;
+  family: string;
+  savings: string;
+  required: string;
+  planned: string;
+  additional: string;
+  liquidity: string;
+  load: string | null;
+  budgeted: string | null;
+  level: LoadLevel | null;
+};
+export type CardUseStatus = "NO_LIMIT" | "OK" | "NEAR" | "OVER";
+export type CardUse = {
+  key: string;
+  name: string;
+  owed: string;
+  limit: string | null;
+  available: string | null;
+  over: string | null;
+  pct: string | null;
+  status: CardUseStatus;
+};
+export type CapacitySource = "INPUT" | "SETTING" | "ESTIMATE";
+export type Capacity = {
+  month: string;
+  inputs: { income: number; payments: number; essential: number; family: number; minSavings: number; reserve: number; limitPct: number };
+  sources: { essential: CapacitySource; family: CapacitySource; minSavings: CapacitySource; reserve: CapacitySource };
+  byLoad: { limit: string; margin: string };
+  byCashflow: { margin: string };
+  margin: string;
+  binding: "LOAD" | "CASHFLOW";
+  steps: string[];
+  warnings: string[];
+  loan: { eaRate: number; termMonths: number; amount: string; monthlyRate: string } | null;
+};
+export type CapacityPayload = {
+  income?: number;
+  payments?: number;
+  essential?: number;
+  family?: number;
+  minSavings?: number;
+  reserve?: number;
+  limitPct?: number;
+  /** % E.A. */
+  eaRate?: number;
+  termMonths?: number;
+};
+export type HealthDebt = {
+  key: string;
+  name: string;
+  kind: "credit" | "card";
+  currency: string;
+  ownership: CreditOwnership | null;
+  balance: number;
+  balanceCop: number;
+  interestLeft: number;
+  payoffDate: string | null;
+  rateLabel: string | null;
+  estimated: boolean;
+};
+export type Health = {
+  today: string;
+  month: string;
+  indicators: {
+    income: string;
+    extraIncome: string;
+    extraIncomeYear: string;
+    fixed: string;
+    variable: string;
+    variableSource: VariableEstimate["source"];
+    family: string;
+    savings: string;
+    required: string;
+    additional: string;
+    planned: string;
+    liquidity: string;
+    savingsRate: string | null;
+    load: string | null;
+    budgeted: string | null;
+    level: LoadLevel | null;
+    loadText: string;
+    principal: string;
+    interestLeft: string;
+    totalDebt: string;
+    helping: string;
+    debtFreeDate: string | null;
+    pendingDebtFree: boolean;
+    assets: string;
+    netWorth: string;
+    netWorthEstimated: boolean;
+  };
+  months: HealthMonth[];
+  ranges: { low: number; moderate: number; high: number };
+  disclaimer: string;
+  cards: {
+    cards: CardUse[];
+    total: { owed: string; limit: string; available: string; pct: string | null; status: CardUseStatus };
+    near: number;
+    over: number;
+    withoutLimit: number;
+  };
+  cardAlertPct: number;
+  debts: HealthDebt[];
+  accounts: { id: string; name: string; kind: FinanceAccountKind; currency: string; balance: number; balanceCop: number }[];
+  capacity: Capacity;
+  settings: PlanningSettings;
+  notes: string[];
+  missingRates: string[];
+};
+
+export type StrategyDebtInfo = {
+  key: string;
+  name: string;
+  kind: "credit" | "card";
+  currency: string;
+  balance: string;
+  monthlyRate: string | null;
+  rateLabel: string | null;
+  obligation: string;
+  payments: number;
+  payoffDate: string | null;
+  shared: boolean;
+};
+export type StrategySummary = {
+  method: StrategyMethod | "CURRENT";
+  name: string;
+  order: { key: string; name: string }[];
+  totalInterest: string;
+  totalPaid: string;
+  debtFreeDate: string | null;
+  interestSaved: string;
+  monthsEarlier: number | null;
+  freed6: string;
+  freed12: string;
+  timeline: { key: string; name: string; payoffDate: string | null }[];
+  explanation: string[];
+  unused: string;
+};
+export type StrategiesResponse = {
+  today: string;
+  extraMonthly: number;
+  rollover: boolean;
+  customOrder: string[];
+  weights: StrategyWeights;
+  /** La estrategia que guardaste (sus valores ya vienen arriba: plata adicional, orden y pesos). */
+  chosen: StrategyMethod | null;
+  debts: StrategyDebtInfo[];
+  current: StrategySummary;
+  strategies: StrategySummary[];
+  recommended: StrategyMethod | null;
+  lump: { method: StrategyMethod; debtFreeDate: string | null; totalInterest: string } | null;
+  notes: string[];
+  /** Lo que falta en tus planes (lo mismo que muestra «Tus planes»). */
+  planNotes: string[];
+};
+export type StrategiesPayload = {
+  extraMonthly?: number;
+  rollover?: boolean;
+  customOrder?: string[];
+  weights?: StrategyWeights | null;
+  lumpSums?: { date: string; amount: number }[];
+};
+export type PathPoint = {
+  extra: string;
+  debtFreeDate: string | null;
+  monthsEarlier: number | null;
+  totalInterest: string;
+  interestSaved: string;
+  cardsFreeDate: string | null;
+  firstFreed: { key: string; name: string; date: string; monthly: string } | null;
+};
+export type DebtPath = {
+  today: string;
+  currentDebt: string;
+  monthlyCommitted: string;
+  order: string[];
+  points: PathPoint[];
+  debts: StrategyDebtInfo[];
+  notes: string[];
+  /** Lo que falta en tus planes (lo mismo que muestra «Tus planes»). */
+  planNotes: string[];
+};
+
+export type ScenarioChangeKind =
+  | "EXTRA_PAYMENT"
+  | "MONTHLY_PAYMENT"
+  | "PAYOFF"
+  | "RATE_CHANGE"
+  | "REFINANCE"
+  | "NEW_DEBT"
+  | "INCOME_ONCE"
+  | "EXPENSE_ONCE"
+  | "INCOME_MONTHLY"
+  | "EXPENSE_MONTHLY";
+export type ScenarioChange = {
+  kind: ScenarioChangeKind;
+  debtKey: string | null;
+  amount: number | null;
+  date: string;
+  endDate: string | null;
+  /** % E.A. (25,5 = 25,5 % E.A.). */
+  eaRate: number | null;
+  termMonths: number | null;
+  name: string | null;
+};
+export type Scenario = {
+  id: string;
+  name: string;
+  note: string | null;
+  horizonMonths: number;
+  changes: ScenarioChange[];
+  strategy: StrategyChoice | null;
+  createdAt: string;
+  updatedAt: string;
+};
+export type ScenarioPayload = {
+  name?: string;
+  note?: string | null;
+  horizonMonths?: number;
+  changes?: ScenarioChange[];
+  strategy?: (Partial<StrategyChoice> & { method: StrategyMethod }) | null;
+};
+export type ScenarioCashPeriod = {
+  key: string;
+  income: string;
+  expense: string;
+  net: string;
+  closing: string;
+  lowest: string;
+  lowestDate: string;
+  redDays: number;
+  hiddenRed: boolean;
+  debt: string | null;
+  lines: Record<ProjectionLine, string>;
+};
+export type ScenarioSide = {
+  debtFreeDate: string | null;
+  totalInterest: string;
+  totalPaid: string;
+  debts: { key: string; name: string; payoffDate: string | null; totalInterest: string }[];
+  timeline: { key: string; name: string; payoffDate: string | null }[];
+  cash: {
+    closing: string;
+    lowest: { date: string; balance: string };
+    firstRedDay: string | null;
+    redDays: number;
+    endDebt: string | null;
+    periods: ScenarioCashPeriod[];
+  };
+};
+export type ScenarioComparison = {
+  today: string;
+  to: string;
+  horizonMonths: number;
+  currency: string;
+  before: ScenarioSide;
+  after: ScenarioSide;
+  diff: { monthsEarlier: number | null; interestSaved: string; closing: string; lowest: string };
+  strategy: { method: StrategyMethod; name: string; extraMonthly: number } | null;
+  changes: (ScenarioChange & { debtName: string | null })[];
+  variable: VariableEstimate;
+  notes: string[];
+  assumptions: string[];
+  scenario?: Scenario;
+};
+
+export type GoalKind = "SAVINGS" | "EMERGENCY_FUND" | "PURCHASE" | "DEBT_PAYOFF" | "DEBT_LOAD" | "OTHER";
+export type GoalStatus = "DONE" | "ON_TRACK" | "BEHIND" | "LATE" | "NO_PLAN";
+export type GoalProgress = {
+  id: string;
+  pct: string;
+  remaining: string;
+  monthsLeft: number | null;
+  neededMonthly: string | null;
+  estimatedDate: string | null;
+  status: GoalStatus;
+  expectedNow: string | null;
+  deviation: string | null;
+  texts: string[];
+};
+export type Goal = {
+  id: string;
+  name: string;
+  kind: GoalKind;
+  kindName: string;
+  priority: number;
+  targetAmount: number | null;
+  savedAmount: number;
+  startAmount: number | null;
+  startPct: number | null;
+  targetPct: number | null;
+  targetDate: string | null;
+  monthlyContribution: number | null;
+  accountId: string | null;
+  accountName: string | null;
+  useAccountBalance: boolean;
+  debtKeys: string[];
+  debtNames: string[];
+  note: string | null;
+  current: number | null;
+  achievedAt: string | null;
+  archivedAt: string | null;
+  createdAt: string;
+  progress: GoalProgress;
+  notes: string[];
+};
+export type GoalConflict = { kind: "MONEY" | "ACCOUNT" | "DATE"; text: string; goalIds: string[] };
+export type GoalsResponse = {
+  today: string;
+  available: string | null;
+  availableMonth: string | null;
+  goals: Goal[];
+  archived: Goal[];
+  conflicts: GoalConflict[];
+  covered: string[];
+  uncovered: string[];
+  debts: { key: string; name: string; kind: "credit" | "card"; balanceCop: number }[];
+  load: string | null;
+  notes: string[];
+};
+export type GoalPayload = {
+  name?: string;
+  kind?: GoalKind;
+  targetAmount?: number | null;
+  savedAmount?: number;
+  targetPct?: number | null;
+  targetDate?: string | null;
+  priority?: number;
+  monthlyContribution?: number | null;
+  accountId?: string | null;
+  useAccountBalance?: boolean;
+  debtKeys?: string[] | null;
+  note?: string | null;
 };
