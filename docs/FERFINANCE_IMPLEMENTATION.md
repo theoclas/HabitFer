@@ -20,6 +20,10 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
 | 4 | Planear: proyección, escenarios, salud financiera, estrategias, objetivos, deslizador de «Tu camino sin deudas» | En producción desde el 19 dic 2026 (db9f065) |
 | 5 | Pulir: gráficas, Excel y PDF, alertas, «¿Puedo permitirme esta compra?», rendimiento, informe final | En producción desde el 19 dic 2026 (a0ca773) |
 
+Después de las cinco fases llegó un módulo aparte, **Responsabilidades**: el arriendo, los servicios, las suscripciones
+y los pasajes, por grupos, con lo pagado y lo que falta del mes. Está en la rama `ferfinance` desde el 19 dic 2026,
+sin desplegar. El detalle está en [Responsabilidades: qué se puede hacer](#responsabilidades-qué-se-puede-hacer).
+
 ## Informe final (sección 35)
 
 Resume las cinco fases. El detalle de cada una está más abajo y en los documentos enlazados. Ningún documento lleva
@@ -477,6 +481,68 @@ con `PRISMA_DB_PUSH=false` y las imágenes con nombre. Los pasos completos está
   - las vías de los avisos llegan apagadas: se encienden en la cuenta nueva;
   - sigue aceptando las versiones 1 a 6, e importarlo otra vez no duplica nada.
 
+## Responsabilidades: qué se puede hacer
+
+Lo que se paga cada mes sin que sea una deuda: el arriendo, los servicios, las suscripciones, los pasajes. Es un módulo
+aparte de las cinco fases. Por dentro son los fijos de gasto de la fase 3 (`FinanceRecurring` de tipo `EXPENSE`), así
+que la base de datos no cambia. Lo que ya contaba los fijos las cuenta sin sumarlas dos veces: el calendario, la
+proyección, la salud financiera, el presupuesto y «¿Puedo permitirme esta compra?».
+
+- **Dónde está**:
+  - en el computador, «Responsabilidades» en el menú, después de Planear;
+  - en el teléfono, un botón arriba, antes de Cuentas, porque la barra de abajo ya está llena;
+  - la tarjeta «Responsabilidades del mes» en el Resumen;
+  - en Planear, el botón «Responsabilidades» y una nota en la pestaña «Fijos».
+- **La pantalla** (`/app/fernance/responsibilities`), por mes y por cuentas, con el mismo selector del Resumen:
+  - arriba, cuatro cifras:
+    - lo del mes, con una barra de lo pagado y lo que falta;
+    - lo que se pasó de la fecha sin marcar, también lo de meses anteriores; si no hay nada atrasado, lo que queda por
+      pagar;
+    - lo de un mes típico (estimado): lo de cada semana × 52 ÷ 12, lo de cada quincena × 2 y lo de cada año ÷ 12;
+    - «Tus compromisos del mes» (estimado): las responsabilidades que salen de las cuentas más las cuotas de los
+      créditos y las tarjetas, como en el presupuesto;
+  - los grupos, cada uno con lo que suma al mes: vivienda, servicios, suscripciones, transporte, educación, salud y
+    seguros, mascotas y otras;
+  - cada responsabilidad muestra su valor, con «≈» si es aproximado. También muestra su día, la cuenta de donde sale y
+    su estado: pagada, por pagar, vence hoy, se pasó la fecha o no aplicó;
+  - con las flechas se ven los meses de atrás y de adelante; «Este mes» vuelve al de hoy.
+- **Agregar**, con el botón o con una sugerencia de la pantalla vacía:
+  - hay 19 sugerencias y «Otra». Cada sugerencia llega con su grupo, su categoría y su frecuencia:
+    - vivienda: arriendo, administración y predial;
+    - servicios: luz, agua, gas, internet y celular;
+    - suscripciones: Netflix, Spotify y gimnasio;
+    - transporte: pasajes, gasolina, parqueadero y SOAT;
+    - educación: colegio o universidad;
+    - salud y seguros: medicina prepagada y seguro;
+    - mascotas;
+  - el valor y «El valor cambia cada vez», para los que son aproximados (como la luz). Al pagar se escribe el real;
+  - para los pasajes hay una ayuda: valor del pasaje × viajes al día × días al mes;
+  - la frecuencia:
+    - cada mes, en un día;
+    - cada quincena, en dos días;
+    - cada semana, desde una fecha;
+    - cada año, en un mes y un día;
+  - si el día de este mes ya pasó, «Contar también la de {mes}» la deja por pagar;
+  - la cuenta de donde sale. Si es una tarjeta, el formulario avisa que se paga con la tarjeta;
+  - la categoría y si es para la familia;
+  - en «Más opciones»: desde, hasta, qué hacer si cae en fin de semana y una nota.
+- **Las acciones**, todas con su efecto real:
+  - «Pagar» abre la confirmación de los fijos con el valor sugerido, la fecha y la cuenta. Crea el movimiento de verdad
+    en la cuenta, una sola vez;
+  - «Deshacer el pago» borra ese movimiento, y el pago vuelve a quedar por pagar;
+  - «No aplica» deja esa vez saltada, sin plata, y «Volver a contar» lo deshace;
+  - «Editar» y «Pausar». Una pausada sale aparte y no suma. «Reanudar» la trae de vuelta: lo que tocaba mientras estuvo
+    pausada queda como «no aplicó», para que no salga como atrasado.
+- **La tarjeta del Resumen** muestra:
+  - lo pagado de lo del mes, y lo que falta o lo que se pasó de la fecha;
+  - hasta cuatro pagos, cada uno con «Pagar» ahí mismo;
+  - sin responsabilidades, una invitación a agregar la primera.
+- **Avisos**: las responsabilidades entran en la tarjeta «Avisos» y en el resumen del día. Salen por las mismas vías y
+  con los mismos permisos de la fase 5:
+  - «se pasó la fecha», o «N pagos sin marcar», es urgente;
+  - «vence hoy», «vence mañana» o «vence en N días» sale según los días de anticipación;
+  - el botón del aviso dice «Pagar» y abre la confirmación de ese pago.
+
 ## Archivos
 
 **API** (`api/`):
@@ -715,6 +781,38 @@ compras admiten 300, como las del motor.
 - `types.ts`, `api.ts`, `components/BackupCard.tsx`, `theme/ferfinance.css` y `src/router.tsx`.
 - `web/sw/sw.template.js`: el service worker no guarda lo que llega con `Cache-Control: no-store`.
 
+**Responsabilidades, API** (`api/src/fernance/`):
+
+- `fernance-responsibilities.utils.ts` (nuevo):
+  - los grupos y las 19 sugerencias;
+  - el grupo de cada categoría;
+  - el estado de cada pago del mes;
+  - lo que se pasó de meses anteriores;
+  - los pagos para los avisos (`responsibilityDues`).
+- `fernance-responsibilities.service.ts` y `fernance-responsibilities.controller.ts` (nuevos): la vista del mes en
+  `GET /api/fernance/responsibilities`. Recibe `month` (AAAA-MM), `book` (el selector de cuentas) y `breve=1`; la
+  versión breve es la de la tarjeta del Resumen y no calcula los compromisos.
+- `dto/responsibilities.dto.ts` (nuevo): la consulta y `RestoreRecurringDto` (`skipPaused`).
+- `fernance-recurring.service.ts` y `fernance-planning.controller.ts`: `POST /recurring/:id/restore` acepta
+  `{ "skipPaused": true }`.
+- `engine/alerts.ts` y `fernance-alerts.service.ts`: los avisos de las responsabilidades (tipo `bill`).
+- `fernance.module.ts`: registra lo nuevo.
+
+**Responsabilidades, web** (`web/src/apps/fernance/`):
+
+- `pages/ResponsibilitiesPage.tsx` (nuevo): la pantalla.
+- `components/responsibilities/ResponsibilityFormModal.tsx` (nuevo): agregar y editar, con las sugerencias y la ayuda
+  de los pasajes.
+- `components/responsibilities/ResponsibilitiesCard.tsx` (nuevo): la tarjeta del Resumen.
+- `responsibilities.ts` (nuevo, con sus pruebas): textos de estado, fechas, la ayuda de los pasajes y qué pago abre
+  «Pagar».
+- Otras pantallas que cambian:
+  - `pages/DashboardPage.tsx`: la tarjeta;
+  - `pages/PlanPage.tsx`: el botón y la nota de «Fijos»;
+  - `layouts/FernanceShell.tsx`: el menú y el botón del teléfono;
+  - `components/alerts/AlertsCard.tsx`: «Pagar» en los avisos que llevan a pagar.
+- `types.ts`, `api.ts`, `theme/ferfinance.css` y `src/router.tsx`.
+
 ## Decisiones
 
 - **El motor va dentro de la API**, sin NestJS ni Prisma, para poder sacarlo a un paquete después.
@@ -894,6 +992,29 @@ compras admiten 300, como las del motor.
 - **El signo de pesos va pegado a su número** (con un espacio que no se parte), también en los textos que manda la
   API.
 
+**Responsabilidades:**
+
+- **Son los fijos de gasto**, no una tabla nueva:
+  - lo que ya contaba los fijos las cuenta sin que nada se sume dos veces;
+  - la base de datos no cambia, y el respaldo las lleva como ya llevaba los fijos;
+  - lo que se agrega en Responsabilidades también sale en Planear › Fijos, y al revés.
+- **Pagar es confirmar la vez del fijo**: crea el movimiento real en la cuenta, una sola vez por fecha. El valor
+  aproximado solo se sugiere; lo que cuenta es lo que se escribe al pagar.
+- **Las cifras salen de la API** y la pantalla solo las muestra. El mes típico y los compromisos dicen «estimado».
+- **Lo que se carga a una tarjeta** se paga con la tarjeta: en «Tus compromisos del mes» va con lo de las tarjetas, no
+  dos veces, y la pantalla lo explica.
+- **Varias monedas**: cada valor se pasa a la moneda de la vista con la tasa guardada. Si falta una tasa, ese valor no
+  se suma y la pantalla dice cuál falta; nunca se inventa.
+- **Lo atrasado** se busca hasta dos meses atrás, igual que en los fijos. Sale en «Se pasó la fecha» hasta que se paga
+  o se marca «No aplica».
+- **Reanudar** deja como «no aplicó» lo que tocaba mientras estuvo pausada, para que volver de una pausa no llene la
+  pantalla de atrasos. En Planear › Fijos, «Reanudar» sigue como antes.
+- **Avisos**:
+  - usan las mismas reglas de las cuotas (`OVERDUE` y `DUE_SOON`) con sus propios textos;
+  - el valor aproximado dice «(aproximado)»;
+  - llevan a `/responsibilities?pagar=<id>`, que abre la confirmación de ese pago.
+- **En el teléfono** el acceso va arriba, porque la barra de abajo tiene sus cinco lugares ocupados.
+
 ## Ajustes al código de antes
 
 - Recalcular un crédito ya no suma las cuotas reemplazadas (`SKIPPED`); la API las devuelve aparte, para que la lista
@@ -938,6 +1059,17 @@ compras admiten 300, como las del motor.
   - No depende del nivel general de los recordatorios, porque el permiso es el interruptor de FerFinance.
   - Sí exige que la cuenta esté activa, y respeta el tope diario de cada vía.
 - El respaldo pasa a la versión 7 y sigue aceptando las versiones 1 a 6.
+
+**Responsabilidades:**
+
+- `POST /recurring/:id/restore` acepta `{ "skipPaused": true }`. Sin eso, reanudar funciona como antes.
+- Los avisos tienen un tipo nuevo de pago (`bill`) con sus textos y su enlace.
+- En «vence…», cuando el valor es estimado o aproximado, la fecha va antes del valor para no juntar dos paréntesis. Esto
+  también cambia el texto de las cuotas con valor estimado, pero no su huella: no se vuelven a enviar.
+- La tarjeta «Avisos» dice «Pagar» en vez de «Ver» cuando el aviso abre un pago. Pasa también con las cuotas de los
+  créditos, que ya abrían el pago.
+- El encabezado del teléfono tiene un botón más. Por debajo de 400 px los botones se achican un poco, y por debajo de
+  340 px el nombre «FerFinance» se oculta y queda el logo.
 
 ## Pruebas y verificación
 
@@ -1129,6 +1261,37 @@ compras admiten 300, como las del motor.
   - «Descargar Excel» en Movimientos y en la Proyección, y las metas en el calendario.
   - La consola solo muestra un aviso que ya estaba, de una ventana del perfil de HabitFer.
 
+**Responsabilidades:**
+
+- **API**: 376 pruebas en `src/fernance`, con el archivo privado de casos reales, y 736 en toda la API, todas bien.
+  `fernance-responsabilidades.spec.ts` trae 24 nuevas:
+  - cada categoría cae en su grupo, y las sugerencias usan categorías que existen y no se repiten;
+  - el estado de cada pago del mes: pagada (con lo que se pagó de verdad), saltada, se pasó la fecha, vence hoy o por
+    pagar. También lo de antes sin pagar y la fecha real cuando cae en fin de semana;
+  - los avisos: lo que se pasó y lo que viene, sin lo pagado, lo pausado ni los ingresos; «aproximado»; una o varias
+    sin marcar; y los créditos siguen con sus textos;
+  - reanudar con `skipPaused` salta lo de la pausa en la misma transacción, y sin la opción no salta nada;
+  - la vista del mes:
+    - los totales;
+    - los compromisos, sin sumar dos veces lo de la tarjeta;
+    - el orden de los grupos y de lo que falta;
+    - la vista breve;
+    - el filtro por cuentas y otro mes;
+    - una moneda sin tasa, que no se suma y se avisa;
+    - la vista sin responsabilidades.
+- **Web**: 170 pruebas con `node:test`; las 11 nuevas, de `responsibilities.test.ts`, revisan las fechas, la ayuda de
+  los pasajes y qué pago abre «Pagar». `tsc` no da errores en la API ni en la web, y `vite build` arma la web.
+- **Esquema**: no cambia.
+- **Navegador, en local**, con datos de prueba:
+  - agregar con sugerencias, con la ayuda de los pasajes y con «Contar también la de diciembre»;
+  - pagar con el valor real, deshacer el pago, «No aplica», pausar y reanudar. Los totales cuadraron a mano en cada
+    paso;
+  - cada mes, cada semana y cada año con datos de prueba. La quincena se revisó en el formulario; su cálculo es el de
+    los fijos, con las pruebas de la fase 3;
+  - otro mes, el enlace de pagar desde un aviso, los avisos y la tarjeta del Resumen;
+  - la pantalla vacía y la tarjeta vacía del Resumen, con una cuenta de prueba sin responsabilidades;
+  - a 360 px, 375 px, 845 px y 1280 px, en claro y oscuro: nada se desborda y la barra de abajo se ve.
+
 ## Pendientes y limitaciones conocidas
 
 - **Fase 2:**
@@ -1175,6 +1338,15 @@ compras admiten 300, como las del motor.
   - **Excel de movimientos.** Lleva hasta 2.000 movimientos y, si hay más, lo dice: se filtra por fechas para sacar el
     resto.
   - **Respaldo versión 7.** No lleva las vías de los avisos encendidas (a propósito) ni los avisos ocultos.
+- **Responsabilidades:**
+  - Cada pago se marca a mano: FerFinance no sabe si el banco ya hizo un débito automático.
+  - Lo atrasado se busca hasta 62 días atrás, como en los fijos.
+  - «Reanudar» desde Planear › Fijos sigue como antes: lo que tocaba durante la pausa puede salir como atrasado. Se
+    arregla con «No aplica» o reanudando desde Responsabilidades.
+  - «Tus compromisos del mes» solo sale si las cuentas y las deudas están en la misma moneda. Si no, una nota lleva a
+    Planear.
+  - Cambiar el valor de una responsabilidad no cambia los pagos ya hechos, porque son movimientos normales que se
+    corrigen en Movimientos.
 - Importar un respaldo crea los créditos con ids nuevos y reconoce uno que ya existe por su id o por su nombre en la
   misma cuenta. Si se importan dos respaldos de fechas distintas en una cuenta nueva de HabitFer y entre uno y otro el
   crédito cambió de cuenta, queda duplicado. Pasaba igual antes de esta fase.

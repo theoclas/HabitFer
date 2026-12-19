@@ -377,6 +377,15 @@ cada una y se vuelve a proyectar, hasta que nada cambie. Si la otra deuda no ter
     más bajo que proyecta la plata, lo que sea menor, redondeado a miles y desde $ 50.000;
   - se muestra el que más meses acorta y, si empatan, el que más intereses ahorra. Solo si la plata alcanza: el abono
     no pasa de lo más bajo que proyecta la plata.
+- **Responsabilidades** (el arriendo, los servicios y los demás fijos de gasto): entran como pagos de tipo `bill`, con
+  la clave `bill:<fijo>`. Usan `OVERDUE` y `DUE_SOON` con sus propios textos («se pasó la fecha», «N pagos sin marcar»,
+  «vence hoy»…) y llevan a `/responsibilities?pagar=<fijo>`.
+  - `responsibilityDues` (en `fernance-responsibilities.utils.ts`) arma esos pagos. Toma lo que se pasó sin marcar
+    (hasta 62 días atrás) y lo que viene hasta los días de anticipación. Deja fuera lo pagado o saltado, lo pausado,
+    lo de una cuenta archivada y los ingresos.
+  - Un valor aproximado dice «(aproximado)»; el de una cuota estimada sigue diciendo «(estimado)».
+  - En `DUE_SOON` con valor estimado o aproximado, la fecha va antes del valor, para no juntar dos paréntesis. La
+    huella no cambia.
 - Los avisos se ordenan de urgente a bueno y, dentro de cada gravedad, por fecha.
 - **El resumen de afuera** (`alertsForDigest` y `alertDigest`):
   - solo lleva lo que pide atención: lo bueno se queda en la app;
