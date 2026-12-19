@@ -16,8 +16,8 @@ import {
   updateTransaction,
 } from "../api";
 import { useFinanceContext, type QuickAddRequest } from "../context/FinanceContext";
-import { formatCop } from "../money";
-import { keypadPress } from "../movements";
+import { currencyHasCents, formatCop, formatMoneyIn, formatThousands } from "../money";
+import { keypadAmount, keypadDigits, keypadPress } from "../movements";
 import {
   ENTRY_TYPE_LABELS,
   type EntryType,
@@ -35,8 +35,10 @@ import { MoneyInput } from "./MoneyInput";
 
 type Draft = {
   type: EntryType;
-  /** El monto en dígitos (sin puntos). */
+  /** El monto en dígitos (sin puntos; con coma de centavos en dólares o euros). */
   digits: string;
+  /** Transferencia entre monedas: lo que llegó, en la moneda de la cuenta de llegada. */
+  toDigits: string;
   accountId: string | null;
   toAccountId: string | null;
   categoryId: string | null;
@@ -78,7 +80,8 @@ function initialDraft(req: QuickAddRequest, accounts: FinanceAccount[], scope: {
   if (edit && edit.kind === "tx") {
     return {
       type: edit.type === "INCOME" || edit.type === "TRANSFER" ? edit.type : "EXPENSE",
-      digits: String(Math.round(Math.abs(edit.amount))),
+      digits: keypadDigits(Math.abs(edit.amount), currencyHasCents(edit.currency)),
+      toDigits: edit.toAmount ? keypadDigits(edit.toAmount, currencyHasCents(edit.toCurrency)) : "",
       accountId: edit.accountId,
       toAccountId: edit.toAccountId,
       categoryId: edit.categoryId,
@@ -92,6 +95,7 @@ function initialDraft(req: QuickAddRequest, accounts: FinanceAccount[], scope: {
   return {
     type,
     digits: "",
+    toDigits: "",
     accountId,
     toAccountId: req.toAccountId ?? (type === "TRANSFER" ? (accounts.find((a) => a.id !== accountId)?.id ?? null) : null),
     categoryId: null,
@@ -161,8 +165,15 @@ function QuickAddBody({ request }: { request: QuickAddRequest }) {
   const today = todayKey();
 
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
-  const amount = Number(draft.digits || 0);
+  const amount = keypadAmount(draft.digits);
   const transfer = draft.type === "TRANSFER";
+  // Monedas: la de la cuenta de salida y, en una transferencia, la de llegada. Si son distintas, se pide lo que llegó.
+  const currencyOf = (id: string | null) => accounts.find((a) => a.id === id)?.currency ?? "COP";
+  const fromCur = currencyOf(draft.accountId);
+  const toCur = transfer && draft.toAccountId ? currencyOf(draft.toAccountId) : null;
+  const crossCurrency = Boolean(transfer && toCur && toCur !== fromCur);
+  const cents = currencyHasCents(fromCur);
+  const toAmount = crossCurrency ? keypadAmount(draft.toDigits) : 0;
   const kind = draft.type === "INCOME" ? "INCOME" : "EXPENSE";
 
   // «Lo de siempre» (solo al anotar algo nuevo).
@@ -196,7 +207,7 @@ function QuickAddBody({ request }: { request: QuickAddRequest }) {
             return {
               ...d,
               type,
-              digits: r.amount ? String(r.amount) : d.digits,
+              digits: r.amount ? String(r.amount).replace(".", ",") : d.digits,
               accountId,
               toAccountId: type === "TRANSFER" ? (r.toAccountId ?? (d.toAccountId !== accountId ? d.toAccountId : null)) : null,
               categoryId: r.categoryId ?? (type === d.type ? d.categoryId : null),
@@ -225,7 +236,7 @@ function QuickAddBody({ request }: { request: QuickAddRequest }) {
     const key = `tx-${item.id}`;
     notification.open({
       key,
-      title: `Anotado: ${formatCop(item.amount)}`,
+      title: `Anotado: ${formatMoneyIn(item.amount, item.currency)}`,
       description: describe(item),
       placement: isMobile ? "top" : "bottomRight",
       duration: 6,
@@ -251,7 +262,8 @@ function QuickAddBody({ request }: { request: QuickAddRequest }) {
   const canSave =
     amount >= 1 &&
     Boolean(draft.accountId) &&
-    (!transfer || (Boolean(draft.toAccountId) && draft.toAccountId !== draft.accountId));
+    (!transfer || (Boolean(draft.toAccountId) && draft.toAccountId !== draft.accountId)) &&
+    (!crossCurrency || toAmount >= 1);
 
   const save = async () => {
     if (!canSave || !draft.accountId) return;
@@ -267,6 +279,7 @@ function QuickAddBody({ request }: { request: QuickAddRequest }) {
                 accountId: draft.accountId,
                 toAccountId: transfer ? draft.toAccountId : null,
                 amount,
+                ...(crossCurrency ? { toAmount } : {}),
                 date: draft.date,
                 categoryId: transfer ? null : draft.categoryId,
                 note: draft.note.trim(),
@@ -283,6 +296,7 @@ function QuickAddBody({ request }: { request: QuickAddRequest }) {
           accountId: draft.accountId,
           ...(transfer && draft.toAccountId ? { toAccountId: draft.toAccountId } : {}),
           amount,
+          ...(crossCurrency ? { toAmount } : {}),
           date: draft.date,
           ...(transfer ? {} : { categoryId: draft.categoryId }),
           ...(draft.note.trim() ? { note: draft.note.trim() } : {}),
@@ -362,7 +376,7 @@ function QuickAddBody({ request }: { request: QuickAddRequest }) {
     if (!edit) return;
     modal.confirm({
       title: "¿Borrar este movimiento?",
-      content: `${edit.title} por ${formatCop(Math.abs(edit.amount))}.`,
+      content: `${edit.title} por ${formatMoneyIn(Math.abs(edit.amount), edit.currency)}.`,
       okText: "Borrar",
       okType: "danger",
       cancelText: "Cancelar",
@@ -379,7 +393,7 @@ function QuickAddBody({ request }: { request: QuickAddRequest }) {
           notification.open({
             key,
             title: "Movimiento borrado",
-            description: `${edit.title} por ${formatCop(edit.amount)}.`,
+            description: `${edit.title} por ${formatMoneyIn(edit.amount, edit.currency)}.`,
             placement: isMobile ? "top" : "bottomRight",
             duration: 6,
             actions: (
@@ -441,7 +455,19 @@ function QuickAddBody({ request }: { request: QuickAddRequest }) {
     );
   }
 
-  const amountText = amount ? formatCop(amount) : "$ 0";
+  // Mientras se escribe con coma («12,») se muestra tal cual; si no, con su formato.
+  const [intDigits, decDigits] = draft.digits.split(",");
+  const amountText =
+    cents && decDigits !== undefined ? `${fromCur} ${formatThousands(intDigits || "0") || "0"},${decDigits}` : formatMoneyIn(amount, fromCur);
+  // La tasa que resulta de lo que salió y lo que llegó (pesos por unidad de la otra moneda).
+  const impliedRate =
+    crossCurrency && amount >= 1 && toAmount >= 1
+      ? fromCur === "COP"
+        ? `${formatMoneyIn(amount / toAmount)} por ${toCur === "USD" ? "dólar" : toCur === "EUR" ? "euro" : toCur}`
+        : toCur === "COP"
+          ? `${formatMoneyIn(toAmount / amount)} por ${fromCur === "USD" ? "dólar" : fromCur === "EUR" ? "euro" : fromCur}`
+          : `${(toAmount / amount).toFixed(4).replace(".", ",")} ${toCur} por cada ${fromCur}`
+      : null;
 
   const adjustToggle = isAdjustment && (
     <Segmented
@@ -552,11 +578,14 @@ function QuickAddBody({ request }: { request: QuickAddRequest }) {
           <div className="ff-qa__amount">
             {adjustToggle}
             <MoneyInput
+              key={cents ? "cents" : "pesos"}
               size="large"
-              aria-label="Monto"
-              placeholder="Monto"
+              aria-label={`Monto${cents ? ` en ${fromCur}` : ""}`}
+              placeholder={cents ? `Monto en ${fromCur}` : "Monto"}
+              cents={cents}
+              prefix={cents ? fromCur : "$"}
               value={amount || undefined}
-              onChange={(v) => set({ digits: v ? String(Math.round(Number(v))) : "" })}
+              onChange={(v) => set({ digits: v ? keypadDigits(Number(v), cents) : "" })}
               autoFocus={Boolean(edit)}
             />
           </div>
@@ -575,12 +604,38 @@ function QuickAddBody({ request }: { request: QuickAddRequest }) {
             <AccountChips
               label={transfer ? "Cuenta de salida" : "Cuenta"}
               value={draft.accountId}
-              onChange={(id) => set({ accountId: id, ...(draft.toAccountId === id ? { toAccountId: null } : {}) })}
+              onChange={(id) =>
+                set({
+                  accountId: id,
+                  ...(draft.toAccountId === id ? { toAccountId: null } : {}),
+                  // En pesos no hay centavos: si venía de una cuenta en dólares, se quitan.
+                  ...(!currencyHasCents(currencyOf(id)) ? { digits: draft.digits.split(",")[0] } : {}),
+                })
+              }
             />
             {transfer && (
               <>
                 <span className="ff-qa__label">Llega a</span>
                 <AccountChips label="Cuenta de llegada" value={draft.toAccountId} exclude={draft.accountId} onChange={(id) => set({ toAccountId: id })} />
+                {crossCurrency && toCur && (
+                  <div className="ff-qa__fx">
+                    <span className="ff-qa__label">Llegaron ({toCur})</span>
+                    <MoneyInput
+                      key={toCur}
+                      aria-label={`Lo que llegó en ${toCur}`}
+                      placeholder={`Lo que llegó en ${toCur}`}
+                      cents={currencyHasCents(toCur)}
+                      prefix={toCur === "COP" ? "$" : toCur}
+                      value={toAmount || undefined}
+                      onChange={(v) => set({ toDigits: v ? keypadDigits(Number(v), currencyHasCents(toCur)) : "" })}
+                    />
+                    <span className="ff-hint">
+                      {impliedRate
+                        ? `Tasa de esta transferencia: ${impliedRate}. Queda guardada con el movimiento.`
+                        : `Las cuentas tienen monedas distintas: escribe lo que llegó, tal como lo dice el banco.`}
+                    </span>
+                  </div>
+                )}
               </>
             )}
           </section>
@@ -663,11 +718,19 @@ function QuickAddBody({ request }: { request: QuickAddRequest }) {
             <output className={`ff-qa__display${amount ? "" : " is-empty"}`} aria-live="polite" aria-label={`Monto: ${amountText}`}>
               {amountText}
             </output>
-            {!textFocused && <Keypad onKey={(k) => set({ digits: keypadPress(draft.digits, k) })} />}
+            {!textFocused && <Keypad decimal={cents} onKey={(k) => set({ digits: keypadPress(draft.digits, k, cents) })} />}
           </>
         )}
         <Button type="primary" size="large" block disabled={!canSave} loading={saving} onClick={() => void save()}>
-          {edit ? "Guardar cambios" : canSave ? `Anotar ${formatCop(amount)}` : transfer ? "Falta el monto o las cuentas" : "Escribe el monto"}
+          {edit
+            ? "Guardar cambios"
+            : canSave
+              ? `Anotar ${formatMoneyIn(amount, fromCur)}`
+              : crossCurrency && amount >= 1
+                ? "Falta lo que llegó"
+                : transfer
+                  ? "Falta el monto o las cuentas"
+                  : "Escribe el monto"}
         </Button>
       </div>
 

@@ -14,12 +14,19 @@ export function DebtFreePath({ overview }: { overview: CreditsOverview }) {
   if (overview.counts.active === 0) return null;
   const next = p.nextToFinish;
   const upcoming = p.timeline.slice(0, 4);
+  const linkOf = (kind: "credit" | "card" | undefined, id: string) => (kind === "card" ? `${BASE}/cards/${id}` : `${BASE}/credits/${id}`);
 
   return (
     <Billete label="Tu camino hacia una vida sin deudas" amount={formatMoney(p.currentDebt)}>
       <p className="ff-billete__sub">
         Lo que te falta pagar de tus deudas{overview.othersPending > 0 ? " (tu parte; sin lo que ayudas a pagar)" : ""}. Cada mes se van{" "}
-        <b>{formatMoney(p.monthlyCommitted)}</b> en cuotas.
+        <b>{formatMoney(p.monthlyCommitted)}</b> en cuotas{p.cards.some((c) => c.counted) ? " y pagos de tarjetas" : ""}.
+        {p.withPlans && (
+          <>
+            {" "}
+            Cuenta tus planes de pago: <Link to={`${BASE}/plan?tab=planes`}>ver o cambiar los planes</Link>.
+          </>
+        )}
       </p>
       <dl className="ff-path">
         <div>
@@ -30,7 +37,10 @@ export function DebtFreePath({ overview }: { overview: CreditsOverview }) {
           <div>
             <dt>Próxima en terminar</dt>
             <dd>
-              <Link to={`${BASE}/credits/${next.creditId}`}>{next.name}</Link>
+              <Link to={linkOf(next.kind, next.creditId)}>
+                {next.kind === "card" ? "💳 " : ""}
+                {next.name}
+              </Link>
               {next.endDate ? ` · ${monthYear(next.endDate)}` : ""}
             </dd>
           </div>
@@ -55,7 +65,11 @@ export function DebtFreePath({ overview }: { overview: CreditsOverview }) {
           {upcoming.map((t) => (
             <li key={t.creditId}>
               <span>{t.endDate ? monthYear(t.endDate) : "—"}</span>
-              <span className="ff-path__name">{t.name}</span>
+              <span className="ff-path__name">
+                {t.kind === "card" ? "💳 " : ""}
+                {t.name}
+                {t.hasPlan ? " · con plan" : ""}
+              </span>
               <span>+{formatMoney(t.freedMonthly)}/mes</span>
             </li>
           ))}

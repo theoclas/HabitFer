@@ -41,6 +41,28 @@ import type {
   ShortcutPayload,
   TransactionPayload,
   TransactionUpdate,
+  CardDetail,
+  CardProfilePayload,
+  CardPurchase,
+  CardPurchasePayload,
+  CardStatementPayload,
+  CardSummary,
+  Cashflow,
+  ConfirmRecurringPayload,
+  ConfirmRecurringResult,
+  FxRate,
+  FxRatePayload,
+  FxRatesResponse,
+  FxScenariosResponse,
+  MonthBudget,
+  PlanPreview,
+  PlansOverview,
+  PreviewPlanPayload,
+  Recurring,
+  RecurringPayload,
+  RedeferPayload,
+  RedeferPreview,
+  SavePlanPayload,
 } from "./types";
 
 /** Lo que se mira: una cuenta, un libro o todo. */
@@ -339,5 +361,182 @@ export async function downloadFinanceBackup(kind: "json" | "csv"): Promise<strin
 
 export async function importFinanceBackup(body: unknown) {
   const { data } = await api.post<FinanceImportReport>("/fernance/export/import", body, { timeout: 120000 });
+  return data;
+}
+
+/* ---------- Fase 3: tasas de cambio ---------- */
+
+export async function fetchFxRates(currency?: string) {
+  const { data } = await api.get<FxRatesResponse>("/fernance/fx/rates", { params: currency ? { currency } : undefined });
+  return data;
+}
+
+export async function saveFxRate(payload: FxRatePayload) {
+  const { data } = await api.post<FxRate>("/fernance/fx/rates", payload);
+  return data;
+}
+
+export async function deleteFxRate(id: string) {
+  await api.delete("/fernance/fx/rates/" + id);
+}
+
+/** Trae la TRM oficial del dólar (datos abiertos del Gobierno). Solo se descarga: no se envía nada tuyo. */
+export async function fetchTrm() {
+  const { data } = await api.post<FxRate>("/fernance/fx/trm", {}, { timeout: 20000 });
+  return data;
+}
+
+export async function fxScenarios(payload: { amount: number; currency: string; rates?: { label: string; rate: number }[] }) {
+  const { data } = await api.post<FxScenariosResponse>("/fernance/fx/scenarios", payload);
+  return data;
+}
+
+/* ---------- Fase 3: tarjetas ---------- */
+
+export async function fetchCards() {
+  const { data } = await api.get<CardSummary[]>("/fernance/cards");
+  return data;
+}
+
+export async function fetchCard(accountId: string) {
+  const { data } = await api.get<CardDetail>("/fernance/cards/" + accountId);
+  return data;
+}
+
+export async function saveCardProfile(accountId: string, payload: CardProfilePayload) {
+  const { data } = await api.put<CardDetail>("/fernance/cards/" + accountId + "/profile", payload);
+  return data;
+}
+
+export async function createCardStatement(accountId: string, payload: CardStatementPayload) {
+  const { data } = await api.post<CardDetail>("/fernance/cards/" + accountId + "/statements", payload);
+  return data;
+}
+
+export async function updateCardStatement(id: string, payload: Partial<CardStatementPayload>) {
+  const { data } = await api.patch<CardDetail>("/fernance/cards/statements/" + id, payload);
+  return data;
+}
+
+export async function deleteCardStatement(id: string) {
+  const { data } = await api.delete<CardDetail>("/fernance/cards/statements/" + id);
+  return data;
+}
+
+export async function previewCardPurchase(payload: CardPurchasePayload & { accountId: string }) {
+  const { data } = await api.post<CardPurchase>("/fernance/cards/purchases/preview", payload);
+  return data;
+}
+
+export async function createCardPurchase(accountId: string, payload: CardPurchasePayload) {
+  const { data } = await api.post<CardPurchase>("/fernance/cards/" + accountId + "/purchases", payload);
+  return data;
+}
+
+export async function updateCardPurchase(id: string, payload: Partial<CardPurchasePayload>) {
+  const { data } = await api.patch<CardPurchase>("/fernance/cards/purchases/" + id, payload);
+  return data;
+}
+
+export async function cancelCardPurchase(id: string) {
+  const { data } = await api.post<CardPurchase>("/fernance/cards/purchases/" + id + "/cancel", {});
+  return data;
+}
+
+export async function deleteCardPurchase(id: string) {
+  const { data } = await api.delete<{ ok: true; accountId: string }>("/fernance/cards/purchases/" + id);
+  return data;
+}
+
+export async function previewRedefer(accountId: string, payload: RedeferPayload) {
+  const { data } = await api.post<RedeferPreview>("/fernance/cards/" + accountId + "/redefer/preview", payload);
+  return data;
+}
+
+export async function applyRedefer(accountId: string, payload: RedeferPayload) {
+  const { data } = await api.post<CardPurchase>("/fernance/cards/" + accountId + "/redefer", payload);
+  return data;
+}
+
+/* ---------- Fase 3: lo que se repite ---------- */
+
+export async function fetchRecurring(opts: { book?: FinanceAccountType; archived?: boolean } = {}) {
+  const { data } = await api.get<Recurring[]>("/fernance/recurring", {
+    params: { ...(opts.book ? { book: opts.book } : {}), ...(opts.archived ? { archivados: "1" } : {}) },
+  });
+  return data;
+}
+
+export async function createRecurring(payload: RecurringPayload) {
+  const { data } = await api.post<Recurring>("/fernance/recurring", payload);
+  return data;
+}
+
+export async function updateRecurring(id: string, payload: RecurringPayload) {
+  const { data } = await api.patch<Recurring>("/fernance/recurring/" + id, payload);
+  return data;
+}
+
+/** Lo archiva (no borra lo ya confirmado). */
+export async function archiveRecurring(id: string) {
+  await api.delete("/fernance/recurring/" + id);
+}
+
+export async function restoreRecurring(id: string) {
+  const { data } = await api.post<Recurring>("/fernance/recurring/" + id + "/restore", {});
+  return data;
+}
+
+/** Confirma una vez: crea un solo movimiento real (aunque se confirme dos veces). */
+export async function confirmRecurring(id: string, payload: ConfirmRecurringPayload) {
+  const { data } = await api.post<ConfirmRecurringResult>("/fernance/recurring/" + id + "/confirm", payload);
+  return data;
+}
+
+export async function skipRecurring(id: string, dueDate: string) {
+  const { data } = await api.post<Recurring>("/fernance/recurring/" + id + "/skip", { dueDate });
+  return data;
+}
+
+/** Deshace lo confirmado o saltado de una vez (borra su movimiento). */
+export async function unconfirmRecurring(id: string, dueDate: string) {
+  const { data } = await api.post<Recurring>("/fernance/recurring/" + id + "/unconfirm", { dueDate });
+  return data;
+}
+
+/* ---------- Fase 3: planes, presupuesto y calendario ---------- */
+
+export async function fetchPlans() {
+  const { data } = await api.get<PlansOverview>("/fernance/plans");
+  return data;
+}
+
+export async function previewPlan(payload: PreviewPlanPayload) {
+  const { data } = await api.post<PlanPreview>("/fernance/plans/preview", payload);
+  return data;
+}
+
+export async function saveCreditPlan(creditId: string, payload: SavePlanPayload) {
+  const { data } = await api.put<PlansOverview>("/fernance/plans/credit/" + creditId, payload);
+  return data;
+}
+
+export async function saveCardPlan(accountId: string, payload: SavePlanPayload) {
+  const { data } = await api.put<PlansOverview>("/fernance/plans/card/" + accountId, payload);
+  return data;
+}
+
+export async function deletePlan(planId: string) {
+  const { data } = await api.delete<PlansOverview>("/fernance/plans/" + planId);
+  return data;
+}
+
+export async function fetchBudget(params: { month?: string; book?: FinanceAccountType } = {}) {
+  const { data } = await api.get<MonthBudget>("/fernance/budget", { params });
+  return data;
+}
+
+export async function fetchCalendar(params: { from?: string; to?: string; book?: FinanceAccountType; accountId?: string } = {}) {
+  const { data } = await api.get<Cashflow>("/fernance/calendar", { params });
   return data;
 }

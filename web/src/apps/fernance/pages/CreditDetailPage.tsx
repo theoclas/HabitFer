@@ -17,6 +17,7 @@ import { FfHelp } from "../components/FfHelp";
 import { InstallmentEditModal } from "../components/InstallmentEditModal";
 import { Money } from "../components/Money";
 import { PayInstallmentModal, type PayTarget } from "../components/PayInstallmentModal";
+import { PlanEditor } from "../components/plan/PlanEditor";
 import { ReplanModal } from "../components/ReplanModal";
 import { useFinanceContext } from "../context/FinanceContext";
 import { CREDIT_KIND_ICONS, capitalProgressSince, creditTags } from "../credit-form";
@@ -25,7 +26,7 @@ import type { Credit, CreditInstallment, CreditScheduleResponse } from "../types
 
 const BASE = "/app/fernance";
 
-type Tab = "resumen" | "pagos" | "amortizacion" | "condiciones" | "abono";
+type Tab = "resumen" | "pagos" | "amortizacion" | "condiciones" | "abono" | "plan";
 
 const REPLACED_LABELS = {
   REPLACED_BY_TERMS: "Reemplazada por condiciones nuevas",
@@ -81,12 +82,34 @@ export function CreditDetailPage() {
             </>
           ),
         },
-        { value: "condiciones", label: "Condiciones" },
-        ...(changeable ? [{ value: "abono" as const, label: "Simular abono" }] : []),
+        {
+          value: "condiciones",
+          label: (
+            <>
+              <span className="ff-tab-long">Condiciones</span>
+              <span className="ff-tab-short">Datos</span>
+            </>
+          ),
+        },
+        ...(changeable
+          ? [
+              {
+                value: "abono" as const,
+                label: (
+                  <>
+                    <span className="ff-tab-long">Simular abono</span>
+                    <span className="ff-tab-short">Abono</span>
+                  </>
+                ),
+              },
+              { value: "plan" as const, label: "Plan" },
+            ]
+          : []),
       ]
     : [
         { value: "resumen", label: "Resumen" },
         { value: "condiciones", label: "Condiciones" },
+        ...(changeable ? [{ value: "plan" as const, label: "Plan" }] : []),
       ];
   const asked = params.get("tab") as Tab | null;
   const tab: Tab = asked && tabs.some((t) => t.value === asked) ? asked : "resumen";
@@ -522,6 +545,8 @@ export function CreditDetailPage() {
           />
         </section>
       )}
+
+      {tab === "plan" && changeable && <PlanEditor creditId={credit.id} />}
 
       <PayInstallmentModal target={payTarget} onClose={() => setPayTarget(null)} onDone={updated} />
       {financial && <RegisterPaymentSheet intent={payIntent} credit={credit} onClose={() => setPayIntent(null)} onDone={updated} onStale={load} />}

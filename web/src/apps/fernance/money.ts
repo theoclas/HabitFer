@@ -106,6 +106,27 @@ export function formatMoney(amount: string | number | null | undefined, alwaysCe
   return `${n < 0 && cents > 0 ? "−" : ""}$ ${body}`;
 }
 
+/**
+ * Un valor en su moneda: «$ 1.500.000» en pesos (centavos solo si los hay), «USD 1.234,50» en dólares y «EUR 80,00» en
+ * euros (en las otras monedas, siempre con centavos). Igual que los mensajes de la API.
+ */
+export function formatMoneyIn(amount: string | number | null | undefined, currency: string | null | undefined = "COP"): string {
+  if (!currency || currency === "COP") return formatMoney(amount);
+  const text = formatMoney(amount, true);
+  return text.replace("$ ", `${currency} `);
+}
+
+/** Con signo, en su moneda: «+USD 12,50» o «−$ 300.000». */
+export function formatMoneyInSigned(amount: number, currency: string | null | undefined = "COP"): string {
+  if (Math.round(amount * 100) === 0) return formatMoneyIn(0, currency);
+  return (amount > 0 ? "+" : "−") + formatMoneyIn(Math.abs(amount), currency);
+}
+
+/** ¿Esta moneda lleva centavos al escribirla? (los pesos no). */
+export function currencyHasCents(currency: string | null | undefined): boolean {
+  return Boolean(currency && currency !== "COP");
+}
+
 /** Para el eje de una gráfica: «$ 6,4 M», «$ 850 mil», «$ 0». */
 export function formatMoneyShort(amount: number): string {
   const a = Math.abs(amount);

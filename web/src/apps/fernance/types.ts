@@ -83,6 +83,15 @@ export type MovementItem = {
   breakdown?: MovementBreakdown | null;
   /** Solo en los pagos: cuota, abono o cancelación. */
   paymentKind?: CreditPaymentKind | null;
+  /** La moneda de la cuenta de salida (o de la cuenta del movimiento). */
+  currency?: string;
+  /** El valor en la moneda de lo que se mira (en pesos si se mezclan monedas). */
+  baseAmount?: number;
+  /** Transferencia entre monedas: lo que llegó, en la moneda de la cuenta de llegada. */
+  toAmount?: number | null;
+  toCurrency?: string | null;
+  /** Pesos por unidad de la otra moneda en esa transferencia. */
+  fxRate?: number | null;
 };
 
 export type MovementTotals = {
@@ -105,6 +114,10 @@ export type MovementsResponse = {
   truncated: boolean;
   /** «Revisado hasta aquí» de la cuenta filtrada (con el momento, si fue con el saldo de ese día). */
   reconciled: { date: string; balance: number; stale: boolean; moment: string | null } | null;
+  /** La moneda de los totales. */
+  currency?: string;
+  /** Monedas sin tasa de cambio: lo suyo no se sumó a los totales en pesos. */
+  missingRates?: string[];
 };
 
 export type MovementsQuery = {
@@ -527,12 +540,14 @@ export type CreditsOverview = {
   path: {
     currentDebt: number;
     monthlyCommitted: number;
-    nextToFinish: { creditId: string; name: string; endDate: string | null; freedMonthly: number } | null;
+    nextToFinish: { creditId: string; kind?: "credit" | "card"; name: string; endDate: string | null; freedMonthly: number } | null;
     scheduledEndDate: string | null;
     debtFreeDate: string | null;
     pendingReasons: string[];
-    timeline: { creditId: string; name: string; endDate: string | null; freedMonthly: number }[];
-    cards: { id: string; name: string; balance: number }[];
+    timeline: { creditId: string; kind?: "credit" | "card"; name: string; endDate: string | null; freedMonthly: number; hasPlan?: boolean }[];
+    cards: { id: string; name: string; balance: number; currency?: string; counted?: boolean; payoffDate?: string | null }[];
+    /** Con la proyección de los planes: las tarjetas con pago planeado ya cuentan. */
+    withPlans?: boolean;
   };
 };
 
@@ -633,7 +648,10 @@ export type AccountBalance = {
   kind: FinanceAccountKind;
   color: string | null;
   institution: string | null;
+  currency?: string;
   balance: number;
+  /** El saldo en la moneda del total (en pesos si se mezclan monedas; null = sin tasa). */
+  baseBalance?: number | null;
   reconciledAt: string | null;
 };
 
@@ -660,7 +678,10 @@ export type FinanceSummary = {
   overdue: DueItem[];
   upcoming: DueItem[];
   projection: FinanceProjectionMonth[];
-  balances: { total: number; accounts: AccountBalance[] };
+  balances: { total: number; currency?: string; accounts: AccountBalance[] };
+  /** La moneda de los totales: la de las cuentas, o pesos si se mezclan. */
+  currency?: string;
+  missingRates?: string[];
 };
 
 export type ParseResult = {
@@ -720,6 +741,8 @@ export type AccountPayload = {
   institution?: string;
   last4?: string;
   openingBalance?: number;
+  /** COP, USD o EUR. Solo se cambia si la cuenta no tiene movimientos. */
+  currency?: string;
 };
 export type TransactionPayload = {
   type: EntryType;
@@ -732,6 +755,8 @@ export type TransactionPayload = {
   note?: string;
   source?: "MANUAL" | "TEXT" | "SHORTCUT";
   rawText?: string;
+  /** Transferencia entre monedas: lo que llegó. */
+  toAmount?: number;
 };
 export type TransactionUpdate = {
   type?: EntryType;
@@ -742,6 +767,7 @@ export type TransactionUpdate = {
   categoryId?: string | null;
   merchant?: string;
   note?: string;
+  toAmount?: number;
 };
 export type BulkPayload = { ids: string[]; delete?: boolean; categoryId?: string | null; accountId?: string; date?: string };
 export type CategoryPayload = { name: string; kind?: CategoryKind; parentId?: string; icon?: string; color?: string };
@@ -772,6 +798,14 @@ export type FinanceImportReport = {
   installments: number;
   /** Pagos de créditos con su reparto (respaldo v4). */
   creditPayments?: number;
+  /** Respaldo v5: tarjetas, tasas de cambio, fijos y planes. */
+  cardProfiles?: number;
+  cardStatements?: number;
+  cardPurchases?: number;
+  fxRates?: number;
+  recurrings?: number;
+  recurringOccurrences?: number;
+  paymentPlans?: number;
 };
 
 /** Los libros. */
@@ -980,4 +1014,490 @@ export type CreditPaymentHistory = {
     lastPaymentDate: string | null;
     overdueCount: number;
   };
+};
+
+/* ---------- Fase 3: monedas, tarjetas, lo que se repite y planes ---------- */
+
+export type Currency = "COP" | "USD" | "EUR";
+export const CURRENCIES: Currency[] = ["COP", "USD", "EUR"];
+export const CURRENCY_LABELS: Record<Currency, string> = { COP: "Pesos (COP)", USD: "Dólares (USD)", EUR: "Euros (EUR)" };
+
+export type FxSource = "MANUAL" | "TRM" | "BUDGET";
+export const FX_SOURCE_LABELS: Record<FxSource, string> = { MANUAL: "Escrita por ti", TRM: "TRM oficial", BUDGET: "De presupuesto" };
+export type FxRate = { id: string; currency: string; date: string; rate: number; source: FxSource; note: string | null; createdAt: string };
+export type PickedRate = { rate: string; date: string; source: FxSource; approximate: boolean };
+export type FxRatesResponse = {
+  rates: FxRate[];
+  summary: { currency: "USD" | "EUR"; reference: PickedRate | null; budget: PickedRate | null }[];
+  currenciesInUse: string[];
+  today: string;
+};
+export type FxRatePayload = { currency: string; date: string; rate: number; source: "MANUAL" | "BUDGET"; note?: string };
+export type FxScenario = { label: string; rate: string; base: string; difference: string };
+export type FxScenariosResponse = {
+  currency: string;
+  amount: number;
+  reference: PickedRate | null;
+  budget: PickedRate | null;
+  scenarios: FxScenario[];
+  actual: { count: number; foreign: string; budgeted: string; actual: string; difference: string; averageRate: string | null } | null;
+};
+
+/* Tarjetas */
+export type CardDetailMode = "SIMPLE" | "DETAILED";
+export type CardRateSource = "CONTRACT" | "USER_ESTIMATE";
+export type CardPurchaseKind = "PURCHASE" | "CASH_ADVANCE" | "REDEFERRED";
+export type CardPurchaseLedger = "NEW_MOVEMENT" | "LINKED" | "IN_BALANCE";
+export type CardPurchaseStatus = "ACTIVE" | "REDEFERRED" | "CANCELLED";
+export type StatementStatus = "NOTHING_DUE" | "PAID" | "MINIMUM_PAID" | "PENDING" | "OVERDUE";
+
+export const STATEMENT_STATUS_LABELS: Record<StatementStatus, string> = {
+  NOTHING_DUE: "Sin pago",
+  PAID: "Pagado",
+  MINIMUM_PAID: "Mínimo pagado",
+  PENDING: "Por pagar",
+  OVERDUE: "Vencido",
+};
+export const PURCHASE_KIND_LABELS: Record<CardPurchaseKind, string> = {
+  PURCHASE: "Compra",
+  CASH_ADVANCE: "Avance",
+  REDEFERRED: "Rediferido",
+};
+export const PURCHASE_STATUS_LABELS: Record<CardPurchaseStatus, string> = {
+  ACTIVE: "Activa",
+  REDEFERRED: "Rediferida",
+  CANCELLED: "Anulada",
+};
+
+export type CardRateView = {
+  percent: number;
+  kind: RateKind;
+  ea: string;
+  em: string;
+  labels: { ea: string; em: string };
+  source: string | null;
+};
+
+export type CardProfile = {
+  detailMode: CardDetailMode;
+  detailSince: string | null;
+  creditLimit: number | null;
+  availableReported: number | null;
+  availableReportedAt: string | null;
+  statementDay: number | null;
+  dueDay: number | null;
+  monthlyRate: string | null;
+  rateSource: string;
+  handlingFee: number | null;
+  plannedPayment: number | null;
+  payFromAccountId: string | null;
+  franchise: string | null;
+  defaultInstallments: number | null;
+  rate: CardRateView | null;
+  updatedAt: string;
+};
+
+export type CardCycle = { cutoff: string; due: string };
+export type CardStatement = {
+  id: string;
+  statementDate: string;
+  dueDate: string;
+  totalDue: number;
+  minimumDue: number | null;
+  interestCharged: number | null;
+  feesCharged: number | null;
+  note: string | null;
+  paid: number;
+  remaining: number;
+  remainingMinimum: number | null;
+  status: StatementStatus;
+};
+
+export type CardPurchaseRow = { seq: number; cutoff: string; due: string; principal: number; interest: number; payment: number; closingBalance: number };
+export type CardPurchase = {
+  id: string;
+  kind: CardPurchaseKind;
+  description: string;
+  date: string;
+  amount: number;
+  originalAmount: number | null;
+  originalCurrency: string | null;
+  installments: number;
+  system: "GERMAN" | "FRENCH";
+  hasInterest: boolean;
+  rate: CardRateView | null;
+  monthlyRate: string | null;
+  rateSource: string;
+  paidInstallmentsDeclared: number | null;
+  balanceDate: string | null;
+  balanceDeclared: number | null;
+  firstDueDate: string | null;
+  status: CardPurchaseStatus;
+  closedAt: string | null;
+  redeferredIntoId: string | null;
+  ledger: CardPurchaseLedger;
+  transactionId: string | null;
+  note: string | null;
+  createdAt: string | null;
+  previous: { installments: number | null; system: string | null; monthlyRate: string | null } | null;
+  schedule: {
+    rows: CardPurchaseRow[];
+    startPrincipal: number;
+    firstSeq: number;
+    rateUnknown: boolean;
+    totalInterest: number;
+    messages: EngineMessage[];
+    assumptions: string[];
+  } | null;
+  state: { paidCount: number; billedCount: number; outstanding: number; next: CardPurchaseRow | null; remaining: number; done: boolean } | null;
+  planError: string | null;
+};
+
+export type CardNextPayment = {
+  date: string;
+  source: "STATEMENT" | "ESTIMATE" | "PLANNED";
+  total: number | null;
+  minimum: number | null;
+  planned: number | null;
+  estimated: boolean;
+  cutoff: string | null;
+  statementId: string | null;
+  overdue: boolean;
+};
+
+export type CardSummary = {
+  id: string;
+  name: string;
+  color: string | null;
+  institution: string | null;
+  last4: string | null;
+  type: FinanceAccountType;
+  currency: string;
+  archived: boolean;
+  balance: number;
+  profile: CardProfile | null;
+  debt: number;
+  inFavor: number;
+  cycles: { last: CardCycle; next: CardCycle } | null;
+  limit: number | null;
+  availableEstimated: number | null;
+  availableReported: number | null;
+  availableReportedAt: string | null;
+  utilization: number | null;
+  detailed: boolean;
+  purchases: { active: number; outstanding: number; undetailed: number | null };
+  latestStatement: CardStatement | null;
+  next: CardNextPayment | null;
+  estimate: {
+    due: string;
+    purchases: number;
+    handlingFee: number;
+    total: number;
+    lines: { purchaseId: string; description: string; seq: number; installments: number; payment: number; interest: number }[];
+  } | null;
+  messages: EngineMessage[];
+  assumptions: string[];
+  statements: CardStatement[];
+  dues: { date: string; amount: number; interest: number; charges: number }[];
+  plan: { id: string; steps: number } | null;
+  today: string;
+  purchaseCount?: number;
+};
+
+export type CardDetail = CardSummary & {
+  purchaseList: CardPurchase[];
+  payFrom: { id: string; name: string; currency: string; archived: boolean } | null;
+  unlinkedExpenses: { id: string; date: string; amount: number; merchant: string | null; note: string | null; categoryName: string | null; categoryIcon: string | null }[];
+  recentPayments: { id: string; date: string; type: TxType; amount: number; fromName: string | null; fromCurrency: string | null; sent: number | null; note: string | null }[];
+};
+
+export type CardProfilePayload = {
+  detailMode?: CardDetailMode;
+  franchise?: string | null;
+  creditLimit?: number | null;
+  availableReported?: number | null;
+  availableReportedAt?: string | null;
+  statementDay?: number | null;
+  dueDay?: number | null;
+  rate?: RatePayload | null;
+  rateSource?: CardRateSource;
+  handlingFee?: number | null;
+  plannedPayment?: number | null;
+  defaultInstallments?: number | null;
+  payFromAccountId?: string | null;
+};
+
+export type CardStatementPayload = {
+  statementDate: string;
+  dueDate: string;
+  totalDue: number;
+  minimumDue?: number | null;
+  interestCharged?: number | null;
+  feesCharged?: number | null;
+  note?: string;
+};
+
+export type CardPurchasePayload = {
+  kind?: "PURCHASE" | "CASH_ADVANCE";
+  description: string;
+  date: string;
+  amount?: number;
+  installments: number;
+  system?: "GERMAN" | "FRENCH";
+  hasInterest: boolean;
+  rate?: RatePayload | null;
+  rateSource?: CardRateSource;
+  paidInstallmentsDeclared?: number | null;
+  balanceDate?: string | null;
+  balanceDeclared?: number | null;
+  firstDueDate?: string | null;
+  originalAmount?: number | null;
+  originalCurrency?: string | null;
+  note?: string;
+  ledger?: CardPurchaseLedger;
+  transactionId?: string;
+  categoryId?: string | null;
+};
+
+export type RedeferPayload = {
+  purchaseIds?: string[];
+  amount?: number;
+  date: string;
+  installments: number;
+  system?: "GERMAN" | "FRENCH";
+  hasInterest: boolean;
+  rate?: RatePayload | null;
+  rateSource?: CardRateSource;
+  previousInstallments?: number | null;
+  description?: string;
+  note?: string;
+};
+
+export type RedeferSide = { firstPayment: number; remainingInterest: number; remainingTotal: number; endDate: string | null; installments: number };
+export type RedeferPreview = {
+  currency: string;
+  amount: number;
+  sources: { id: string; description: string; outstanding: number; remaining: number }[];
+  before: RedeferSide | null;
+  after: RedeferSide;
+  difference: { firstPayment: number; interest: number; total: number } | null;
+  schedule: { rows: CardPurchaseRow[]; rateUnknown: boolean; messages: EngineMessage[]; assumptions: string[] };
+  switchesToDetailed: boolean;
+  notes: string[];
+};
+
+/* Lo que se repite */
+export type RecurringType = "INCOME" | "EXPENSE" | "TRANSFER";
+export type Recurrence = "ONCE" | "WEEKLY" | "BIWEEKLY" | "SEMIMONTHLY" | "MONTHLY" | "YEARLY";
+export type WeekendShift = "NONE" | "BEFORE" | "AFTER";
+export const RECURRENCE_LABELS: Record<Recurrence, string> = {
+  ONCE: "Una vez",
+  WEEKLY: "Cada semana",
+  BIWEEKLY: "Cada 14 días",
+  SEMIMONTHLY: "Cada quincena",
+  MONTHLY: "Cada mes",
+  YEARLY: "Cada año",
+};
+export const RECURRING_TYPE_LABELS: Record<RecurringType, string> = { INCOME: "Ingreso", EXPENSE: "Gasto", TRANSFER: "Transferencia" };
+export type Occurrence = { dueDate: string; date: string };
+
+export type Recurring = {
+  id: string;
+  type: RecurringType;
+  name: string;
+  amount: number;
+  estimated: boolean;
+  accountId: string;
+  accountName: string;
+  accountKind: FinanceAccountKind;
+  currency: string;
+  toAccountId: string | null;
+  toAccountName: string | null;
+  toAccountKind: FinanceAccountKind | null;
+  toCurrency: string | null;
+  categoryId: string | null;
+  categoryName: string | null;
+  categoryIcon: string | null;
+  frequency: Recurrence;
+  intervalCount: number;
+  dayOfMonth: number | null;
+  secondDay: number | null;
+  month: number | null;
+  startDate: string;
+  endDate: string | null;
+  weekendShift: WeekendShift;
+  note: string | null;
+  archived: boolean;
+  monthly: number;
+  next: Occurrence | null;
+  pending: Occurrence[];
+  lastConfirmed: { dueDate: string; transactionId: string | null } | null;
+  occurrences: { dueDate: string; status: "CONFIRMED" | "SKIPPED"; transactionId: string | null }[];
+};
+
+export type RecurringPayload = {
+  type?: RecurringType;
+  name?: string;
+  amount?: number;
+  estimated?: boolean;
+  accountId?: string;
+  toAccountId?: string | null;
+  categoryId?: string | null;
+  frequency?: Recurrence;
+  intervalCount?: number;
+  dayOfMonth?: number | null;
+  secondDay?: number | null;
+  month?: number | null;
+  startDate?: string;
+  endDate?: string | null;
+  weekendShift?: WeekendShift;
+  note?: string;
+};
+export type ConfirmRecurringPayload = { dueDate: string; amount?: number; date?: string; toAmount?: number };
+export type ConfirmRecurringResult = { alreadyConfirmed: boolean; recurring: Recurring };
+
+/* Planes de pago (solo proyección) */
+export type PlanStepKind = "RECURRING" | "ONE_TIME" | "PAYOFF" | "ROLLOVER";
+export const PLAN_STEP_LABELS: Record<PlanStepKind, string> = {
+  RECURRING: "Cada mes",
+  ONE_TIME: "Un abono",
+  PAYOFF: "Pagar todo",
+  ROLLOVER: "Al terminar otra deuda",
+};
+export type PlanStep = {
+  id?: string;
+  kind: PlanStepKind;
+  amount: number | null;
+  startDate: string | null;
+  endDate: string | null;
+  repetitions: number | null;
+  afterCreditId: string | null;
+  afterCardAccountId: string | null;
+  label: string | null;
+};
+export type PlanStepPayload = Partial<Omit<PlanStep, "id">> & { kind: PlanStepKind };
+export type SavePlanPayload = { steps: PlanStepPayload[]; fromAccountId?: string | null; note?: string };
+export type PreviewPlanPayload = SavePlanPayload & { creditId?: string; cardAccountId?: string };
+
+export type ProjectionRow = {
+  date: string;
+  opening: string;
+  interest: string;
+  charges: string;
+  required: string;
+  planned: string;
+  payment: string;
+  principal: string;
+  closing: string;
+  leftover: string;
+  notes: string[];
+};
+export type DebtProjection = {
+  key: string;
+  name: string;
+  rows: ProjectionRow[];
+  payoffDate: string | null;
+  lastPayment: string | null;
+  totalInterest: string;
+  totalCharges: string;
+  totalPaid: string;
+  leftoverTotal: string;
+  freed: { from: string; monthly: string } | null;
+  rateUnknown: boolean;
+  rateEstimated: boolean;
+  hasPlan: boolean;
+  messages: EngineMessage[];
+  assumptions: string[];
+};
+export type PlanDebt = {
+  key: string;
+  kind: "credit" | "card";
+  id: string;
+  name: string;
+  currency: string;
+  accountId: string;
+  fromAccountId: string | null;
+  fromAccountName: string | null;
+  ownership: CreditOwnership | null;
+  balance: number;
+  rateLabel: string | null;
+  /** El pago mensual anotado (crédito o tarjeta). */
+  plannedPayment?: number | null;
+  plan: { id: string; fromAccountId: string | null; note: string | null; steps: PlanStep[] } | null;
+  projection: DebtProjection;
+};
+export type PlansOverview = {
+  today: string;
+  debts: PlanDebt[];
+  debtFreeDate: string | null;
+  timeline: { key: string; name: string; payoffDate: string; freedMonthly: string; currency: string }[];
+  notes: string[];
+};
+export type PlanPreview = {
+  today: string;
+  key: string;
+  before: DebtProjection | null;
+  after: PlanDebt;
+  debtFreeBefore: string | null;
+  debtFreeAfter: string | null;
+  difference: { interest: number; paid: number; payoffBefore: string | null; payoffAfter: string | null } | null;
+  others: { key: string; name: string; payoffBefore: string | null; payoffAfter: string | null }[];
+};
+
+/* Presupuesto del mes y calendario */
+export type BudgetKind = "INCOME" | "EXPENSE" | "SAVINGS" | "DEBT";
+export type BudgetLine = { name: string; kind: BudgetKind; total: string; times: number; dates: string[]; card: boolean; estimated: boolean; ref?: string };
+export type MonthBudget = {
+  month: string;
+  income: string;
+  expense: string;
+  savings: string;
+  debt: string;
+  debtCards: string;
+  available: string;
+  availableWithoutCards: string;
+  lines: BudgetLine[];
+  currency: string;
+  today: string;
+  from: string;
+  to: string;
+  cardCharges: { name: string; card: string; cardId: string; total: number; dates: string[] }[];
+  notes: string[];
+  missingRates: string[];
+};
+
+export type CashEventKind = "INCOME" | "EXPENSE" | "TRANSFER" | "INSTALLMENT" | "CARD_PAYMENT" | "PLAN_PAYMENT" | "CARD_CUTOFF" | "CARD_DUE";
+export type CashEvent = {
+  date: string;
+  amount: string;
+  kind: CashEventKind;
+  label: string;
+  projected: boolean;
+  overdue?: boolean;
+  estimated?: boolean;
+  ref?: string;
+  dueDate?: string;
+  currency?: string;
+  originalAmount?: string;
+  /** Un ingreso sin confirmar no suma: lo que se esperaba. */
+  expected?: string;
+};
+export type CashDay = { date: string; opening: string; income: string; expense: string; closing: string; projected: boolean; events: CashEvent[] };
+export type CashPeriod = { key: string; from: string; to: string; income: string; expense: string; net: string; closing: string; lowest: string };
+export type Cashflow = {
+  from: string;
+  to: string;
+  opening: string;
+  closing: string;
+  income: string;
+  expense: string;
+  days: CashDay[];
+  quincenas: CashPeriod[];
+  lowest: { date: string; balance: string };
+  negativeDays: string[];
+  currency: string;
+  today: string;
+  accounts: { id: string; name: string; currency: string }[];
+  notes: string[];
+  missingRates: string[];
 };

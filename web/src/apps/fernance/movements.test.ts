@@ -8,6 +8,8 @@ import {
   encodeScope,
   firstReconciled,
   groupByDay,
+  keypadAmount,
+  keypadDigits,
   keypadPress,
   pickerCategories,
 } from "./movements.ts";
@@ -147,5 +149,30 @@ describe("keypadPress", () => {
     assert.equal(keypadPress(v, "clear"), "");
     assert.equal(keypadPress(v, "x"), "18000");
     assert.equal(keypadPress("999999999999", "1"), "999999999999");
+  });
+});
+
+describe("keypadPress con centavos (dólares o euros)", () => {
+  it("acepta una coma y hasta dos centavos", () => {
+    let v = "";
+    for (const k of [",", "5"]) v = keypadPress(v, k, true);
+    assert.equal(v, "0,5");
+    v = "";
+    for (const k of ["1", "2", ",", "5", "0", "9", ","]) v = keypadPress(v, k, true);
+    assert.equal(v, "12,50");
+    assert.equal(keypadPress("12,5", "000", true), "12,5");
+    assert.equal(keypadPress("12,50", "back", true), "12,5");
+  });
+  it("en pesos la coma no hace nada", () => {
+    assert.equal(keypadPress("1500", ","), "1500");
+  });
+  it("lee y escribe el valor", () => {
+    assert.equal(keypadAmount("12,5"), 12.5);
+    assert.equal(keypadAmount("0,"), 0);
+    assert.equal(keypadAmount(""), 0);
+    assert.equal(keypadAmount("18000"), 18000);
+    assert.equal(keypadDigits(12.5, true), "12,5");
+    assert.equal(keypadDigits(1500.4), "1500");
+    assert.equal(keypadDigits(0, true), "");
   });
 });

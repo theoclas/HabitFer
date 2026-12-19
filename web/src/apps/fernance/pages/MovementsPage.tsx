@@ -15,7 +15,7 @@ import { MovementRow } from "../components/MovementRow";
 import { PeriodPicker } from "../components/PeriodPicker";
 import { ScopeSelector } from "../components/ScopeSelector";
 import { monthLabel, rangeLabel, useFinanceContext } from "../context/FinanceContext";
-import { formatCop, formatCopSigned, formatMoney } from "../money";
+import { formatMoneyIn, formatMoneyInSigned } from "../money";
 import { categoryLabel, categoryTree, dayHeading, firstReconciled, groupByDay } from "../movements";
 import { MOVEMENT_TYPE_LABELS, type CategoryKind, type MovementItem, type MovementType, type MovementsResponse } from "../types";
 
@@ -42,6 +42,7 @@ export function MovementsPage() {
   const [allDates, setAllDates] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [data, setData] = useState<MovementsResponse | null>(null);
+  const cur = data?.currency ?? "COP";
   const [error, setError] = useState<string | null>(null);
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -148,7 +149,7 @@ export function MovementsPage() {
     <div className={`ff-reconciled${reconciled.stale ? " is-stale" : ""}`} role="note">
       {reconciled.stale
         ? `⚠ Cambió algo de lo que ya estaba cuadrado (hasta el ${longDate(reconciled.date, today)}): ya no cuadra con el banco. Vuelve a cuadrar la cuenta.`
-        : `✓ Revisado hasta aquí: cuadraba con el banco (${formatCop(reconciled.balance)}) el ${longDate(reconciled.date, today)}.`}
+        : `✓ Revisado hasta aquí: cuadraba con el banco (${formatMoneyIn(reconciled.balance, cur)}) el ${longDate(reconciled.date, today)}.`}
     </div>
   );
 
@@ -258,30 +259,35 @@ export function MovementsPage() {
       {data && (
         <div className="ff-totals" aria-live="polite">
           <span>
-            Entró <Money value={data.totals.income} tone="in" />
+            Entró <Money value={data.totals.income} tone="in" currency={cur} />
           </span>
           <span>
-            Salió <Money value={data.totals.expense + data.totals.installments} tone="out" />
+            Salió <Money value={data.totals.expense + data.totals.installments} tone="out" currency={cur} />
           </span>
           {data.totals.transfersIn + data.totals.transfersOut > 0 && (
             <span>
-              Transferencias <b>{formatCopSigned(data.totals.transfersIn - data.totals.transfersOut)}</b>
+              Transferencias <b>{formatMoneyInSigned(data.totals.transfersIn - data.totals.transfersOut, cur)}</b>
             </span>
           )}
           {data.totals.adjustments !== 0 && (
             <span>
-              Ajustes <b>{formatCopSigned(data.totals.adjustments)}</b>
+              Ajustes <b>{formatMoneyInSigned(data.totals.adjustments, cur)}</b>
             </span>
           )}
           {(data.totals.creditPrincipal ?? 0) + (data.totals.creditCost ?? 0) > 0 && (
             <span title="De lo pagado a créditos con su reparto: lo que bajó la deuda y lo que costó (intereses, seguros y cargos).">
-              A créditos: capital <b>{formatMoney(data.totals.creditPrincipal ?? 0)}</b> · intereses y cargos <b>{formatMoney(data.totals.creditCost ?? 0)}</b>
+              A créditos: capital <b>{formatMoneyIn(data.totals.creditPrincipal ?? 0, cur)}</b> · intereses y cargos <b>{formatMoneyIn(data.totals.creditCost ?? 0, cur)}</b>
             </span>
           )}
           <span className="ff-totals__net">
-            Neto <Money value={data.totals.net} signed tone="auto" />
+            Neto <Money value={data.totals.net} signed tone="auto" currency={cur} />
           </span>
           <span className="ff-hint">{data.totals.count === 1 ? "1 movimiento" : `${data.totals.count} movimientos`}</span>
+          {data.missingRates && data.missingRates.length > 0 && (
+            <span className="ff-hint">
+              Sin tasa de cambio para {data.missingRates.join(" y ")}: esos movimientos no se suman a los totales en pesos. Escríbela en Cuentas › Dólares y euros.
+            </span>
+          )}
         </div>
       )}
 
@@ -316,7 +322,7 @@ export function MovementsPage() {
               {g.items[0]?.id === markId && reconciledMark}
               <div className="ff-day">
                 <span className="ff-day__name">{dayHeading(g.date, today)}</span>
-                {g.net !== 0 && <Money value={g.net} signed tone="auto" className="ff-day__net" />}
+                {g.net !== 0 && <Money value={g.net} signed tone="auto" className="ff-day__net" currency={cur} />}
               </div>
               <div className="ff-list">
                 {g.items.map((m, k) => (
@@ -324,6 +330,7 @@ export function MovementsPage() {
                     {k > 0 && m.id === markId && reconciledMark}
                     <MovementRow
                       m={m}
+                      scopeCurrency={cur}
                       onOpen={() => open(m)}
                       selectable={selecting}
                       selected={selected.has(m.id)}

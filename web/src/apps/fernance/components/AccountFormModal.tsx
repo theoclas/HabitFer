@@ -6,11 +6,14 @@ import {
   ACCOUNT_KIND_ICONS,
   ACCOUNT_KIND_LABELS,
   ACCOUNT_TYPE_LABELS,
+  CURRENCIES,
   INSTITUTIONS,
+  type Currency,
   type FinanceAccount,
   type FinanceAccountKind,
   type FinanceAccountType,
 } from "../types";
+import { currencyHasCents } from "../money";
 import { MoneyInput } from "./MoneyInput";
 
 const COLORS = ["#D4AF37", "#0D6E4C", "#2F7FB5", "#A64A22", "#8E4FB0", "#C2185B", "#5A6860"];
@@ -31,6 +34,7 @@ type Values = {
   institution?: string;
   last4?: string;
   opening?: number;
+  currency: Currency;
 };
 
 export function AccountFormModal({ open, account, onClose, onDone }: Props) {
@@ -41,6 +45,8 @@ export function AccountFormModal({ open, account, onClose, onDone }: Props) {
   const kind = Form.useWatch("kind", form) as FinanceAccountKind | undefined;
   const isCard = kind === "CREDIT_CARD";
   const isCash = kind === "CASH";
+  const currency = (Form.useWatch("currency", form) as Currency | undefined) ?? "COP";
+  const cents = currencyHasCents(currency);
 
   useEffect(() => {
     if (!open) return;
@@ -53,10 +59,11 @@ export function AccountFormModal({ open, account, onClose, onDone }: Props) {
         institution: account.institution ?? "",
         last4: account.last4 ?? "",
         opening: Math.abs(account.openingBalance) || undefined,
+        currency: (account.currency as Currency) ?? "COP",
       });
     else {
       form.resetFields();
-      form.setFieldsValue({ type: "PERSONAL", kind: "SAVINGS", color: COLORS[0] });
+      form.setFieldsValue({ type: "PERSONAL", kind: "SAVINGS", color: COLORS[0], currency: "COP" });
     }
   }, [open, account, form]);
 
@@ -64,7 +71,7 @@ export function AccountFormModal({ open, account, onClose, onDone }: Props) {
     const v = await form.validateFields();
     setSaving(true);
     try {
-      const opening = v.opening ? Math.round(v.opening) : 0;
+      const opening = v.opening ? (currencyHasCents(v.currency) ? Math.round(v.opening * 100) / 100 : Math.round(v.opening)) : 0;
       const payload = {
         name: v.name.trim(),
         type: v.type,
@@ -74,6 +81,8 @@ export function AccountFormModal({ open, account, onClose, onDone }: Props) {
         last4: v.kind === "CASH" || v.kind === "OTHER" ? "" : (v.last4 ?? "").trim(),
         // En una tarjeta, lo que se debía al empezar es un saldo negativo.
         openingBalance: v.kind === "CREDIT_CARD" ? -opening : opening,
+        // La moneda solo se manda si cambió (la API la rechaza si la cuenta ya tiene movimientos).
+        ...(!account || account.currency !== v.currency ? { currency: v.currency } : {}),
       };
       if (account) await updateFinanceAccount(account.id, payload);
       else await createFinanceAccount(payload);
@@ -134,6 +143,19 @@ export function AccountFormModal({ open, account, onClose, onDone }: Props) {
           </Form.Item>
         )}
         <Form.Item
+          name="currency"
+          label="Moneda"
+          extra={
+            account
+              ? "Solo se puede cambiar si la cuenta todavía no tiene movimientos ni créditos."
+              : currency === "COP"
+                ? "Casi todas tus cuentas van en pesos. Una cuenta en dólares o euros guarda sus valores en esa moneda."
+                : `Esta cuenta lleva todo en ${currency}. Para pasarle plata desde una cuenta en pesos, anota una transferencia y escribe lo que llegó.`
+          }
+        >
+          <Segmented block options={CURRENCIES.map((c) => ({ value: c, label: c === "COP" ? "Pesos" : c === "USD" ? "Dólares" : "Euros" }))} />
+        </Form.Item>
+        <Form.Item
           name="opening"
           label={isCard ? "Lo que debías al empezar" : "Saldo al empezar"}
           extra={
@@ -144,7 +166,7 @@ export function AccountFormModal({ open, account, onClose, onDone }: Props) {
                 : "Lo que tenía antes de lo que anotes aquí. Después la puedes cuadrar con el banco."
           }
         >
-          <MoneyInput min={0} placeholder="0" />
+          <MoneyInput key={cents ? "cents" : "pesos"} min={0} placeholder="0" cents={cents} allowZero prefix={cents ? currency : "$"} />
         </Form.Item>
         <Form.Item name="color" label="Color">
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }} role="radiogroup" aria-label="Color de la cuenta">

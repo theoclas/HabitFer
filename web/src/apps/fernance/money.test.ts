@@ -9,6 +9,9 @@ import {
   formatMoneyShort,
   formatPercent,
   formatRateInput,
+  currencyHasCents,
+  formatMoneyIn,
+  formatMoneyInSigned,
   formatThousands,
   formatThousandsCents,
   fullDate,
@@ -135,4 +138,16 @@ test("parsePercentInput: punto o coma decimal", () => {
   assert.equal(parsePercentInput("2,1612 %"), 2.1612);
   assert.equal(parsePercentInput("abc"), null);
   assert.equal(parsePercentInput(""), null);
+});
+
+test("formatMoneyIn: cada moneda con su forma", () => {
+  assert.equal(formatMoneyIn(1500000, "COP"), "$ 1.500.000");
+  assert.equal(formatMoneyIn("6426566.62"), "$ 6.426.566,62");
+  assert.equal(formatMoneyIn(1234.5, "USD"), "USD 1.234,50");
+  assert.equal(formatMoneyIn(80, "EUR"), "EUR 80,00");
+  assert.equal(formatMoneyIn(-12.5, "USD"), "−USD 12,50");
+  assert.equal(formatMoneyInSigned(12.5, "USD"), "+USD 12,50");
+  assert.equal(formatMoneyInSigned(-300000), "−$ 300.000");
+  assert.equal(currencyHasCents("USD"), true);
+  assert.equal(currencyHasCents("COP"), false);
 });

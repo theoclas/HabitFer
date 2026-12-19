@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { todayKey } from "../../../utils/dates";
 import { apiErrorMessage } from "../../habitfer/format";
 import { reconcileAccount } from "../api";
-import { formatCop, formatCopSigned } from "../money";
+import { currencyHasCents, formatMoneyIn, formatMoneyInSigned } from "../money";
 import type { FinanceAccount } from "../types";
 import { MoneyInput } from "./MoneyInput";
 
@@ -22,6 +22,9 @@ export function ReconcileModal({ account, onClose, onDone }: Props) {
   const [date, setDate] = useState(today);
   const [saving, setSaving] = useState(false);
   const isCard = account?.kind === "CREDIT_CARD";
+  const cur = account?.currency ?? "COP";
+  const cents = currencyHasCents(cur);
+  const round = (v: number) => (cents ? Math.round(v * 100) / 100 : Math.round(v));
 
   useEffect(() => {
     if (!account) return;
@@ -31,7 +34,7 @@ export function ReconcileModal({ account, onClose, onDone }: Props) {
 
   const current = account?.balance ?? 0;
   const bank = value === null ? null : isCard ? -value : value;
-  const diff = bank === null ? null : Math.round(bank - current);
+  const diff = bank === null ? null : round(bank - current);
 
   const submit = async () => {
     if (!account || bank === null) return;
@@ -41,7 +44,7 @@ export function ReconcileModal({ account, onClose, onDone }: Props) {
       message.success(
         r.adjustment === 0
           ? `«${account.name}» ya cuadraba con el banco`
-          : `«${account.name}» cuadrada: se anotó un ajuste de ${formatCopSigned(r.adjustment)}`,
+          : `«${account.name}» cuadrada: se anotó un ajuste de ${formatMoneyInSigned(r.adjustment, cur)}`,
         5,
       );
       onDone();
@@ -72,10 +75,14 @@ export function ReconcileModal({ account, onClose, onDone }: Props) {
       <Form layout="vertical" requiredMark={false}>
         <Form.Item label={isCard ? "Lo que debes según el banco" : "Saldo que dice el banco"}>
           <MoneyInput
+            key={cents ? "c" : "p"}
             min={0}
             autoFocus
+            cents={cents}
+            allowZero
+            prefix={cents ? cur : "$"}
             value={value ?? undefined}
-            onChange={(v) => setValue(v === null || v === undefined ? null : Math.round(Number(v)))}
+            onChange={(v) => setValue(v === null || v === undefined ? null : round(Number(v)))}
             aria-label={isCard ? "Lo que debes según el banco" : "Saldo que dice el banco"}
           />
         </Form.Item>
@@ -92,12 +99,12 @@ export function ReconcileModal({ account, onClose, onDone }: Props) {
       </Form>
       {account && (
         <p className="ff-preview">
-          Hoy FerFinance dice {formatCop(isCard ? -current : current)}
+          Hoy FerFinance dice {formatMoneyIn(isCard ? -current : current, cur)}
           {isCard ? " de deuda" : ""}.
           {date === today && diff !== null && (
             <>
               {" "}
-              {diff === 0 ? "Ya cuadra: no hay que ajustar nada." : `Se anotará un ajuste de ${formatCopSigned(diff)}.`}
+              {diff === 0 ? "Ya cuadra: no hay que ajustar nada." : `Se anotará un ajuste de ${formatMoneyInSigned(diff, cur)}.`}
             </>
           )}
         </p>

@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { todayKey } from "../../../utils/dates";
 import { apiErrorMessage } from "../../habitfer/format";
 import { fetchCredits, fetchCreditsOverview } from "../api";
+import { CardsSection } from "../components/card/CardsSection";
 import { ScopeSelector } from "../components/ScopeSelector";
 import { CreditStatusChip, EmptyState, longDate } from "../components/bits";
 import { CreditWizard } from "../components/credit/CreditWizard";
@@ -285,6 +286,8 @@ export function CreditsPage() {
           ))}
         </div>
       )}
+
+      {tab === "active" && !scopeParams.accountId && <CardsSection />}
 
       <CreditWizard
         open={createOpen}

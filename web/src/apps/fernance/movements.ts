@@ -90,11 +90,38 @@ export function categoryLabel(categories: FinanceCategory[], id: string | null |
 
 const MAX_DIGITS = 12;
 
-/** Una tecla del teclado de plata sobre lo que ya se escribió (solo dígitos, sin ceros a la izquierda). */
-export function keypadPress(current: string, key: string): string {
+/**
+ * Una tecla del teclado de plata sobre lo que ya se escribió (dígitos sin ceros a la izquierda). Con `cents` (una
+ * cuenta en dólares o euros) también acepta la coma y hasta dos centavos: «12,5» → 12,50.
+ */
+export function keypadPress(current: string, key: string, cents = false): string {
   if (key === "back") return current.slice(0, -1);
   if (key === "clear") return "";
+  if (key === ",") {
+    if (!cents || current.includes(",")) return current;
+    return (current || "0") + ",";
+  }
   if (!/^\d+$/.test(key)) return current;
+  const comma = current.indexOf(",");
+  if (comma >= 0) {
+    const decimals = current.slice(comma + 1) + key;
+    return decimals.length > 2 ? current : current.slice(0, comma + 1) + decimals;
+  }
   const next = (current + key).replace(/^0+/, "");
   return next.length > MAX_DIGITS ? current : next;
+}
+
+/** Lo escrito en el teclado como número: «1500» → 1500, «12,5» → 12.5. */
+export function keypadAmount(digits: string): number {
+  if (!digits) return 0;
+  const n = Number(digits.replace(",", "."));
+  return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
+}
+
+/** Un valor para el teclado: 12.5 → «12,5»; en pesos, sin centavos. */
+export function keypadDigits(amount: number, cents = false): string {
+  if (!Number.isFinite(amount) || amount <= 0) return "";
+  if (!cents) return String(Math.round(amount));
+  const r = Math.round(amount * 100) / 100;
+  return String(r).replace(".", ",");
 }

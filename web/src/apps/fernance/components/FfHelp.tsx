@@ -75,6 +75,42 @@ export const GLOSSARY = {
     title: "Lo mínimo de este periodo",
     text: "Lo que falta de las cuotas vencidas y de la cuota de este periodo: lo que debes pagar para no quedar en mora. Los abonos que planeas son voluntarios: si un mes no abonas, nada queda vencido mientras pagues la cuota.",
   },
+  corte: {
+    title: "Fecha de corte",
+    text: "El día en que el banco cierra las compras del mes de la tarjeta y saca el extracto. Lo que compras después del corte llega en el extracto siguiente.",
+  },
+  fechaLimite: {
+    title: "Fecha límite de pago",
+    text: "Hasta ese día puedes pagar lo del extracto sin quedar en mora. Si pagas al menos el mínimo, el extracto no queda vencido aunque falte el resto.",
+  },
+  minimoTarjeta: {
+    title: "Pago mínimo de la tarjeta",
+    text: "Lo menos que pide el banco en el extracto. FerFinance no lo inventa: lo toma de tu extracto. En una tarjeta detallada lo estima con las cuotas de tus compras y lo marca como estimado.",
+  },
+  cupo: {
+    title: "Cupo",
+    text: "Lo máximo que te presta la tarjeta. El disponible es el cupo menos lo que debes. Usar mucho del cupo (más de la mitad) suele salir caro.",
+  },
+  rediferir: {
+    title: "Rediferir",
+    text: "Pasar lo que falta de una o varias compras a un plazo nuevo (con la tasa que te den). La cuota baja, pero casi siempre pagas más intereses en total: FerFinance te muestra el antes y el después.",
+  },
+  trm: {
+    title: "TRM",
+    text: "La tasa representativa del mercado: el valor oficial del dólar en pesos de cada día, que publica el Gobierno. FerFinance la puede traer de datos.gov.co (solo descarga el número; no envía nada tuyo).",
+  },
+  tasaPresupuesto: {
+    title: "Tasa de presupuesto",
+    text: "La tasa del dólar o del euro con la que tú decides planear (por ejemplo, un poco más alta que la de hoy, para no quedarte corto). No cambia lo ya anotado: cada movimiento guarda su propia tasa.",
+  },
+  proyectado: {
+    title: "Proyectado",
+    text: "Lo que va a pasar si todo sigue como está anotado: tus fijos, cuotas y planes. No toca tu saldo real hasta que confirmas cada movimiento.",
+  },
+  alTerminar: {
+    title: "Al terminar otra deuda",
+    text: "Cuando termines de pagar una deuda, lo que pagabas cada mes se pasa a esta. Así la siguiente se acaba más rápido (la bola de nieve).",
+  },
 } as const;
 
 export type GlossaryKey = keyof typeof GLOSSARY;

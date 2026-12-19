@@ -8,11 +8,12 @@ import { Billete } from "../components/Billete";
 import { DateBlock, EmptyState } from "../components/bits";
 import { Money } from "../components/Money";
 import { MovementRow } from "../components/MovementRow";
+import { InPesos } from "../components/InPesos";
 import { PayInstallmentModal, type PayTarget } from "../components/PayInstallmentModal";
 import { PeriodPicker } from "../components/PeriodPicker";
 import { ScopeSelector } from "../components/ScopeSelector";
 import { monthLabel, rangeLabel, useFinanceContext } from "../context/FinanceContext";
-import { dueLabel, formatCop } from "../money";
+import { dueLabel, formatCop, formatMoneyIn } from "../money";
 import { ACCOUNT_KIND_ICONS, ACCOUNT_TYPE_LABELS, type DueItem, type FinanceSummary, type MovementItem } from "../types";
 
 const BASE = "/app/fernance";
@@ -91,6 +92,10 @@ export function DashboardPage() {
 
   const totals = summary?.totals;
   const out = totals ? totals.expense + totals.paidInstallments : 0;
+  // Los totales van en la moneda de lo que se mira (en pesos si se mezclan monedas); cada cuenta, en la suya.
+  const cur = summary?.currency ?? "COP";
+  const fm = (v: number) => (cur === "COP" ? formatCop(v) : formatMoneyIn(v, cur));
+  const fa = (v: number, c?: string) => (!c || c === "COP" ? formatCop(v) : formatMoneyIn(v, c));
 
   return (
     <div className="ff-page">
@@ -119,26 +124,31 @@ export function DashboardPage() {
       {summary && totals && (
         <div className="ff-dash">
           <div className="ff-dash__main">
-            <Billete label={`${scopeName} · hoy`} amount={formatCop(summary.balances.total)} negative={summary.balances.total < 0}>
+            <Billete label={`${scopeName} · hoy`} amount={fm(summary.balances.total)} negative={summary.balances.total < 0}>
               <p className="ff-billete__sub">
-                En {periodName} entró <b>{formatCop(totals.income)}</b> y salió <b>{formatCop(out)}</b>
+                En {periodName} entró <b>{fm(totals.income)}</b> y salió <b>{fm(out)}</b>
                 {totals.paidInstallments > 0 && (
                   <>
                     {" "}
-                    ({formatCop(totals.expense)} en gastos y {formatCop(totals.paidInstallments)} en cuotas)
+                    ({fm(totals.expense)} en gastos y {fm(totals.paidInstallments)} en cuotas)
                   </>
                 )}
                 .
-                {totals.transfersOut > 0 && <> Pasaste {formatCop(totals.transfersOut)} a otro libro.</>}
+                {totals.transfersOut > 0 && <> Pasaste {fm(totals.transfersOut)} a otro libro.</>}
                 {totals.committed > 0 && (
                   <>
                     {" "}
-                    Faltan <b>{formatCop(totals.committed)}</b> en cuotas por pagar.
+                    Faltan <b>{fm(totals.committed)}</b> en cuotas por pagar.
                   </>
                 )}
               </p>
             </Billete>
 
+            {summary.missingRates && summary.missingRates.length > 0 && (
+              <p className="ff-hint" role="note">
+                Falta la tasa de cambio de {summary.missingRates.join(" y ")}: esas cuentas no se suman al total en pesos. Escríbela en Cuentas › Dólares y euros.
+              </p>
+            )}
             {!accountId && summary.balances.accounts.length > 0 && (
               <div className="ff-accstrip" role="list" aria-label="Saldo de cada cuenta">
                 {summary.balances.accounts.map((a) => (
@@ -152,16 +162,17 @@ export function DashboardPage() {
                       setScope({ accountId: a.id });
                       navigate(`${BASE}/movements`);
                     }}
-                    aria-label={`${a.name}: ${a.kind === "CREDIT_CARD" && a.balance < 0 ? `debes ${formatCop(-a.balance)}` : formatCop(a.balance)}. Ver sus movimientos`}
+                    aria-label={`${a.name}: ${a.kind === "CREDIT_CARD" && a.balance < 0 ? `debes ${fa(-a.balance, a.currency)}` : fa(a.balance, a.currency)}. Ver sus movimientos`}
                   >
                     <span className="ff-accmini__name">
                       <span aria-hidden="true">{ACCOUNT_KIND_ICONS[a.kind]}</span> {a.name}
                     </span>
                     {a.kind === "CREDIT_CARD" && a.balance < 0 ? (
-                      <span className="ff-accmini__value is-debt">Debes {formatCop(-a.balance)}</span>
+                      <span className="ff-accmini__value is-debt">Debes {fa(-a.balance, a.currency)}</span>
                     ) : (
-                      <span className={`ff-accmini__value${a.balance < 0 ? " is-debt" : ""}`}>{formatCop(a.balance)}</span>
+                      <span className={`ff-accmini__value${a.balance < 0 ? " is-debt" : ""}`}>{fa(a.balance, a.currency)}</span>
                     )}
+                    {a.balance !== 0 && <InPesos short amount={a.kind === "CREDIT_CARD" && a.balance < 0 ? -a.balance : a.balance} currency={a.currency} />}
                   </button>
                 ))}
               </div>
@@ -170,19 +181,19 @@ export function DashboardPage() {
             <div className="ff-tiles">
               <div className="ff-tile ff-tile--in">
                 <span className="ff-tile__label">Ingresos</span>
-                <span className="ff-tile__value">{formatCop(totals.income)}</span>
+                <span className="ff-tile__value">{fm(totals.income)}</span>
               </div>
               <div className="ff-tile ff-tile--out">
                 <span className="ff-tile__label">Gastos</span>
-                <span className="ff-tile__value">{formatCop(totals.expense)}</span>
+                <span className="ff-tile__value">{fm(totals.expense)}</span>
               </div>
               <div className="ff-tile">
                 <span className="ff-tile__label">Cuotas pagadas</span>
-                <span className="ff-tile__value">{formatCop(totals.paidInstallments)}</span>
+                <span className="ff-tile__value">{fm(totals.paidInstallments)}</span>
               </div>
               <div className={`ff-tile${totals.overdue > 0 ? " ff-tile--late" : ""}`}>
                 <span className="ff-tile__label">{totals.overdue > 0 ? "Vencidas" : "Por pagar"}</span>
-                <span className="ff-tile__value">{formatCop(totals.overdue > 0 ? totals.overdue : totals.committed)}</span>
+                <span className="ff-tile__value">{fm(totals.overdue > 0 ? totals.overdue : totals.committed)}</span>
               </div>
             </div>
 
@@ -207,7 +218,7 @@ export function DashboardPage() {
               ) : (
                 <div className="ff-list">
                   {summary.recent.map((m) => (
-                    <MovementRow key={`${m.kind}-${m.id}`} m={m} onOpen={() => openMovement(m)} />
+                    <MovementRow key={`${m.kind}-${m.id}`} m={m} scopeCurrency={cur} onOpen={() => openMovement(m)} />
                   ))}
                 </div>
               )}
@@ -283,7 +294,7 @@ export function DashboardPage() {
                   {summary.projection.slice(0, 6).map((p) => {
                     const [y, m] = p.month.split("-").map(Number);
                     return (
-                      <div key={p.month} className="ff-proj__row" title={p.installments.map((i) => `${i.creditName}: ${formatCop(i.amount)}`).join("\n")}>
+                      <div key={p.month} className="ff-proj__row" title={p.installments.map((i) => `${i.creditName}: ${fm(i.amount)}`).join("\n")}>
                         <span className="ff-proj__month">{new Date(y, m - 1, 1).toLocaleDateString("es-CO", { month: "short", year: "2-digit" })}</span>
                         <span className="ff-proj__bar" aria-hidden="true">
                           <i style={{ width: `${Math.max(4, (p.total / maxProjection) * 100)}%` }} />

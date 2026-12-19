@@ -1,6 +1,7 @@
 import {
   BankOutlined,
   BulbOutlined,
+  CalendarOutlined,
   CreditCardOutlined,
   MoonOutlined,
   PieChartOutlined,
@@ -27,8 +28,12 @@ const NAV = [
   { key: BASE, label: "Resumen", icon: <PieChartOutlined /> },
   { key: `${BASE}/movements`, label: "Movimientos", icon: <UnorderedListOutlined /> },
   { key: `${BASE}/credits`, label: "Créditos", icon: <CreditCardOutlined /> },
+  { key: `${BASE}/plan`, label: "Planear", icon: <CalendarOutlined /> },
   { key: `${BASE}/accounts`, label: "Cuentas", icon: <BankOutlined /> },
 ];
+/** En el teléfono, Cuentas va arriba (un ícono) para que la barra de abajo quepa. */
+const ACCOUNTS = `${BASE}/accounts`;
+const MOBILE_NAV = NAV.filter((n) => n.key !== ACCOUNTS);
 
 const NEXT_PREF: Record<FfThemePref, FfThemePref> = { auto: "light", light: "dark", dark: "auto" };
 const PREF_LABEL: Record<FfThemePref, string> = {
@@ -78,8 +83,12 @@ function ShellBody({ pref, setPref }: { pref: FfThemePref; setPref: (p: FfThemeP
     return () => window.removeEventListener("keydown", onKey);
   }, [isMobile, quickAdd, openQuickAdd, accountId]);
 
-  // Las categorías se abren desde Cuentas.
-  const path = location.pathname.startsWith(`${BASE}/categories`) ? `${BASE}/accounts` : location.pathname;
+  // Las categorías se abren desde Cuentas; las tarjetas, desde Créditos.
+  const path = location.pathname.startsWith(`${BASE}/categories`)
+    ? ACCOUNTS
+    : location.pathname.startsWith(`${BASE}/cards`)
+      ? `${BASE}/credits`
+      : location.pathname;
   const current = NAV.find((n) => n.key !== BASE && path.startsWith(n.key))?.key ?? BASE;
   const themeIcon = pref === "auto" ? <BulbOutlined /> : pref === "light" ? <SunOutlined /> : <MoonOutlined />;
   const add = () => openQuickAdd(accountId ? { accountId } : {});
@@ -112,6 +121,18 @@ function ShellBody({ pref, setPref }: { pref: FfThemePref; setPref: (p: FfThemeP
               Anotar
             </Button>
           )}
+          {isMobile && (
+            <button
+              type="button"
+              className="ff-icon-btn"
+              onClick={() => navigate(ACCOUNTS)}
+              aria-label="Cuentas"
+              aria-current={current === ACCOUNTS ? "page" : undefined}
+              title="Cuentas"
+            >
+              <BankOutlined />
+            </button>
+          )}
           <button
             type="button"
             className="ff-icon-btn"
@@ -134,7 +155,7 @@ function ShellBody({ pref, setPref }: { pref: FfThemePref; setPref: (p: FfThemeP
 
       {isMobile && (
         <nav className="ff-tabbar" aria-label="Secciones de FerFinance">
-          {NAV.slice(0, 2).map((item) => (
+          {MOBILE_NAV.slice(0, 2).map((item) => (
             <button key={item.key} type="button" className="ff-tab" aria-current={current === item.key ? "page" : undefined} onClick={() => navigate(item.key)}>
               {item.icon}
               {item.label}
@@ -144,7 +165,7 @@ function ShellBody({ pref, setPref }: { pref: FfThemePref; setPref: (p: FfThemeP
             <PlusOutlined />
             <span>Anotar</span>
           </button>
-          {NAV.slice(2).map((item) => (
+          {MOBILE_NAV.slice(2).map((item) => (
             <button key={item.key} type="button" className="ff-tab" aria-current={current === item.key ? "page" : undefined} onClick={() => navigate(item.key)}>
               {item.icon}
               {item.label}

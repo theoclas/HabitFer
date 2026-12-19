@@ -1,4 +1,4 @@
-import { DeleteOutlined, EditOutlined, InboxOutlined, PlusOutlined, RightOutlined, UndoOutlined, UnorderedListOutlined } from "@ant-design/icons";
+import { CreditCardOutlined, DeleteOutlined, EditOutlined, InboxOutlined, PlusOutlined, RightOutlined, UndoOutlined, UnorderedListOutlined } from "@ant-design/icons";
 import { App, Button, Skeleton } from "antd";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -8,13 +8,17 @@ import { archiveFinanceAccount, fetchFinanceAccounts, purgeFinanceAccount, resto
 import { AccountFormModal } from "../components/AccountFormModal";
 import { BackupCard } from "../components/BackupCard";
 import { EmptyState, longDate } from "../components/bits";
+import { FxRatesCard } from "../components/FxRatesCard";
 import { ReconcileModal } from "../components/ReconcileModal";
 import { useFinanceContext } from "../context/FinanceContext";
-import { formatCop } from "../money";
+import { formatMoneyIn } from "../money";
+import { InPesos } from "../components/InPesos";
 import {
   ACCOUNT_KIND_ICONS,
   ACCOUNT_KIND_LABELS,
   ACCOUNT_TYPE_LABELS,
+  CURRENCY_LABELS,
+  type Currency,
   type FinanceAccount,
   type FinanceAccountType,
 } from "../types";
@@ -24,8 +28,28 @@ const BOOKS: FinanceAccountType[] = ["PERSONAL", "BUSINESS", "OTHER"];
 
 function Balance({ account }: { account: FinanceAccount }) {
   const b = account.balance ?? 0;
-  if (account.kind === "CREDIT_CARD" && b < 0) return <span className="ff-account__balance is-debt">Debes {formatCop(-b)}</span>;
-  return <span className={`ff-account__balance${b < 0 ? " is-debt" : ""}`}>{formatCop(b)}</span>;
+  const cur = account.currency ?? "COP";
+  if (account.kind === "CREDIT_CARD" && b < 0)
+    return (
+      <>
+        <span className="ff-account__balance is-debt">Debes {formatMoneyIn(-b, cur)}</span>
+        <InPesos amount={-b} currency={cur} />
+      </>
+    );
+  return (
+    <>
+      <span className={`ff-account__balance${b < 0 ? " is-debt" : ""}`}>{formatMoneyIn(b, cur)}</span>
+      {b !== 0 && <InPesos amount={b} currency={cur} />}
+    </>
+  );
+}
+
+/** El total de un libro por moneda: «$ 1.200.000 + USD 100,50» (nunca se suman monedas distintas). */
+function bookTotalText(list: FinanceAccount[]): { text: string; negative: boolean } {
+  const by = new Map<string, number>();
+  for (const a of list) by.set(a.currency ?? "COP", (by.get(a.currency ?? "COP") ?? 0) + (a.balance ?? 0));
+  const parts = [...by.entries()].sort(([x], [y]) => (x === "COP" ? -1 : y === "COP" ? 1 : x.localeCompare(y)));
+  return { text: parts.map(([c, v]) => formatMoneyIn(v, c)).join(" + ") || formatMoneyIn(0), negative: parts.length === 1 && parts[0][1] < 0 };
 }
 
 export function AccountsPage() {
@@ -58,7 +82,7 @@ export function AccountsPage() {
 
   const active = (all ?? []).filter((a) => !a.archivedAt);
   const archived = (all ?? []).filter((a) => a.archivedAt);
-  const total = active.reduce((s, a) => s + (a.balance ?? 0), 0);
+  const total = bookTotalText(active);
   const books = BOOKS.filter((b) => active.some((a) => a.type === b));
   const legacy = active.filter((a) => a.kind === "OTHER");
 
@@ -140,7 +164,7 @@ export function AccountsPage() {
           <h1 className="ff-title">Cuentas</h1>
           <p className="ff-subtitle">
             {all && active.length
-              ? `Tienes ${formatCop(total)} en ${active.length === 1 ? "1 cuenta" : `${active.length} cuentas`} (las tarjetas restan lo que debes).`
+              ? `Tienes ${total.text} en ${active.length === 1 ? "1 cuenta" : `${active.length} cuentas`} (las tarjetas restan lo que debes).`
               : "Tus cuentas de verdad: ahorros, Nequi, efectivo y tarjetas, cada una con su saldo."}
           </p>
         </div>
@@ -206,14 +230,14 @@ export function AccountsPage() {
 
       {books.map((b) => {
         const list = active.filter((a) => a.type === b);
-        const bookTotal = list.reduce((s, a) => s + (a.balance ?? 0), 0);
+        const bookTotal = bookTotalText(list);
         return (
           <section key={b} className="ff-book" aria-labelledby={`ff-book-${b}`}>
             <div className="ff-book__head">
               <h2 id={`ff-book-${b}`} className="ff-section-title">
                 {books.length > 1 ? `Libro ${ACCOUNT_TYPE_LABELS[b]}` : "Tus cuentas"}
               </h2>
-              <span className={`ff-amount${bookTotal < 0 ? " ff-amount--out" : ""}`}>{formatCop(bookTotal)}</span>
+              <span className={`ff-amount${bookTotal.negative ? " ff-amount--out" : ""}`}>{bookTotal.text}</span>
             </div>
             <div className="ff-accounts">
               {list.map((a) => (
@@ -228,12 +252,18 @@ export function AccountsPage() {
                         {ACCOUNT_KIND_LABELS[a.kind]}
                         {a.institution && a.institution !== a.name ? ` · ${a.institution}` : ""}
                         {a.last4 ? ` · •••• ${a.last4}` : ""}
+                        {a.currency && a.currency !== "COP" ? ` · ${CURRENCY_LABELS[a.currency as Currency] ?? a.currency}` : ""}
                       </span>
                     </div>
                   </div>
                   <Balance account={a} />
                   {reconcileLine(a)}
                   <div className="ff-actions">
+                    {a.kind === "CREDIT_CARD" && (
+                      <Button size="small" type="primary" icon={<CreditCardOutlined />} onClick={() => navigate(`${BASE}/cards/${a.id}`)}>
+                        Ver tarjeta
+                      </Button>
+                    )}
                     <Button size="small" icon={<UnorderedListOutlined />} onClick={() => seeMovements(a)}>
                       Movimientos
                     </Button>
@@ -257,6 +287,8 @@ export function AccountsPage() {
           </section>
         );
       })}
+
+      <FxRatesCard />
 
       <button type="button" className="ff-linkcard" onClick={() => navigate(`${BASE}/categories`)}>
         <span>

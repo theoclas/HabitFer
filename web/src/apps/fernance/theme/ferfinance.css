@@ -1265,3 +1265,172 @@ dl.ff-kv { margin: 0; }
   .ff-tab-long { display: none; }
   .ff-tab-short { display: inline; }
 }
+
+/* ---------- Fase 3: monedas, planear, fijos, calendario y tarjetas ---------- */
+.ff-qa__fx { display: grid; gap: 6px; }
+.ff-icon-btn[aria-current="page"] { border-color: var(--ff-oro-fill); color: var(--ff-oro); }
+.ff-progress--warn > i { background: var(--ff-oro-fill); }
+.ff-scrollanchor { scroll-margin-top: 76px; }
+.ff-checklist { display: grid; gap: 6px; }
+.ff-checklist .ant-checkbox-wrapper { margin-inline-start: 0; }
+
+/* Planear: dos columnas en el computador (tu mes y tus fijos) */
+.ff-plan-grid { display: grid; gap: 18px; align-items: start; min-width: 0; }
+@media (min-width: 1024px) { .ff-plan-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); } }
+
+/* Tu mes (presupuesto) y listas de valores */
+.ff-budget__group { display: grid; gap: 6px; min-width: 0; }
+.ff-budget__title { margin: 0; font: 700 0.74rem/1.2 var(--ff-text); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ff-muted); }
+.ff-budget__lines { list-style: none; margin: 0; padding: 0; display: grid; min-width: 0; }
+.ff-budget__lines li { display: flex; justify-content: space-between; align-items: center; gap: 6px 10px; padding: 7px 0; border-bottom: 1px solid var(--ff-line); font-size: 0.9rem; color: var(--ff-body); flex-wrap: wrap; }
+.ff-budget__lines li:last-child { border-bottom: 0; }
+.ff-budget__lines li > span { min-width: 0; display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; overflow-wrap: anywhere; }
+.ff-budget__lines b { font-variant-numeric: tabular-nums; color: var(--ff-ink); white-space: nowrap; }
+.ff-budget__lines b.ff-amount--in { color: var(--ff-esmeralda); }
+
+/* Fijos */
+.ff-fijos__group { display: grid; gap: 8px; min-width: 0; }
+.ff-fijos { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; min-width: 0; }
+.ff-fijo { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; align-items: start; padding: 10px 12px; border: 1px solid var(--ff-line); border-radius: 14px; background: var(--ff-surface); min-width: 0; }
+.ff-fijo--due { border-color: var(--ff-oro-fill); background: var(--ff-oro-soft); }
+.ff-fijo__main { display: grid; gap: 3px; min-width: 0; }
+.ff-fijo__name { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; font-weight: 700; color: var(--ff-ink); overflow-wrap: anywhere; }
+.ff-fijo__end { display: grid; justify-items: end; gap: 6px; }
+.ff-fijo__end b { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--ff-ink); }
+.ff-fijo__end b.ff-amount--in { color: var(--ff-esmeralda); }
+.ff-fijo__due { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ff-fijos--archived .ff-fijo { background: transparent; border-style: dashed; }
+
+/* Plan de pago de una deuda */
+.ff-plan__steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; min-width: 0; }
+.ff-plan__step { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--ff-line); border-radius: 14px; background: var(--ff-sunk); min-width: 0; }
+.ff-plan__step.has-error { border-color: var(--ff-cobre); }
+.ff-plan__stephead { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ff-plan__stephead .ant-select { flex: 1 1 auto; }
+.ff-plan__n { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 99px; background: var(--ff-oro-soft); color: var(--ff-oro); font-weight: 700; font-size: 0.8rem; flex: 0 0 auto; }
+.ff-plan__fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px 10px; min-width: 0; }
+.ff-plan__field { display: grid; gap: 4px; min-width: 0; font-size: 0.84rem; color: var(--ff-muted); font-weight: 600; }
+.ff-plan__field > span { display: inline-flex; align-items: center; gap: 4px; }
+.ff-plan__field--wide { grid-column: 1 / -1; }
+.ff-plan__others { margin: 6px 0 0; padding-left: 18px; }
+.ff-plan__rownote { color: var(--ff-muted); font-size: 0.74rem; }
+.ff-plandebts { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; min-width: 0; }
+.ff-plandebt { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; padding: 10px 12px; border: 1px solid var(--ff-line); border-radius: 14px; background: var(--ff-surface); align-items: center; min-width: 0; }
+.ff-plandebt.is-open { border-color: var(--ff-oro-fill); }
+.ff-plandebt__main { display: grid; gap: 3px; min-width: 0; }
+.ff-plantimeline { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 0.88rem; color: var(--ff-body); }
+.ff-plantimeline b { color: var(--ff-ink); }
+@media (max-width: 480px) {
+  .ff-plandebt,
+  .ff-fijo { grid-template-columns: minmax(0, 1fr); }
+  .ff-fijo__end { justify-items: start; grid-auto-flow: column; justify-content: start; align-items: center; }
+}
+
+/* Calendario del mes: siete columnas también en el teléfono */
+.ff-cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; min-width: 0; }
+.ff-cal__wd { text-align: center; font-size: 0.7rem; font-weight: 700; color: var(--ff-muted); padding: 2px 0; }
+.ff-cal__empty { min-height: 54px; }
+.ff-cal__day {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 3px;
+  min-height: 54px;
+  min-width: 0;
+  padding: 4px 5px;
+  border-radius: 10px;
+  border: 1px solid var(--ff-line);
+  background: var(--ff-surface);
+  color: var(--ff-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ff-cal__day:hover { border-color: var(--ff-faint); }
+.ff-cal__day:focus-visible { outline: 2px solid var(--ff-oro-fill); outline-offset: 1px; }
+.ff-cal__day.is-past { background: var(--ff-sunk); }
+.ff-cal__day.is-neg { background: var(--ff-cobre-soft); border-color: var(--ff-cobre); }
+.ff-cal__day.is-selected { box-shadow: 0 0 0 2px var(--ff-esmeralda); border-color: var(--ff-esmeralda); }
+.ff-cal__n { font: 700 0.85rem/1.15 var(--ff-display); font-variant-numeric: tabular-nums; padding: 0 4px; border-radius: 99px; }
+.ff-cal__day.is-today .ff-cal__n { background: var(--ff-oro-fill); color: var(--ff-surface); }
+.ff-cal__marks { display: flex; gap: 3px; min-height: 6px; flex-wrap: wrap; }
+.ff-cal__marks i,
+.ff-cal__legend i { display: block; width: 6px; height: 6px; border-radius: 99px; }
+.ff-cal__marks .is-in,
+.ff-cal__legend .is-in { background: var(--ff-esmeralda); }
+.ff-cal__marks .is-out,
+.ff-cal__legend .is-out { background: var(--ff-cobre); }
+.ff-cal__marks .is-card,
+.ff-cal__legend .is-card { background: var(--ff-oro-fill); }
+.ff-cal__marks .is-pending,
+.ff-cal__legend .is-pending { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ff-cobre); }
+.ff-cal__bal { font-size: 0.62rem; line-height: 1.1; color: var(--ff-muted); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.ff-cal__day.is-neg .ff-cal__bal { color: var(--ff-cobre); font-weight: 700; }
+.ff-cal__when { font: 500 0.72rem/1 var(--ff-text); color: var(--ff-muted); }
+.ff-cal__legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 0.78rem; color: var(--ff-muted); margin: 0; padding: 0; list-style: none; }
+.ff-cal__legend li { display: inline-flex; align-items: center; gap: 6px; }
+.ff-cal__legend i { width: 8px; height: 8px; }
+@media (min-width: 768px) {
+  .ff-cal { gap: 6px; }
+  .ff-cal__day,
+  .ff-cal__empty { min-height: 78px; }
+  .ff-cal__day { padding: 6px 8px; }
+  .ff-cal__marks i { width: 7px; height: 7px; }
+  .ff-cal__bal { font-size: 0.74rem; }
+}
+
+/* El detalle de un día y las quincenas */
+.ff-calday { display: grid; gap: 8px; border-top: 1px solid var(--ff-line); padding-top: 12px; min-width: 0; }
+.ff-calday--compact { border-top: 0; padding-top: 4px; }
+.ff-calday__head { display: flex; justify-content: space-between; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; }
+.ff-calday__title { margin: 0; font: 700 0.98rem/1.25 var(--ff-display); color: var(--ff-ink); }
+.ff-calday__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.ff-calday__item { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 8px 10px; border: 1px solid var(--ff-line); border-radius: 12px; background: var(--ff-surface); min-width: 0; }
+.ff-calday__icon { font-size: 1.1rem; text-align: center; }
+.ff-calday__main { display: grid; gap: 4px; min-width: 0; }
+.ff-calday__label { color: var(--ff-ink); font-weight: 600; overflow-wrap: anywhere; }
+.ff-calday__end { display: grid; justify-items: end; gap: 4px; }
+.ff-calday__end b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 480px) {
+  .ff-calday__item { grid-template-columns: 24px minmax(0, 1fr); }
+  .ff-calday__end { grid-column: 2; justify-items: start; grid-auto-flow: column; justify-content: start; align-items: center; gap: 10px; }
+}
+.ff-qlist { display: grid; gap: 14px; min-width: 0; }
+.ff-quincena { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--ff-line); border-radius: 14px; min-width: 0; }
+.ff-quincena__title { margin: 0; font: 700 1rem/1.25 var(--ff-display); color: var(--ff-ink); }
+
+/* Tarjetas de crédito */
+.ff-cards-section { display: grid; gap: 10px; min-width: 0; }
+.ff-cardpay { margin: 0; display: grid; gap: 4px; font-size: 0.95rem; color: var(--ff-body); }
+.ff-cardpay b { color: var(--ff-ink); font-variant-numeric: tabular-nums; }
+.ff-cardpay.is-late,
+.ff-cardpay.is-late b { color: var(--ff-cobre); }
+.ff-cardpay .ff-chip,
+.ff-cardpay + .ff-chip { justify-self: start; width: fit-content; }
+.ff-purchases { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; min-width: 0; }
+.ff-purchase { display: grid; gap: 6px; padding: 12px; border: 1px solid var(--ff-line); border-radius: 14px; background: var(--ff-surface); min-width: 0; }
+.ff-purchase.is-closed { border-style: dashed; background: transparent; }
+.ff-purchase__top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.ff-purchase__top b { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--ff-ink); }
+.ff-mini__table tr.is-done td { color: var(--ff-muted); }
+
+/* Tasas de cambio y cuotas iguales seguidas */
+.ff-fxsum { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); min-width: 0; }
+.ff-fxsum__item { display: grid; gap: 3px; padding: 10px 12px; border-radius: 12px; background: var(--ff-sunk); min-width: 0; overflow-wrap: anywhere; }
+.ff-fxsum__label { font-size: 0.8rem; font-weight: 700; color: var(--ff-muted); }
+.ff-fxsum__value { font: 700 1.15rem/1.2 var(--ff-display); color: var(--ff-ink); font-variant-numeric: tabular-nums; }
+.ff-fxcalc { display: grid; gap: 8px; border-top: 1px solid var(--ff-line); padding-top: 12px; }
+.ff-manual__bulk { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); align-items: end; }
+.ff-manual__bulk > .ff-hint,
+.ff-manual__bulk > .ff-actions { grid-column: 1 / -1; }
+
+/* Entre la tableta y un computador pequeño el menú de arriba no cabe en una fila (con «Planear» son cinco): va en una
+   segunda fila, debajo de la marca y los botones. */
+@media (min-width: 768px) and (max-width: 1099px) {
+  .ff-header { flex-wrap: wrap; row-gap: 6px; }
+  .ff-topnav { order: 3; flex-basis: 100%; margin-left: 0; overflow-x: auto; scrollbar-width: none; }
+  .ff-scrollanchor { scroll-margin-top: 116px; }
+}
+@media (min-width: 1024px) and (max-width: 1099px) {
+  .ff-dash__side { top: 120px; }
+}

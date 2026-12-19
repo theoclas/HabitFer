@@ -40,6 +40,13 @@ export function BackupCard({ onImported }: { onImported: () => void }) {
           [r.credits, "créditos"],
           [r.installments, "cuotas"],
           [r.creditPayments ?? 0, "pagos de créditos"],
+          [r.cardProfiles ?? 0, "tarjetas con sus datos"],
+          [r.cardStatements ?? 0, "extractos"],
+          [r.cardPurchases ?? 0, "compras a cuotas"],
+          [r.fxRates ?? 0, "tasas de cambio"],
+          [r.recurrings ?? 0, "fijos"],
+          [r.recurringOccurrences ?? 0, "confirmaciones de fijos"],
+          [r.paymentPlans ?? 0, "planes de pago"],
         ] as const
       )
         .filter(([n]) => n > 0)
@@ -65,8 +72,9 @@ export function BackupCard({ onImported }: { onImported: () => void }) {
         Respaldo
       </h2>
       <p className="ff-hint">
-        Tus cuentas (también las de la papelera), movimientos, categorías, palabras enseñadas, «lo de siempre» y créditos con sus
-        cuotas. El respaldo completo de HabitFer también lo trae.
+        Tus cuentas (también las de la papelera), movimientos, categorías, palabras enseñadas, «lo de siempre», créditos con sus
+        cuotas y pagos, tarjetas con sus extractos y compras, tasas de cambio, fijos y planes. El respaldo completo de HabitFer también
+        lo trae.
       </p>
       <div className="ff-backup">
         <Button icon={<DownloadOutlined />} loading={busy === "json"} onClick={() => void download("json")}>
