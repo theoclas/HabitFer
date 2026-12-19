@@ -48,8 +48,8 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
 
 ## Fase 2: qué se puede hacer
 
-- **Registrar pago**, en un crédito con tasa: el botón del detalle, o «Pagar» en la primera cuota pendiente. Abre una
-  hoja (abajo en el teléfono, a la derecha en el computador) con tres opciones:
+- **Registrar pago**, en un crédito con tasa: el botón del detalle, «Pagar» en la primera cuota pendiente o «Pagar» en
+  una de sus cuotas del Resumen. Abre una hoja (abajo en el teléfono, a la derecha en el computador) con tres opciones:
   - **Cuota**: paga lo vencido y la cuota del periodo, y sugiere lo que falta de ellas. Si se paga más, lo de más va
     como abono a capital; si se paga menos, la cuota queda pagada en parte. «El banco me cobró exactamente este
     valor por la cuota» acepta la diferencia: lo de más son cargos y lo de menos queda como no cobrado.
@@ -200,6 +200,8 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
 
 - En un crédito con tasa, «Pagar» y «Revertir» de antes solo sirven para las cuotas ya pagadas así. Una cuota pagada
   con un pago se cambia desde ese pago.
+- En el Resumen, «Pagar» en una cuota de un crédito con tasa abre «Registrar pago» en su crédito (el resumen marca esas
+  cuotas con `financial`). En los créditos sin tasa sigue abriendo «Marcar la cuota pagada», como antes.
 - No se cambian las condiciones mientras haya una cuota pagada en parte: primero se termina de pagar o se reversa ese
   pago.
 - Borrar una cuenta para siempre ya no borra en cascada sus créditos (ver Decisiones).
@@ -223,7 +225,7 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
 
 **Fase 2:**
 
-- **API**: 185 pruebas en `src/fernance` y 535 en toda la API. Cubren:
+- **API**: 186 pruebas en `src/fernance` y 536 en toda la API. Cubren:
   - el reparto en el motor: cuota, abono, cancelar, lo cobrado de más o de menos, cuotas en parte, y las fechas desde
     las que cuenta un abono con su explicación;
   - los pagos en saldos, resumen y movimientos;
@@ -243,9 +245,17 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
   - Respaldo versión 4: se exporta y se importa en otra cuenta de HabitFer, y las cuotas quedan iguales y sin
     duplicar.
   - Cambiar las condiciones con la cuota del periodo ya pagada y pagar ese mismo día.
-- **Navegador**: registrar, corregir y reversar desde la pantalla; la hoja de pago en el teléfono (375 px, oscuro) y en
-  el computador (claro); Movimientos con el reparto; Cambiar condiciones con motivo y ahorro; «Pagada en parte» en la
-  tabla y en las cuotas. La consola no muestra errores nuevos.
+- **El guion de la fase 1** también pasa sobre el código final, con un usuario nuevo y datos a la manera de antes.
+  - Su paso de pagar con centavos en un crédito con tabla ahora comprueba la regla nueva: el «Pagar» de antes responde
+    que se usa «Registrar pago».
+  - Después paga con centavos por «Registrar pago» y lo reversa.
+- **Navegador**:
+  - Registrar, corregir y reversar desde la pantalla.
+  - La hoja de pago en el teléfono (375 px, oscuro) y en el computador (claro).
+  - Movimientos con el reparto, y Cambiar condiciones con motivo y ahorro.
+  - «Pagada en parte» en la tabla y en las cuotas.
+  - «Pagar» en el Resumen abre «Registrar pago» en los créditos con tasa, y «Marcar la cuota pagada» en los demás.
+  - La consola no muestra errores nuevos.
 
 ## Pendientes y limitaciones conocidas
 
