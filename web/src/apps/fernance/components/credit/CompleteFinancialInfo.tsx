@@ -23,6 +23,8 @@ type Props = {
   onDone: (credit: Credit) => void;
   /** Vuelve a cargar el crédito (cuando la API dice que cambió mientras tanto). */
   onStale: () => Promise<void>;
+  /** «Refinanciar» desde la tarjeta del crédito: el motivo ya viene escogido (se puede cambiar). */
+  initialReason?: CreditTermsReason | null;
 };
 
 const LEGACY_ORDER: LegacyTotalMeaning[] = ["TOTAL_TO_PAY", "PRINCIPAL", "CURRENT_BALANCE", "UNKNOWN"];
@@ -35,7 +37,7 @@ const REASON_ORDER: { value: Exclude<CreditTermsReason, "INITIAL">; text: string
   { value: "OTHER", text: "Cambió otra cosa: el plazo, la fecha de pago, los seguros…" },
 ];
 
-export function CompleteFinancialInfo({ open, credit, mode, onClose, onDone, onStale }: Props) {
+export function CompleteFinancialInfo({ open, credit, mode, onClose, onDone, onStale, initialReason }: Props) {
   const isMobile = useIsMobile();
   return (
     <Drawer
@@ -48,12 +50,12 @@ export function CompleteFinancialInfo({ open, credit, mode, onClose, onDone, onS
       destroyOnHidden
       styles={{ body: { padding: 0, display: "flex", flexDirection: "column", overflow: "hidden" }, wrapper: isMobile ? { maxWidth: "100vw" } : undefined }}
     >
-      {open && <Body credit={credit} mode={mode} onClose={onClose} onDone={onDone} onStale={onStale} />}
+      {open && <Body credit={credit} mode={mode} onClose={onClose} onDone={onDone} onStale={onStale} initialReason={initialReason} />}
     </Drawer>
   );
 }
 
-function Body({ credit, mode, onClose, onDone, onStale }: Omit<Props, "open">) {
+function Body({ credit, mode, onClose, onDone, onStale, initialReason }: Omit<Props, "open">) {
   const { message } = App.useApp();
   const { bumpData } = useFinanceContext();
   const steps = mode === "complete" ? ["El total de antes", "Los datos de hoy", "Antes y después"] : ["Las condiciones de hoy", "Antes y después"];
@@ -68,7 +70,7 @@ function Body({ credit, mode, onClose, onDone, onStale }: Omit<Props, "open">) {
   const [terms, setTerms] = useState<TermsForm>(() => termsFormFromCredit(credit, todayKey()));
   const [advanced, setAdvanced] = useState(() => Boolean(credit.terms && (credit.terms.system !== "FRENCH" || credit.charges.length > 0 || credit.terms.periodMonths !== 1)));
   const [overdueAction, setOverdueAction] = useState<OverdueAction | null>(null);
-  const [reason, setReason] = useState<CreditTermsReason | null>(null);
+  const [reason, setReason] = useState<CreditTermsReason | null>(mode === "change" ? (initialReason ?? null) : null);
   const [saving, setSaving] = useState(false);
   const formStep = mode === "complete" ? 1 : 0;
 

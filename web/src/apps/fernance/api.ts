@@ -79,6 +79,13 @@ import type {
   SettingsPayload,
   StrategiesPayload,
   StrategiesResponse,
+  AlertSettingsPayload,
+  AlertsResponse,
+  AlertTestResult,
+  CreditCharts,
+  PurchaseInputs,
+  PurchasePreview,
+  SavedPurchase,
 } from "./types";
 
 /** Lo que se mira: una cuenta, un libro o todo. */
@@ -658,4 +665,94 @@ export async function restoreGoal(id: string) {
 
 export async function deleteGoal(id: string) {
   await api.delete("/fernance/goals/" + id);
+}
+
+/* ---------- Fase 5: gráficas, Excel, avisos y compras ---------- */
+
+/** Las seis gráficas de un crédito, calculadas en la API. */
+export async function fetchCreditCharts(id: string) {
+  const { data } = await api.get<CreditCharts>(`/fernance/credits/${id}/charts`);
+  return data;
+}
+
+export type XlsxKind =
+  | { kind: "credit"; id: string }
+  | { kind: "credits" }
+  | { kind: "movements"; params: Record<string, string | undefined> }
+  | { kind: "projection"; params: Record<string, string | undefined> };
+
+/** Descarga un Excel armado en la API y devuelve el nombre del archivo. */
+export async function downloadXlsx(what: XlsxKind): Promise<string> {
+  const path =
+    what.kind === "credit"
+      ? `/fernance/export/xlsx/credit/${what.id}`
+      : what.kind === "credits"
+        ? "/fernance/export/xlsx/credits"
+        : `/fernance/export/xlsx/${what.kind}`;
+  const params = "params" in what ? Object.fromEntries(Object.entries(what.params).filter(([, v]) => v !== undefined && v !== "")) : undefined;
+  const res = await api.get<Blob>(path, { params, responseType: "blob", timeout: 120000 });
+  const header = String(res.headers["content-disposition"] ?? "");
+  const name = /filename="([^"]+)"/.exec(header)?.[1] ?? "ferfinance.xlsx";
+  const url = URL.createObjectURL(res.data);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  return name;
+}
+
+export async function fetchAlerts() {
+  const { data } = await api.get<AlertsResponse>("/fernance/alerts");
+  return data;
+}
+
+export async function dismissAlert(key: string, fingerprint: string) {
+  await api.post("/fernance/alerts/dismiss", { key, fingerprint });
+}
+
+export async function restoreAlert(key: string) {
+  await api.post("/fernance/alerts/restore", { key });
+}
+
+export async function saveAlertSettings(payload: AlertSettingsPayload) {
+  const { data } = await api.put<Pick<AlertsResponse, "settings" | "channels">>("/fernance/alerts/settings", payload);
+  return data;
+}
+
+export async function testAlerts() {
+  const { data } = await api.post<AlertTestResult>("/fernance/alerts/test");
+  return data;
+}
+
+/** «¿Puedo permitirme esta compra?»: las seis opciones con tu proyección. Nunca guarda ni mueve plata. */
+export async function previewPurchase(payload: PurchaseInputs, signal?: AbortSignal) {
+  const { data } = await api.post<PurchasePreview>("/fernance/purchases/preview", payload, { signal, timeout: 60000 });
+  return data;
+}
+
+export async function fetchPurchases() {
+  const { data } = await api.get<SavedPurchase[]>("/fernance/purchases");
+  return data;
+}
+
+export async function createPurchase(payload: PurchaseInputs) {
+  const { data } = await api.post<SavedPurchase>("/fernance/purchases", payload);
+  return data;
+}
+
+export async function updatePurchase(id: string, payload: PurchaseInputs) {
+  const { data } = await api.put<SavedPurchase>(`/fernance/purchases/${id}`, payload);
+  return data;
+}
+
+export async function deletePurchase(id: string) {
+  await api.delete(`/fernance/purchases/${id}`);
+}
+
+export async function previewSavedPurchase(id: string) {
+  const { data } = await api.post<PurchasePreview>(`/fernance/purchases/${id}/preview`, undefined, { timeout: 60000 });
+  return data;
 }

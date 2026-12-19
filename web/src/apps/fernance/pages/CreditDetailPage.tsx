@@ -1,13 +1,27 @@
-import { ArrowLeftOutlined, CheckOutlined, DeleteOutlined, EditOutlined, FileDoneOutlined, PlusOutlined, RedoOutlined, StopOutlined, SwapOutlined, UndoOutlined } from "@ant-design/icons";
-import { App, Button, Segmented, Skeleton } from "antd";
+import {
+  ArrowLeftOutlined,
+  CheckOutlined,
+  DeleteOutlined,
+  DownloadOutlined,
+  EditOutlined,
+  FileDoneOutlined,
+  PlusOutlined,
+  PrinterOutlined,
+  RedoOutlined,
+  StopOutlined,
+  SwapOutlined,
+  UndoOutlined,
+} from "@ant-design/icons";
+import { App, Button, Dropdown, Segmented, Skeleton } from "antd";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { todayKey } from "../../../utils/dates";
 import { apiErrorMessage } from "../../habitfer/format";
-import { deleteCredit, deleteInstallment, fetchCredit, fetchCreditSchedule, unpayInstallment, updateCredit } from "../api";
+import { deleteCredit, deleteInstallment, downloadXlsx, fetchCredit, fetchCreditCharts, fetchCreditSchedule, unpayInstallment, updateCredit } from "../api";
 import { CreditStatusChip, EmptyState, longDate } from "../components/bits";
 import { AmortizationTable } from "../components/credit/AmortizationTable";
 import { CompleteFinancialInfo } from "../components/credit/CompleteFinancialInfo";
+import { BalanceChart, ChartAssumptions, ExtrasChart, InstallmentsChart, PaidVsExpectedChart, PlansChart, YearsChart } from "../components/credit/CreditCharts";
 import { CreditConditions } from "../components/credit/CreditConditions";
 import { CreditPaymentsPanel } from "../components/credit/CreditPaymentsPanel";
 import { ExtraPaymentSimulator } from "../components/credit/ExtraPaymentSimulator";
@@ -22,7 +36,7 @@ import { ReplanModal } from "../components/ReplanModal";
 import { useFinanceContext } from "../context/FinanceContext";
 import { CREDIT_KIND_ICONS, capitalProgressSince, creditTags } from "../credit-form";
 import { dueLabel, formatMoneyIn, shortDate } from "../money";
-import type { Credit, CreditInstallment, CreditScheduleResponse } from "../types";
+import type { Credit, CreditCharts, CreditInstallment, CreditScheduleResponse, CreditTermsReason } from "../types";
 
 const BASE = "/app/fernance";
 
@@ -50,6 +64,12 @@ export function CreditDetailPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [schedule, setSchedule] = useState<CreditScheduleResponse | null>(null);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
+  // Las gráficas se piden una vez por versión del crédito (después de un pago llega otro objeto y se vuelven a pedir).
+  const [charts, setCharts] = useState<{ credit: Credit; data: CreditCharts } | null>(null);
+  const [chartsError, setChartsError] = useState<string | null>(null);
+  const [summaryChart, setSummaryChart] = useState<"saldo" | "anios" | "pagado">("saldo");
+  const [financialReason, setFinancialReason] = useState<CreditTermsReason | null>(null);
+  const [exporting, setExporting] = useState(false);
   const today = todayKey();
 
   const load = useCallback(async () => {
@@ -71,7 +91,15 @@ export function CreditDetailPage() {
   const tabs: { value: Tab; label: ReactNode }[] = financial
     ? [
         { value: "resumen", label: "Resumen" },
-        { value: "pagos", label: "Pagos" },
+        {
+          value: "pagos",
+          label: (
+            <>
+              <span className="ff-tab-long">Historial de pagos</span>
+              <span className="ff-tab-short">Pagos</span>
+            </>
+          ),
+        },
         {
           value: "amortizacion",
           // Con cinco pestañas, en un teléfono angosto «Amortización» no cabe: ahí se lee «Tabla».
@@ -102,9 +130,17 @@ export function CreditDetailPage() {
                   </>
                 ),
               },
-              { value: "plan" as const, label: "Plan" },
             ]
           : []),
+        {
+          value: "plan",
+          label: (
+            <>
+              <span className="ff-tab-long">Proyección</span>
+              <span className="ff-tab-short">Plan</span>
+            </>
+          ),
+        },
       ]
     : [
         { value: "resumen", label: "Resumen" },
@@ -124,20 +160,58 @@ export function CreditDetailPage() {
       { replace: true },
     );
 
-  // «Pagar» en una cuota del Resumen llega con ?pagar=cuota: abre «Registrar pago» una vez y quita la marca.
+  // Los atajos de la tarjeta del crédito y del Resumen llegan como ?pagar=cuota|abono o ?accion=editar|refinanciar|completar:
+  // abren lo suyo una vez y se quita la marca (así volver atrás no lo abre otra vez).
   const askedPay = params.get("pagar");
+  const askedAction = params.get("accion");
   useEffect(() => {
-    if (askedPay !== "cuota" || !credit) return;
-    if (credit.mode === "FINANCIAL" && changeable) setPayIntent({ kind: "INSTALLMENT" });
+    if ((!askedPay && !askedAction) || !credit) return;
+    if (askedPay && changeable) {
+      if (credit.mode === "FINANCIAL") setPayIntent({ kind: askedPay === "abono" ? "EXTRA" : "INSTALLMENT" });
+      else if (askedPay === "cuota") {
+        const first = credit.installments.find((i) => i.status === "PENDING");
+        if (first)
+          setPayTarget({
+            id: first.id,
+            creditName: credit.name,
+            dueDate: first.dueDate,
+            amount: first.amount,
+            accountId: credit.accountId,
+            paidDate: first.paidDate,
+            paidAmount: first.paidAmount,
+            paidAccountId: first.paidAccountId,
+            cents: false,
+          });
+      }
+    }
+    if (askedAction === "editar") setEditOpen(true);
+    else if ((askedAction === "refinanciar" || askedAction === "completar") && changeable) {
+      setFinancialReason(askedAction === "refinanciar" && credit.mode === "FINANCIAL" ? "REFINANCE" : null);
+      setFinancialOpen(true);
+    }
     setParams(
       (prev) => {
         const next = new URLSearchParams(prev);
         next.delete("pagar");
+        next.delete("accion");
         return next;
       },
       { replace: true },
     );
-  }, [askedPay, credit, changeable, setParams]);
+  }, [askedPay, askedAction, credit, changeable, setParams]);
+
+  const wantsCharts = tab === "resumen" || tab === "amortizacion" || tab === "pagos" || tab === "plan";
+  useEffect(() => {
+    if (!credit || !wantsCharts || charts?.credit === credit) return undefined;
+    let alive = true;
+    setChartsError(null);
+    fetchCreditCharts(credit.id)
+      .then((data) => alive && setCharts({ credit, data }))
+      .catch((err: unknown) => alive && setChartsError(apiErrorMessage(err, "No se pudieron armar las gráficas.")));
+    return () => {
+      alive = false;
+    };
+  }, [credit, wantsCharts, charts]);
 
   // La tabla se pide al abrir su pestaña y otra vez cuando el crédito cambia (un pago, condiciones nuevas…).
   useEffect(() => {
@@ -196,6 +270,30 @@ export function CreditDetailPage() {
   const firstPendingId = credit.installments.find((i) => i.status === "PENDING")?.id ?? null;
   // Las cifras del crédito van en su moneda (USD 1.250,00); en pesos se ven como siempre.
   const fmc = (v: string | number | null | undefined) => formatMoneyIn(v, credit.currency);
+
+  const chartData = charts && charts.data.creditId === credit.id ? charts.data : null;
+  const chartsBlock = (render: (d: CreditCharts) => ReactNode) =>
+    chartsError ? (
+      <p className="ff-note ff-note--error" role="alert">
+        {chartsError}
+      </p>
+    ) : chartData ? (
+      render(chartData)
+    ) : (
+      <Skeleton active paragraph={{ rows: 5 }} />
+    );
+
+  const exportXlsx = async () => {
+    setExporting(true);
+    try {
+      const name = await downloadXlsx({ kind: "credit", id: credit.id });
+      message.success(`Listo: ${name}`);
+    } catch (err) {
+      message.error(apiErrorMessage(err, "No se pudo armar el Excel."));
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const toggleCancel = () => {
     if (cancelled) {
@@ -370,6 +468,23 @@ export function CreditDetailPage() {
           <Button icon={cancelled ? <UndoOutlined /> : <StopOutlined />} loading={busy === "status"} onClick={toggleCancel}>
             {cancelled ? "Reactivar" : "Cancelar crédito"}
           </Button>
+          <Dropdown
+            trigger={["click"]}
+            menu={{
+              items: [
+                { key: "xlsx", icon: <DownloadOutlined />, label: "Descargar en Excel" },
+                { key: "print", icon: <PrinterOutlined />, label: "Imprimir o guardar en PDF" },
+              ],
+              onClick: ({ key }) => {
+                if (key === "xlsx") void exportXlsx();
+                else navigate(`${BASE}/credits/${credit.id}/imprimir`);
+              },
+            }}
+          >
+            <Button icon={<DownloadOutlined />} loading={exporting}>
+              Exportar
+            </Button>
+          </Dropdown>
           <Button danger icon={<DeleteOutlined />} onClick={remove}>
             Borrar
           </Button>
@@ -377,6 +492,30 @@ export function CreditDetailPage() {
       </section>
 
       <Segmented aria-label="Secciones del crédito" className="ff-tabs" value={tab} onChange={(v) => setTab(v as Tab)} options={tabs} block />
+
+      {tab === "resumen" && (
+        <section className="ff-card" aria-labelledby="ff-charts-title">
+          <div className="ff-card__head">
+            <h2 id="ff-charts-title" className="ff-section-title">
+              Cómo va
+            </h2>
+            <Segmented
+              size="small"
+              aria-label="Qué gráfica ver"
+              value={summaryChart}
+              onChange={(v) => setSummaryChart(v as typeof summaryChart)}
+              options={[
+                { value: "saldo", label: "Saldo" },
+                financial ? { value: "anios", label: "Por año" } : { value: "pagado", label: "Pagado" },
+              ]}
+            />
+          </div>
+          {chartsBlock((d) =>
+            summaryChart === "anios" && financial ? <YearsChart data={d} /> : summaryChart === "pagado" && !financial ? <PaidVsExpectedChart data={d} /> : <BalanceChart data={d} />,
+          )}
+          {!financial && changeable && <p className="ff-hint">Con la tasa (Completar información financiera) verás también cuánto va a capital y cuánto a intereses.</p>}
+        </section>
+      )}
 
       {tab === "resumen" && (
         <section className="ff-card" aria-labelledby="ff-inst-title">
@@ -509,9 +648,21 @@ export function CreditDetailPage() {
       {tab === "pagos" && financial && (
         <section className="ff-card" aria-labelledby="ff-pay-title">
           <h2 id="ff-pay-title" className="ff-section-title">
-            Pagos
+            Historial de pagos
           </h2>
           <CreditPaymentsPanel credit={credit} canPay={changeable} onPay={() => setPayIntent({ kind: "INSTALLMENT" })} onChanged={updated} />
+        </section>
+      )}
+
+      {tab === "pagos" && financial && (
+        <section className="ff-card ff-charts" aria-label="Gráficas de tus pagos">
+          {chartsBlock((d) => (
+            <>
+              <PaidVsExpectedChart data={d} />
+              <ExtrasChart data={d} />
+              <ChartAssumptions data={d} />
+            </>
+          ))}
         </section>
       )}
 
@@ -525,7 +676,12 @@ export function CreditDetailPage() {
               {scheduleError}
             </p>
           ) : schedule && schedule.creditId === credit.id ? (
-            <AmortizationTable data={schedule} today={today} />
+            <>
+              {chartsBlock((d) => (
+                <InstallmentsChart data={d} />
+              ))}
+              <AmortizationTable data={schedule} today={today} />
+            </>
           ) : (
             <Skeleton active paragraph={{ rows: 6 }} />
           )}
@@ -548,6 +704,20 @@ export function CreditDetailPage() {
         </section>
       )}
 
+      {tab === "plan" && financial && (
+        <section className="ff-card ff-charts" aria-labelledby="ff-proj-title">
+          <h2 id="ff-proj-title" className="ff-section-title">
+            Proyección
+          </h2>
+          {chartsBlock((d) => (
+            <>
+              <PlansChart data={d} />
+              <ChartAssumptions data={d} />
+            </>
+          ))}
+        </section>
+      )}
+
       {tab === "plan" && changeable && <PlanEditor creditId={credit.id} />}
 
       <PayInstallmentModal target={payTarget} onClose={() => setPayTarget(null)} onDone={updated} />
@@ -559,7 +729,11 @@ export function CreditDetailPage() {
         open={financialOpen}
         credit={credit}
         mode={financial ? "change" : "complete"}
-        onClose={() => setFinancialOpen(false)}
+        initialReason={financialReason}
+        onClose={() => {
+          setFinancialOpen(false);
+          setFinancialReason(null);
+        }}
         onDone={(c) => {
           setCredit(c);
           setTab(c.mode === "FINANCIAL" && !financial ? "amortizacion" : tab);

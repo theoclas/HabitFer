@@ -9,6 +9,7 @@ import {
   formatMoneyShort,
   formatPercent,
   formatRateInput,
+  keepMoneyTogether,
   currencyHasCents,
   formatMoneyIn,
   formatMoneyInSigned,
@@ -150,4 +151,11 @@ test("formatMoneyIn: cada moneda con su forma", () => {
   assert.equal(formatMoneyInSigned(-300000), "−$ 300.000");
   assert.equal(currencyHasCents("USD"), true);
   assert.equal(currencyHasCents("COP"), false);
+});
+
+test("keepMoneyTogether: el signo de pesos no se separa de su número", () => {
+  assert.equal(keepMoneyTogether("Usas $ 1.500.000 de $ 1.000.000."), "Usas $\u00a01.500.000 de $\u00a01.000.000.");
+  assert.equal(keepMoneyTogether("Te quedan $ −20.000"), "Te quedan $\u00a0−20.000");
+  // Un «$» suelto o sin número después se deja como está.
+  assert.equal(keepMoneyTogether("Precio en $ o en USD"), "Precio en $ o en USD");
 });

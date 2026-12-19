@@ -6,6 +6,7 @@ import { CategoriesPage } from "./apps/fernance/pages/CategoriesPage";
 import { MovementsPage } from "./apps/fernance/pages/MovementsPage";
 import { CreditsPage } from "./apps/fernance/pages/CreditsPage";
 import { CreditDetailPage } from "./apps/fernance/pages/CreditDetailPage";
+import { CreditPrintPage, CreditsPrintPage } from "./apps/fernance/pages/CreditPrintPage";
 import { CardDetailPage } from "./apps/fernance/pages/CardDetailPage";
 import { PlanPage } from "./apps/fernance/pages/PlanPage";
 import { HabitFerShell } from "./apps/habitfer/layouts/HabitFerShell";
@@ -101,6 +102,8 @@ export function AppRouter() {
           <Route path="incomes" element={<Navigate to="/app/fernance/movements?tipo=INCOME" replace />} />
           <Route path="credits" element={<CreditsPage />} />
           <Route path="credits/:id" element={<CreditDetailPage />} />
+          <Route path="credits/imprimir" element={<CreditsPrintPage />} />
+          <Route path="credits/:id/imprimir" element={<CreditPrintPage />} />
           <Route path="cards/:accountId" element={<CardDetailPage />} />
           <Route path="plan" element={<PlanPage />} />
         </Route>

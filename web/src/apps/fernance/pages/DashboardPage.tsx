@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { apiErrorMessage } from "../../habitfer/format";
 import { fetchFinanceSummary } from "../api";
+import { AlertsCard } from "../components/alerts/AlertsCard";
 import { Billete } from "../components/Billete";
 import { DateBlock, EmptyState } from "../components/bits";
 import { Money } from "../components/Money";
@@ -149,6 +150,7 @@ export function DashboardPage() {
                 Falta la tasa de cambio de {summary.missingRates.join(" y ")}: esas cuentas no se suman al total en pesos. Escríbela en Cuentas › Dólares y euros.
               </p>
             )}
+            <AlertsCard />
             {!accountId && summary.balances.accounts.length > 0 && (
               <div className="ff-accstrip" role="list" aria-label="Saldo de cada cuenta">
                 {summary.balances.accounts.map((a) => (

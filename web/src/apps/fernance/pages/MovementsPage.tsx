@@ -1,4 +1,4 @@
-import { CheckSquareOutlined, CloseOutlined, DeleteOutlined, FilterOutlined, PlusOutlined, SearchOutlined } from "@ant-design/icons";
+import { CheckSquareOutlined, CloseOutlined, DeleteOutlined, DownloadOutlined, FilterOutlined, PlusOutlined, SearchOutlined } from "@ant-design/icons";
 import { App, Badge, Button, DatePicker, Drawer, Input, Select, Skeleton, Switch } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
@@ -6,7 +6,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { useIsMobile } from "../../../hooks/useIsMobile";
 import { todayKey } from "../../../utils/dates";
 import { apiErrorMessage } from "../../habitfer/format";
-import { bulkTransactions, fetchMovements } from "../api";
+import { bulkTransactions, downloadXlsx, fetchMovements } from "../api";
 import { EmptyState, longDate } from "../components/bits";
 import { CategoryPickerModal } from "../components/CategoryPicker";
 import { Money } from "../components/Money";
@@ -36,6 +36,7 @@ export function MovementsPage() {
   const { scopeParams, accountId, bounds, periodMode, year, month, accounts, categories, openQuickAdd, dataVersion, bumpData } = useFinanceContext();
 
   const [query, setQuery] = useState("");
+  const [exporting, setExporting] = useState(false);
   const [q, setQ] = useState("");
   const type = readType(params.get("tipo"));
   const [categoryId, setCategoryId] = useState<string | null>(null);
@@ -95,6 +96,20 @@ export function MovementsPage() {
     setData(null);
     setSelected(new Set());
   }, [request]);
+
+  /** Excel con los mismos filtros de la pantalla (todos los movimientos que cumplen, no solo los que se ven). */
+  const exportXlsx = async () => {
+    setExporting(true);
+    try {
+      const params = Object.fromEntries(Object.entries(request).map(([k, v]) => [k, v === undefined || v === null ? undefined : String(v)]));
+      const name = await downloadXlsx({ kind: "movements", params });
+      message.success(`Listo: se descargó «${name}».`);
+    } catch (err) {
+      message.error(apiErrorMessage(err, "No se pudo armar el Excel."));
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const groups = useMemo(() => groupByDay(data?.items ?? []), [data]);
   const periodName = allDates ? "todas las fechas" : periodMode === "month" ? monthLabel(year, month) : rangeLabel(bounds.from, bounds.to);
@@ -215,9 +230,14 @@ export function MovementsPage() {
           <h1 className="ff-title">Movimientos</h1>
           <p className="ff-subtitle">Gastos, ingresos, transferencias y cuotas de {periodName}.</p>
         </div>
-        <Button type="primary" icon={<PlusOutlined />} onClick={() => openQuickAdd(accountId ? { accountId } : {})}>
-          Anotar
-        </Button>
+        <div className="ff-actions">
+          <Button icon={<DownloadOutlined />} loading={exporting} onClick={() => void exportXlsx()} title="Descarga en Excel los movimientos con los filtros de ahora">
+            Descargar Excel
+          </Button>
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => openQuickAdd(accountId ? { accountId } : {})}>
+            Anotar
+          </Button>
+        </div>
       </div>
 
       <div className="ff-toolbar">

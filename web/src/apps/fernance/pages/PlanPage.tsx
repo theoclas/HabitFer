@@ -8,6 +8,7 @@ import { GoalsView } from "../components/forecast/GoalsView";
 import { HealthView } from "../components/forecast/HealthView";
 import { PayMoreSlider } from "../components/forecast/PayMoreSlider";
 import { ProjectionView } from "../components/forecast/ProjectionView";
+import { PurchaseView } from "../components/forecast/PurchaseView";
 import { ScenariosView } from "../components/forecast/ScenariosView";
 import { StrategiesCard } from "../components/forecast/StrategiesCard";
 import { BudgetCard } from "../components/plan/BudgetCard";
@@ -20,13 +21,14 @@ import { ScopeSelector } from "../components/ScopeSelector";
 import { useFinanceContext } from "../context/FinanceContext";
 import type { Recurring } from "../types";
 
-type Tab = "calendario" | "proyeccion" | "fijos" | "planes" | "simular" | "salud" | "metas";
+type Tab = "calendario" | "proyeccion" | "fijos" | "planes" | "simular" | "comprar" | "salud" | "metas";
 const TABS: { value: Tab; label: string }[] = [
   { value: "calendario", label: "Calendario" },
   { value: "proyeccion", label: "Proyección" },
   { value: "fijos", label: "Fijos y tu mes" },
   { value: "planes", label: "Deudas" },
   { value: "simular", label: "Simular" },
+  { value: "comprar", label: "Comprar" },
   { value: "salud", label: "Salud" },
   { value: "metas", label: "Metas" },
 ];
@@ -145,6 +147,8 @@ export function PlanPage() {
       )}
 
       {tab === "simular" && <ScenariosView onOpenProjection={(id) => setTab("proyeccion", id)} />}
+
+      {tab === "comprar" && <PurchaseView />}
 
       {tab === "salud" && <HealthView />}
 

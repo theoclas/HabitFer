@@ -106,6 +106,11 @@ export function formatMoney(amount: string | number | null | undefined, alwaysCe
   return `${n < 0 && cents > 0 ? "−" : ""}$ ${body}`;
 }
 
+/** En un texto, «$ 1.500.000» no se parte entre el signo y el número (pone un espacio que no corta la línea). */
+export function keepMoneyTogether(text: string): string {
+  return text.replace(/\$ (?=[\d−-])/g, "$\u00a0");
+}
+
 /**
  * Un valor en su moneda: «$ 1.500.000» en pesos (centavos solo si los hay), «USD 1.234,50» en dólares y «EUR 80,00» en
  * euros (en las otras monedas, siempre con centavos). Igual que los mensajes de la API.

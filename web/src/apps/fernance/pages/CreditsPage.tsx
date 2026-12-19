@@ -1,13 +1,13 @@
-import { PlusOutlined } from "@ant-design/icons";
-import { Button, Segmented, Skeleton } from "antd";
+import { DownloadOutlined, EllipsisOutlined, PlusOutlined, PrinterOutlined } from "@ant-design/icons";
+import { App, Button, Dropdown, Segmented, Skeleton, type MenuProps } from "antd";
 import { useCallback, useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { todayKey } from "../../../utils/dates";
 import { apiErrorMessage } from "../../habitfer/format";
-import { fetchCredits, fetchCreditsOverview } from "../api";
+import { downloadXlsx, fetchCredits, fetchCreditsOverview } from "../api";
 import { CardsSection } from "../components/card/CardsSection";
 import { ScopeSelector } from "../components/ScopeSelector";
-import { CreditStatusChip, EmptyState, longDate } from "../components/bits";
+import { EmptyState, longDate } from "../components/bits";
 import { CreditWizard } from "../components/credit/CreditWizard";
 import { DebtFreePath } from "../components/credit/DebtFreePath";
 import { PayMoreSlider } from "../components/forecast/PayMoreSlider";
@@ -15,13 +15,17 @@ import { FfHelp } from "../components/FfHelp";
 import { Money } from "../components/Money";
 import { useFinanceContext } from "../context/FinanceContext";
 import { CREDIT_KIND_ICONS, capitalProgressSince, creditTags } from "../credit-form";
+import { creditFacts, creditStateText, kindText, requiredPayment } from "../credit-facts";
 import { dueLabel, formatMoney, formatMoneyIn, fullDate, monthYear } from "../money";
 import type { Credit, CreditsOverview } from "../types";
 
 const BASE = "/app/fernance";
 type Tab = "active" | "done";
 
-function CreditCard({ credit, today, onOpen }: { credit: Credit; today: string; onOpen: () => void }) {
+function CreditCard({ credit, today }: { credit: Credit; today: string }) {
+  const navigate = useNavigate();
+  const { message } = App.useApp();
+  const [exporting, setExporting] = useState(false);
   const count = credit.installments.length;
   const capitalPct = credit.capitalProgress?.percent ? Number(credit.capitalProgress.percent) : null;
   const pct = capitalPct ?? (count ? Math.round((credit.paidCount / count) * 100) : 0);
@@ -31,34 +35,94 @@ function CreditCard({ credit, today, onOpen }: { credit: Credit; today: string; 
   const since = capitalProgressSince(credit);
   const capitalLabel = `Capital pagado${since ? ` desde ${monthYear(since)}` : ""}`;
   const progressLabel = capitalPct !== null ? `${capitalLabel}: ${String(capitalPct).replace(".", ",")} %` : `${credit.paidCount} de ${count} cuotas pagadas`;
+  const financial = credit.mode === "FINANCIAL";
+  const active = credit.status === "ACTIVE";
+  const changeable = active && credit.pendingCount > 0;
+  const fm = (v: number | null) => (v === null ? "—" : formatMoneyIn(v, credit.currency));
+  const required = requiredPayment(credit);
+  const owedLabel = financial ? "Capital pendiente" : "Falta";
+  const owed = financial ? credit.principalOutstanding : credit.pendingTotal;
+  const shown = new Set([owedLabel, "Cuota obligatoria", "Próximo vencimiento"]);
+  const more = creditFacts(credit).filter((f) => !shown.has(f.label));
+  const state = creditStateText(credit);
+  const stateTone = credit.status === "CANCELLED" ? "" : credit.overdueCount > 0 && active ? " ff-chip--late" : " ff-chip--ok";
+  const detail = `${BASE}/credits/${credit.id}`;
+  const go = (query: string) => navigate(`${detail}${query}`);
+
+  const exportXlsx = async () => {
+    setExporting(true);
+    try {
+      message.success(`Listo: ${await downloadXlsx({ kind: "credit", id: credit.id })}`);
+    } catch (err) {
+      message.error(apiErrorMessage(err, "No se pudo armar el Excel."));
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  // Solo acciones que funcionan para este crédito: sin tasa no hay abono a capital, simulación ni refinanciación.
+  const items: NonNullable<MenuProps["items"]> = [
+    ...(financial && changeable
+      ? [
+          { key: "?pagar=abono", label: "Abonar a capital" },
+          { key: "?tab=abono", label: "Simular un abono" },
+        ]
+      : []),
+    ...(financial
+      ? [
+          { key: "?tab=amortizacion", label: "Ver amortización" },
+          { key: "?tab=pagos", label: "Ver historial de pagos" },
+        ]
+      : []),
+    { key: "?accion=editar", label: "Editar" },
+    ...(financial && changeable ? [{ key: "?accion=refinanciar", label: "Refinanciar o cambiar condiciones" }] : []),
+    ...(!financial && changeable ? [{ key: "?accion=completar", label: "Completar información financiera" }] : []),
+    { type: "divider" as const },
+    { key: "xlsx", label: "Descargar en Excel" },
+    { key: "/imprimir", label: "Imprimir o guardar en PDF" },
+  ];
+
   return (
-    <button type="button" className="ff-credit" onClick={onOpen} aria-label={`${credit.name}. Abrir el detalle`}>
-      <span className="ff-credit__top">
-        <span style={{ display: "grid", gap: 4, minWidth: 0 }}>
-          <span className="ff-credit__name">
-            {credit.kind ? (
-              <span className="ff-credit__icon" aria-hidden="true">
-                {CREDIT_KIND_ICONS[credit.kind]}
-              </span>
-            ) : null}
-            {credit.name}
-          </span>
+    <article className="ff-credit" aria-labelledby={`ff-cr-${credit.id}`}>
+      <div className="ff-credit__top">
+        <div style={{ display: "grid", gap: 4, minWidth: 0 }}>
+          <h3 id={`ff-cr-${credit.id}`} className="ff-credit__name">
+            <Link to={detail} className="ff-credit__link">
+              {credit.kind ? (
+                <span className="ff-credit__icon" aria-hidden="true">
+                  {CREDIT_KIND_ICONS[credit.kind]}
+                </span>
+              ) : null}
+              {credit.name}
+            </Link>
+          </h3>
           <span className="ff-row__meta">
             <span className="ff-dot" style={{ background: credit.account.color ?? undefined }} />
-            {credit.account.name}
-            {credit.institution ? ` · ${credit.institution}` : ""}
+            {[credit.account.name, kindText(credit)].filter(Boolean).join(" · ")}
           </span>
-        </span>
-        <CreditStatusChip status={credit.status} />
-      </span>
+        </div>
+        <span className={`ff-chip${stateTone}`}>{state}</span>
+      </div>
       {tags.length > 0 && (
-        <span className="ff-tags">
+        <div className="ff-tags">
           {tags.map((t) => (
             <span key={t} className={`ff-chip${t === "Falta información" ? " ff-chip--late" : t === "Tasa estimada" ? " ff-chip--gold" : ""}`}>
               {t}
             </span>
           ))}
-        </span>
+        </div>
+      )}
+      {active && (
+        <dl className="ff-credit__key">
+          <div>
+            <dt>{owedLabel}</dt>
+            <dd>{fm(owed)}</dd>
+          </div>
+          <div>
+            <dt>Cuota</dt>
+            <dd>{fm(required)}</dd>
+          </div>
+        </dl>
       )}
       <span className="ff-progress" role="img" aria-label={progressLabel}>
         <i style={{ width: `${pct}%` }} />
@@ -75,28 +139,60 @@ function CreditCard({ credit, today, onOpen }: { credit: Credit; today: string; 
             </>
           )}
         </span>
-        <span>
-          Falta <b>{formatMoneyIn(credit.pendingTotal, credit.currency)}</b>
-        </span>
-      </span>
-      {credit.mode === "FINANCIAL" && credit.principalOutstanding !== null && (
-        <span className="ff-credit__nums">
+        {!active && (
           <span>
-            Capital pendiente <b>{formatMoneyIn(credit.principalOutstanding, credit.currency)}</b>
+            Pagado <b>{formatMoneyIn(credit.paidTotal, credit.currency)}</b>
           </span>
-          {credit.terms?.rateLabels && <span>{credit.terms.rateLabels.ea}</span>}
-        </span>
-      )}
-      {credit.status === "ACTIVE" && next && (
+        )}
+      </span>
+      {active && next && (
         <p className={`ff-credit__next${late ? " is-late" : ""}`}>
           {late
             ? `${credit.overdueCount > 1 ? `${credit.overdueCount} cuotas vencidas` : "Cuota vencida"}: ${formatMoneyIn(credit.overdueTotal, credit.currency)} · ${dueLabel(next.dueDate, today)}`
-            : `Próxima: ${longDate(next.dueDate, today)} · ${formatMoneyIn(next.amount, credit.currency)} · ${dueLabel(next.dueDate, today)}`}
+            : `Próxima: ${longDate(next.dueDate, today)} · ${formatMoneyIn(next.remaining ?? next.amount, credit.currency)} · ${dueLabel(next.dueDate, today)}`}
         </p>
       )}
       {credit.status === "PAID_OFF" && <p className="ff-credit__next">Pagado del todo. ¡Bien!</p>}
       {credit.status === "CANCELLED" && <p className="ff-credit__next">Cancelado: sus cuotas pendientes ya no cuentan.</p>}
-    </button>
+
+      <details className="ff-credit__more">
+        <summary>Más datos</summary>
+        <dl className="ff-credit__facts">
+          {more.map((f) => (
+            <div key={f.label}>
+              <dt>
+                {f.label}
+                {f.estimated ? <span className="ff-credit__est"> (estimado)</span> : null}
+              </dt>
+              <dd>{f.value}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
+
+      <div className="ff-credit__actions">
+        {changeable && (
+          <Button size="small" type={late ? "primary" : "default"} onClick={() => go("?pagar=cuota")}>
+            Pagar cuota
+          </Button>
+        )}
+        <Button size="small" onClick={() => navigate(detail)}>
+          Ver detalle
+        </Button>
+        <Dropdown
+          trigger={["click"]}
+          menu={{
+            items,
+            onClick: ({ key }) => {
+              if (key === "xlsx") void exportXlsx();
+              else go(key);
+            },
+          }}
+        >
+          <Button size="small" icon={<EllipsisOutlined />} loading={exporting} aria-label={`Más acciones de ${credit.name}`} />
+        </Dropdown>
+      </div>
+    </article>
   );
 }
 
@@ -173,6 +269,8 @@ export function CreditsPage() {
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("active");
   const [createOpen, setCreateOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const { message } = App.useApp();
   const today = todayKey();
   const scoped = Boolean(scopeParams.accountId || scopeParams.book);
 
@@ -206,6 +304,17 @@ export function CreditsPage() {
     void loadOverview();
   }, [loadOverview, dataVersion]);
 
+  const exportAll = async () => {
+    setExporting(true);
+    try {
+      message.success(`Listo: ${await downloadXlsx({ kind: "credits" })}`);
+    } catch (err) {
+      message.error(apiErrorMessage(err, "No se pudo armar el Excel."));
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const active = (credits ?? []).filter((c) => c.status === "ACTIVE");
   const done = (credits ?? []).filter((c) => c.status !== "ACTIVE");
   const shown = tab === "active" ? active : done;
@@ -231,9 +340,30 @@ export function CreditsPage() {
             )}
           </p>
         </div>
-        <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)} disabled={!accounts.length}>
-          Nuevo crédito
-        </Button>
+        <div className="ff-actions">
+          {credits && credits.length > 0 && (
+            <Dropdown
+              trigger={["click"]}
+              menu={{
+                items: [
+                  { key: "xlsx", icon: <DownloadOutlined />, label: "Descargar en Excel" },
+                  { key: "print", icon: <PrinterOutlined />, label: "Imprimir o guardar en PDF" },
+                ],
+                onClick: ({ key }) => {
+                  if (key === "xlsx") void exportAll();
+                  else navigate(`${BASE}/credits/imprimir`);
+                },
+              }}
+            >
+              <Button icon={<DownloadOutlined />} loading={exporting}>
+                Exportar
+              </Button>
+            </Dropdown>
+          )}
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)} disabled={!accounts.length}>
+            Nuevo crédito
+          </Button>
+        </div>
       </div>
 
       {overview && overview.counts.active + overview.counts.finished > 0 && (
@@ -285,7 +415,7 @@ export function CreditsPage() {
       {credits && shown.length > 0 && (
         <div className="ff-credit-grid">
           {shown.map((c) => (
-            <CreditCard key={c.id} credit={c} today={today} onOpen={() => navigate(`${BASE}/credits/${c.id}`)} />
+            <CreditCard key={c.id} credit={c} today={today} />
           ))}
         </div>
       )}

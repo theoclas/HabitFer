@@ -1,11 +1,12 @@
-import { Button, DatePicker, Segmented, Select, Skeleton } from "antd";
+import { DownloadOutlined } from "@ant-design/icons";
+import { App, Button, DatePicker, Segmented, Select, Skeleton } from "antd";
 import dayjs from "dayjs";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useIsMobile } from "../../../../hooks/useIsMobile";
 import { todayKey } from "../../../../utils/dates";
 import { apiErrorMessage } from "../../../habitfer/format";
-import { fetchProjection, fetchScenarios, savePlanningSettings } from "../../api";
+import { downloadXlsx, fetchProjection, fetchScenarios, savePlanningSettings } from "../../api";
 import { useFinanceContext } from "../../context/FinanceContext";
 import { HORIZONS, LINE_LABELS, LINES_IN, LINES_OUT, VIEW_LABELS, defaultView, fitView, monthsBetween, partialPeriod, periodTitle, viewsFor } from "../../forecast";
 import { formatMoneyIn, formatMoneyShort, fullDate } from "../../money";
@@ -77,6 +78,8 @@ export function ProjectionView({ scenarioId, onScenario }: Props) {
   const [view, setView] = useState<View>(defaultView(3));
   const [data, setData] = useState<Projection | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { message } = App.useApp();
+  const [exporting, setExporting] = useState(false);
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
   const [editVar, setEditVar] = useState(false);
   const [varDraft, setVarDraft] = useState<number | null>(null);
@@ -157,6 +160,21 @@ export function ProjectionView({ scenarioId, onScenario }: Props) {
     }
   };
 
+  /** La misma proyección de la pantalla, en Excel (todo lo que trae es estimado). */
+  const exportXlsx = async () => {
+    if (!query) return;
+    setExporting(true);
+    try {
+      const params = Object.fromEntries(Object.entries(query).map(([k, v]) => [k, v === undefined || v === null ? undefined : String(v)]));
+      const name = await downloadXlsx({ kind: "projection", params });
+      message.success(`Listo: se descargó «${name}».`);
+    } catch (err) {
+      message.error(apiErrorMessage(err, "No se pudo armar el Excel."));
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const horizonOptions = [
     ...HORIZONS.map((h) => ({ value: h, label: h === 1 ? "1 mes" : `${h} meses` })),
     { value: "date" as const, label: "Hasta una fecha…" },
@@ -168,7 +186,12 @@ export function ProjectionView({ scenarioId, onScenario }: Props) {
         <h2 id="ff-proj-title" className="ff-section-title">
           Proyección de tu plata
         </h2>
-        <FfHelp term="proyectado" />
+        <span className="ff-actions">
+          <Button size="small" icon={<DownloadOutlined />} loading={exporting} disabled={!query} onClick={() => void exportXlsx()}>
+            Descargar Excel
+          </Button>
+          <FfHelp term="proyectado" />
+        </span>
       </div>
       <div className="ff-projbar">
         <label className="ff-plan__field">

@@ -25,7 +25,11 @@ const KIND_ICON: Record<CashEventKind, string> = {
   PLAN_PAYMENT: "🎯",
   CARD_CUTOFF: "✂️",
   CARD_DUE: "📅",
+  GOAL: "🏁",
 };
+
+/** Marcas sin plata: el corte y el pago de una tarjeta, y la fecha de una meta. */
+const isMarker = (kind: CashEventKind) => kind === "CARD_CUTOFF" || kind === "CARD_DUE" || kind === "GOAL";
 
 const n = (v: string | number) => Number(v);
 const cellMoney = (v: number) => formatMoneyShort(v).replace("$ ", "");
@@ -263,6 +267,10 @@ export function CashCalendar({ recurrings, onConfirm }: Props) {
                 <i className="is-pending" aria-hidden="true" />
                 Por confirmar
               </li>
+              <li>
+                <i className="is-goal" aria-hidden="true" />
+                Fecha de una meta
+              </li>
             </ul>
           )}
 
@@ -301,6 +309,7 @@ function DayCell({
   const inc = events.some((e) => n(e.amount) > 0);
   const out = events.some((e) => n(e.amount) < 0);
   const card = events.some((e) => e.kind === "CARD_CUTOFF" || e.kind === "CARD_DUE");
+  const goal = events.some((e) => e.kind === "GOAL");
   const pending = events.some((e) => e.overdue);
   const closing = day ? n(day.closing) : null;
   const cls = [
@@ -322,6 +331,7 @@ function DayCell({
         {inc && <i className="is-in" />}
         {out && <i className="is-out" />}
         {card && <i className="is-card" />}
+        {goal && <i className="is-goal" />}
         {pending && <i className="is-pending" />}
       </span>
       {closing !== null && (events.length > 0 || dateKey === today) && (
@@ -365,7 +375,7 @@ function DayEvents({
             const target = confirmTarget(e);
             const ref = refOf(e.ref);
             const amount = n(e.amount);
-            const marker = e.kind === "CARD_CUTOFF" || e.kind === "CARD_DUE";
+            const marker = isMarker(e.kind);
             return (
               <li key={`${e.ref ?? e.label}-${i}`} className="ff-calday__item">
                 <span className="ff-calday__icon" aria-hidden="true">
@@ -374,6 +384,7 @@ function DayEvents({
                 <span className="ff-calday__main">
                   <span className="ff-calday__label">{e.label}</span>
                   <span className="ff-tags">
+                    {e.kind === "GOAL" && <span className="ff-chip ff-chip--ok">Meta</span>}
                     {e.projected && !marker && <span className="ff-chip">Proyectado</span>}
                     {!e.projected && !marker && <span className="ff-chip ff-chip--ok">Real</span>}
                     {e.estimated && <span className="ff-chip ff-chip--gold">Estimado</span>}
@@ -400,6 +411,11 @@ function DayEvents({
                   {ref?.kind === "card" && (
                     <Link to={`${BASE}/cards/${ref.id}`} className="ff-linkbtn">
                       Ver tarjeta
+                    </Link>
+                  )}
+                  {ref?.kind === "goal" && (
+                    <Link to={`${BASE}/plan?tab=metas`} className="ff-linkbtn">
+                      Ver metas
                     </Link>
                   )}
                 </span>

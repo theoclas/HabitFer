@@ -817,6 +817,8 @@ export type FinanceImportReport = {
   planningSettings?: number;
   scenarios?: number;
   goals?: number;
+  /** Respaldo v7: compras guardadas. */
+  purchases?: number;
 };
 
 /** Los libros. */
@@ -1480,7 +1482,8 @@ export type MonthBudget = {
   missingRates: string[];
 };
 
-export type CashEventKind = "INCOME" | "EXPENSE" | "TRANSFER" | "INSTALLMENT" | "CARD_PAYMENT" | "PLAN_PAYMENT" | "CARD_CUTOFF" | "CARD_DUE";
+/** GOAL: la fecha de una meta (solo un aviso, sin plata). */
+export type CashEventKind = "INCOME" | "EXPENSE" | "TRANSFER" | "INSTALLMENT" | "CARD_PAYMENT" | "PLAN_PAYMENT" | "CARD_CUTOFF" | "CARD_DUE" | "GOAL";
 export type CashEvent = {
   date: string;
   amount: string;
@@ -1954,3 +1957,158 @@ export type GoalPayload = {
   debtKeys?: string[] | null;
   note?: string | null;
 };
+
+/* ---------- Fase 5: gráficas de un crédito, avisos y compras ---------- */
+
+/** Un punto del saldo: lo real (hasta hoy) y lo proyectado (desde hoy); el de hoy lleva los dos. */
+export type ChartBalancePoint = { date: string; real: string | null; projected: string | null };
+export type ChartYearRow = { year: string; principal: string; interest: string; charges: string; total: string };
+export type ChartInstallmentRow = { seq: number; date: string; principal: string; interest: string; charges: string; payment: string };
+export type ChartPaidPoint = { month: string; expected: string; paid: string };
+export type PlanSummary = { version: number; endDate: string | null; periods: number; payment: string | null; totalInterest: string; totalCost: string };
+
+/** Las seis gráficas de un crédito (sección 24), calculadas en la API. `message` dice por qué falta una. */
+export type CreditCharts = {
+  creditId: string;
+  name: string;
+  currency: string;
+  mode: CreditMode;
+  today: string;
+  balance: { points: ChartBalancePoint[]; kind: "PRINCIPAL" | "DEBT"; message: string | null };
+  years: { rows: ChartYearRow[] | null; message: string | null };
+  installments: { rows: ChartInstallmentRow[] | null; message: string | null };
+  paidVsExpected: { points: ChartPaidPoint[]; difference: string | null; message: string | null };
+  extras: {
+    points: { date: string; withExtras: string | null; withoutExtras: string | null }[] | null;
+    message: string | null;
+    summary: { totalExtra: string; interestSaved: string; installmentsSaved: number; endWith: string | null; endWithout: string | null } | null;
+  };
+  plans: {
+    points: { date: string; original: string | null; current: string | null }[] | null;
+    message: string | null;
+    original: PlanSummary | null;
+    current: PlanSummary | null;
+  };
+  assumptions: string[];
+  estimated: boolean;
+};
+
+export type AlertLevel = "critical" | "warning" | "info" | "good";
+export type AlertCode =
+  | "OVERDUE"
+  | "DUE_SOON"
+  | "NEGATIVE_BALANCE"
+  | "UNCONFIRMED_EXTRA_INCOME"
+  | "FORTNIGHT_DEFICIT"
+  | "PLAN_BELOW_MINIMUM"
+  | "CARD_USAGE"
+  | "EXTRA_PAYMENT_TIP"
+  | "GOAL_BEHIND"
+  | "DEBT_ENDING"
+  | "CAPITAL_REDUCED";
+
+/** Un aviso de FerFinance: sale de un cálculo real; `link` va dentro de /app/fernance. */
+export type FinanceAlert = {
+  key: string;
+  code: AlertCode;
+  level: AlertLevel;
+  title: string;
+  text: string;
+  privateText: string;
+  link: string | null;
+  date: string | null;
+  fingerprint: string;
+  data: Record<string, string | number | boolean | null>;
+};
+
+export type AlertSettings = { push: boolean; email: boolean; whatsapp: boolean; detail: boolean; daysBefore: number; time: string; sentOn: string | null };
+export type AlertChannels = {
+  push: { available: boolean; devices: number };
+  email: { available: boolean };
+  whatsapp: { available: boolean; numbers: number };
+};
+export type AlertsResponse = {
+  today: string;
+  alerts: FinanceAlert[];
+  hidden: FinanceAlert[];
+  settings: AlertSettings;
+  channels: AlertChannels;
+  rules: string;
+};
+export type AlertSettingsPayload = Partial<Omit<AlertSettings, "sentOn">>;
+export type AlertTestResult = { ok: boolean; message: string; sent: { push: number; email: boolean; whatsapp: number } };
+
+/** Lo que se escribe para «¿Puedo permitirme esta compra?» (en pesos; null = no aplica). */
+export type PurchaseInputs = {
+  name: string;
+  price: number;
+  downPayment: number;
+  eaPercent: number | null;
+  termMonths: number | null;
+  insurance: number | null;
+  fuel: number | null;
+  maintenance: number | null;
+  parking: number | null;
+  otherMonthly: number | null;
+  soat: number | null;
+  taxes: number | null;
+  replacedMonthly: number | null;
+  altDownPayment: number | null;
+  horizonMonths: 12 | 24 | 36;
+};
+
+export type PurchaseVariant = "NOW" | "IN_3" | "IN_6" | "MORE_DOWN" | "CASH" | "KEEP";
+export type PurchaseVerdict = "BUY_NOW" | "MORE_DOWN" | "WAIT" | "CASH" | "TIGHT" | "NOT_YET" | "FIX_FIRST";
+
+export type PurchaseCosts = {
+  downPayment: string;
+  financed: string;
+  installment: string;
+  lastInstallment: string;
+  termMonths: number;
+  totalInterest: string;
+  totalInstallments: string;
+  runningMonthly: string;
+  monthlyCosts: string;
+  yearlyCosts: string;
+  ownershipMonthly: string;
+  replacedMonthly: string;
+  netMonthly: string;
+  afterNetMonthly: string;
+  totalDuringFinancing: string;
+};
+
+export type PurchaseOption = {
+  variant: PurchaseVariant;
+  name: string;
+  date: string | null;
+  downPayment: string;
+  costs: PurchaseCosts | null;
+  lowest: { date: string; balance: string };
+  firstRedDay: string | null;
+  redDays: number;
+  closing: string;
+  debtFreeDate: string | null;
+  totalInterest: string;
+  outside: boolean;
+  months: { key: string; closing: string; lowest: string; redDays: number }[];
+};
+
+export type PurchasePreview = {
+  today: string;
+  until: string;
+  horizonMonths: number;
+  name: string;
+  costs: PurchaseCosts | null;
+  options: PurchaseOption[];
+  conclusion: { verdict: PurchaseVerdict; best: PurchaseVariant | null; headline: string; lines: string[] };
+  load: { month: string; income: string; required: string; before: string | null; after: string | null; ranges: { low: number; moderate: number; high: number } };
+  liquidity: { month: string; before: string; after: string };
+  capacity: { margin: string; binding: "LOAD" | "CASHFLOW"; steps: string[] };
+  assumptions: string[];
+  notes: string[];
+  estimated: true;
+  purchase?: SavedPurchase;
+};
+
+export type SavedPurchase = { id: string; name: string; inputs: PurchaseInputs; createdAt: string; updatedAt: string };
