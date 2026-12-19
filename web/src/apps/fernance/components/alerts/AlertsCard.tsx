@@ -35,7 +35,7 @@ function AlertItem({ alert, busy, action }: { alert: FinanceAlert; busy: boolean
         <span className="ff-alert__actions">
           {alert.link && (
             <Link to={`${BASE}${alert.link}`} className="ff-linkbtn">
-              Ver
+              {alert.link.includes("pagar=") ? "Pagar" : "Ver"}
             </Link>
           )}
           <button type="button" className="ff-linkbtn" disabled={busy} onClick={action.run}>

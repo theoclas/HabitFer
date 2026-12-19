@@ -9,6 +9,7 @@ import { CreditDetailPage } from "./apps/fernance/pages/CreditDetailPage";
 import { CreditPrintPage, CreditsPrintPage } from "./apps/fernance/pages/CreditPrintPage";
 import { CardDetailPage } from "./apps/fernance/pages/CardDetailPage";
 import { PlanPage } from "./apps/fernance/pages/PlanPage";
+import { ResponsibilitiesPage } from "./apps/fernance/pages/ResponsibilitiesPage";
 import { HabitFerShell } from "./apps/habitfer/layouts/HabitFerShell";
 import { FerFitShell } from "./apps/ferfit/layouts/FerFitShell";
 import { FitEditorPage } from "./apps/ferfit/pages/FitEditorPage";
@@ -106,6 +107,7 @@ export function AppRouter() {
           <Route path="credits/:id/imprimir" element={<CreditPrintPage />} />
           <Route path="cards/:accountId" element={<CardDetailPage />} />
           <Route path="plan" element={<PlanPage />} />
+          <Route path="responsibilities" element={<ResponsibilitiesPage />} />
         </Route>
         <Route path="/app/nutrifer" element={<NutriFerShell />}>
           <Route index element={<NutriTodayPage />} />

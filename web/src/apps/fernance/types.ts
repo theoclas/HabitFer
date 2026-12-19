@@ -1372,6 +1372,78 @@ export type RecurringPayload = {
 export type ConfirmRecurringPayload = { dueDate: string; amount?: number; date?: string; toAmount?: number };
 export type ConfirmRecurringResult = { alreadyConfirmed: boolean; recurring: Recurring };
 
+/* Responsabilidades: los pagos de cada mes que no son deudas (por dentro son fijos de gasto). */
+export type ResponsibilityStatus = "PAID" | "SKIPPED" | "OVERDUE" | "TODAY" | "PENDING";
+export type ResponsibilityGroupKey = "vivienda" | "servicios" | "suscripciones" | "transporte" | "educacion" | "salud" | "mascotas" | "otras";
+export type ResponsibilityOccurrence = {
+  dueDate: string;
+  date: string;
+  status: ResponsibilityStatus;
+  /** Lo planeado, en la moneda de la cuenta. */
+  amount: number;
+  /** Lo que se pagó de verdad. */
+  paidAmount: number | null;
+  paidDate: string | null;
+};
+export type Responsibility = Recurring & {
+  group: ResponsibilityGroupKey;
+  /** Se carga a una tarjeta de crédito. */
+  card: boolean;
+  paused: boolean;
+  accountArchived: boolean;
+  thisMonth: ResponsibilityOccurrence[];
+  /** De meses anteriores, sin pagar (solo en el mes de hoy). */
+  earlier: ResponsibilityOccurrence[];
+  /** Lo de un mes típico en la moneda en que se suma (null si falta la tasa). */
+  monthlyInView: number | null;
+  missingRate: boolean;
+};
+export type ResponsibilityPreset = {
+  key: string;
+  name: string;
+  group: ResponsibilityGroupKey;
+  estimated: boolean;
+  frequency: "MONTHLY" | "YEARLY";
+  helper: "fare" | null;
+  categoryId: string | null;
+};
+export type ResponsibilityDue = {
+  id: string;
+  name: string;
+  dueDate: string;
+  date: string;
+  status: ResponsibilityStatus;
+  amount: number;
+  currency: string;
+  estimated: boolean;
+  card: boolean;
+};
+export type ResponsibilitiesView = {
+  month: string;
+  today: string;
+  from: string;
+  to: string;
+  currency: string;
+  totals: {
+    monthly: number;
+    month: number;
+    paid: number;
+    pending: number;
+    overdue: number;
+    carried: number;
+    cardCharged: number;
+    estimated: boolean;
+    counts: { active: number; paused: number; paid: number; pending: number; overdue: number };
+  };
+  due: ResponsibilityDue[];
+  groups: { key: ResponsibilityGroupKey; label: string; icon: string; monthly: number; items: Responsibility[] }[];
+  paused: Responsibility[];
+  commitments: { responsibilities: number; debts: number; total: number; estimated: boolean } | null;
+  presets: ResponsibilityPreset[];
+  missingRates: string[];
+  notes: string[];
+};
+
 /* Planes de pago (solo proyección) */
 export type PlanStepKind = "RECURRING" | "ONE_TIME" | "PAYOFF" | "ROLLOVER";
 export const PLAN_STEP_LABELS: Record<PlanStepKind, string> = {

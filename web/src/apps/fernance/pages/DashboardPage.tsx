@@ -12,6 +12,7 @@ import { MovementRow } from "../components/MovementRow";
 import { InPesos } from "../components/InPesos";
 import { PayInstallmentModal, type PayTarget } from "../components/PayInstallmentModal";
 import { PeriodPicker } from "../components/PeriodPicker";
+import { ResponsibilitiesCard } from "../components/responsibilities/ResponsibilitiesCard";
 import { ScopeSelector } from "../components/ScopeSelector";
 import { monthLabel, rangeLabel, useFinanceContext } from "../context/FinanceContext";
 import { dueLabel, formatCop, formatMoneyIn } from "../money";
@@ -227,7 +228,7 @@ export function DashboardPage() {
             </section>
           </div>
 
-          <aside className="ff-dash__side" aria-label="Cuotas">
+          <aside className="ff-dash__side" aria-label="Cuotas y responsabilidades">
             {summary.overdue.length > 0 && (
               <section className="ff-card ff-card--late" aria-labelledby="ff-late-title">
                 <div className="ff-card__head">
@@ -286,6 +287,8 @@ export function DashboardPage() {
                 </div>
               )}
             </section>
+
+            <ResponsibilitiesCard />
 
             {summary.projection.length > 0 && (
               <section className="ff-card" aria-labelledby="ff-proj-title">

@@ -6,6 +6,7 @@ import {
   MoonOutlined,
   PieChartOutlined,
   PlusOutlined,
+  ScheduleOutlined,
   SunOutlined,
   UnorderedListOutlined,
   UserOutlined,
@@ -29,11 +30,13 @@ const NAV = [
   { key: `${BASE}/movements`, label: "Movimientos", icon: <UnorderedListOutlined /> },
   { key: `${BASE}/credits`, label: "Créditos", icon: <CreditCardOutlined /> },
   { key: `${BASE}/plan`, label: "Planear", icon: <CalendarOutlined /> },
+  { key: `${BASE}/responsibilities`, label: "Responsabilidades", icon: <ScheduleOutlined /> },
   { key: `${BASE}/accounts`, label: "Cuentas", icon: <BankOutlined /> },
 ];
-/** En el teléfono, Cuentas va arriba (un ícono) para que la barra de abajo quepa. */
+/** En el teléfono, Cuentas y Responsabilidades van arriba (un ícono cada una) para que la barra de abajo quepa. */
 const ACCOUNTS = `${BASE}/accounts`;
-const MOBILE_NAV = NAV.filter((n) => n.key !== ACCOUNTS);
+const RESPONSIBILITIES = `${BASE}/responsibilities`;
+const MOBILE_NAV = NAV.filter((n) => n.key !== ACCOUNTS && n.key !== RESPONSIBILITIES);
 
 const NEXT_PREF: Record<FfThemePref, FfThemePref> = { auto: "light", light: "dark", dark: "auto" };
 const PREF_LABEL: Record<FfThemePref, string> = {
@@ -98,7 +101,7 @@ function ShellBody({ pref, setPref }: { pref: FfThemePref; setPref: (p: FfThemeP
       <header className="ff-header">
         <div className="ff-brand">
           <span className="ff-brand__mark" aria-hidden="true" />
-          FerFinance
+          <span className="ff-brand__name">FerFinance</span>
         </div>
         {!isMobile && (
           <nav className="ff-topnav" aria-label="Secciones de FerFinance">
@@ -120,6 +123,18 @@ function ShellBody({ pref, setPref }: { pref: FfThemePref; setPref: (p: FfThemeP
             <Button type="primary" icon={<PlusOutlined />} onClick={add} title="Anotar (tecla N)">
               Anotar
             </Button>
+          )}
+          {isMobile && (
+            <button
+              type="button"
+              className="ff-icon-btn"
+              onClick={() => navigate(RESPONSIBILITIES)}
+              aria-label="Responsabilidades"
+              aria-current={current === RESPONSIBILITIES ? "page" : undefined}
+              title="Responsabilidades"
+            >
+              <ScheduleOutlined />
+            </button>
           )}
           {isMobile && (
             <button

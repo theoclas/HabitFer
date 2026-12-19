@@ -1,6 +1,7 @@
-import { Segmented } from "antd";
+import { ScheduleOutlined } from "@ant-design/icons";
+import { Button, Segmented } from "antd";
 import { useCallback, useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { todayKey } from "../../../utils/dates";
 import { apiErrorMessage } from "../../habitfer/format";
 import { fetchRecurring } from "../api";
@@ -42,6 +43,7 @@ const isTab = (v: string | null): v is Tab => TABS.some((t) => t.value === v);
 export function PlanPage() {
   const { scopeParams, dataVersion, bumpData } = useFinanceContext();
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
   const rawTab = params.get("tab");
   const tab: Tab = isTab(rawTab) ? rawTab : "calendario";
   const scenarioId = params.get("escenario");
@@ -105,6 +107,11 @@ export function PlanPage() {
           <h1 className="ff-title">Planear</h1>
           <p className="ff-subtitle">Tu mes por delante: lo que entra, lo que sale y cuándo terminas tus deudas.</p>
         </div>
+        <div className="ff-actions">
+          <Button icon={<ScheduleOutlined />} onClick={() => navigate("/app/fernance/responsibilities")}>
+            Responsabilidades
+          </Button>
+        </div>
       </div>
 
       <div className="ff-toolbar">
@@ -121,6 +128,11 @@ export function PlanPage() {
 
       {tab === "fijos" && (
         <div className="ff-plan-grid">
+          <p className="ff-hint ff-plan-note" role="note">
+            El arriendo, los servicios y las suscripciones también se ven por grupos en{" "}
+            <Link to="/app/fernance/responsibilities">Responsabilidades</Link>, con lo pagado y lo que falta del mes. Son los mismos fijos: no se
+            cuentan dos veces.
+          </p>
           <BudgetCard month={month} onMonth={setMonth} />
           <RecurringList
             items={items}

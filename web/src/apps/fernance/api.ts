@@ -60,6 +60,7 @@ import type {
   PreviewPlanPayload,
   Recurring,
   RecurringPayload,
+  ResponsibilitiesView,
   RedeferPayload,
   RedeferPreview,
   SavePlanPayload,
@@ -505,8 +506,9 @@ export async function archiveRecurring(id: string) {
   await api.delete("/fernance/recurring/" + id);
 }
 
-export async function restoreRecurring(id: string) {
-  const { data } = await api.post<Recurring>("/fernance/recurring/" + id + "/restore", {});
+/** Lo restaura. Con `skipPaused`, lo que tocaba mientras estuvo pausado queda saltado (no sale como pendiente). */
+export async function restoreRecurring(id: string, opts: { skipPaused?: boolean } = {}) {
+  const { data } = await api.post<Recurring>("/fernance/recurring/" + id + "/restore", opts.skipPaused ? { skipPaused: true } : {});
   return data;
 }
 
@@ -524,6 +526,20 @@ export async function skipRecurring(id: string, dueDate: string) {
 /** Deshace lo confirmado o saltado de una vez (borra su movimiento). */
 export async function unconfirmRecurring(id: string, dueDate: string) {
   const { data } = await api.post<Recurring>("/fernance/recurring/" + id + "/unconfirm", { dueDate });
+  return data;
+}
+
+/* ---------- Responsabilidades (arriendo, servicios, suscripciones…) ---------- */
+
+/** Lo del mes por grupo, con los totales que suma la API. `brief`: solo lo del mes (para el Resumen). */
+export async function fetchResponsibilities(params: { month?: string; book?: FinanceAccountType; brief?: boolean } = {}) {
+  const { data } = await api.get<ResponsibilitiesView>("/fernance/responsibilities", {
+    params: {
+      ...(params.month ? { month: params.month } : {}),
+      ...(params.book ? { book: params.book } : {}),
+      ...(params.brief ? { breve: "1" } : {}),
+    },
+  });
   return data;
 }
 

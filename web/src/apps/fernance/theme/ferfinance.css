@@ -1811,3 +1811,49 @@ article.ff-credit:focus-within { border-color: var(--ff-oro-fill); }
 }
 .ff-card__head > .ff-actions { align-items: center; }
 .ff-alerts__hidden .ff-alert { opacity: 0.8; }
+
+/* =========================================================================
+   Responsabilidades: arriendo, servicios, suscripciones, pasajes (lo que se paga cada mes sin ser deuda).
+   ========================================================================= */
+.ff-monthnav { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ff-monthnav__label { display: inline-block; min-width: 9.5em; text-align: center; font-weight: 700; color: var(--ff-ink); }
+.ff-monthnav__label::first-letter { text-transform: uppercase; }
+@media (max-width: 480px) {
+  .ff-monthnav { flex-wrap: nowrap; width: 100%; }
+  .ff-monthnav__label { min-width: 0; flex: 1; }
+}
+.ff-tile .ff-progress { margin: 4px 0 2px; }
+.ff-resp-groups { display: grid; gap: 16px; align-items: start; min-width: 0; }
+@media (min-width: 1100px) { .ff-resp-groups { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.ff-resp-group-total { color: var(--ff-muted); font-weight: 600; font-size: 0.85rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ff-resp-row { align-items: start; }
+.ff-resp-row > .ff-row__date { margin-top: 2px; }
+.ff-resp-row .ff-row__main { display: grid; gap: 3px; min-width: 0; }
+.ff-resp-icon { margin-right: 6px; }
+.ff-resp-status { display: flex; flex-wrap: wrap; gap: 4px; }
+/* Las etiquetas van debajo, a todo el ancho (en el teléfono no quedan apretadas junto al valor). */
+.ff-resp-row > .ff-resp-status { grid-column: 2 / -1; }
+.ff-resp-actions { display: flex; align-items: center; gap: 2px; }
+.ff-resp-sum { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; font-size: 0.9rem; color: var(--ff-body); }
+.ff-resp-sum strong { color: var(--ff-ink); font-variant-numeric: tabular-nums; }
+.ff-resp-sum__late { color: var(--ff-cobre); font-weight: 700; }
+.ff-resp-back { justify-self: start; display: inline-flex; align-items: center; gap: 6px; padding-left: 0; }
+.ff-resp-fare { border: 1px solid var(--ff-line); border-radius: 14px; padding: 10px 12px 12px; margin: 0; display: grid; gap: 8px; min-width: 0; }
+.ff-resp-fare legend { padding: 0 6px; font-weight: 700; font-size: 0.85rem; color: var(--ff-muted); }
+.ff-resp-fare__grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 560px) {
+  .ff-resp-fare__grid { grid-template-columns: 1fr 1fr; }
+  .ff-resp-fare__grid > :first-child { grid-column: 1 / -1; }
+}
+.ff-plan-note { grid-column: 1 / -1; }
+.ff-plan-note a { color: var(--ff-oro); font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
+/* Teléfonos angostos: caben los cinco botones de arriba (Responsabilidades, Cuentas, tema, tu cuenta y apps). */
+@media (max-width: 400px) {
+  .ff-header { gap: 8px; }
+  .ff-brand { gap: 8px; font-size: 1rem; }
+  .ff-header__actions { gap: 4px; }
+  .ff-icon-btn { width: 36px; height: 36px; }
+}
+@media (max-width: 340px) {
+  .ff-brand__name { display: none; }
+}
