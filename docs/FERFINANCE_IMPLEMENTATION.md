@@ -28,6 +28,9 @@ Luego llegó la pantalla **Balance**: qué entró, qué salió, cuándo y en qu�
 económica y no solo los créditos. No cambia la base de datos. Está en producción desde el 19 dic 2026 (38ad441). El
 detalle está en [Balance: qué se puede hacer](#balance-qué-se-puede-hacer).
 
+Después se arregló el calendario del rango en el teléfono y la tableta: se salía de la pantalla (ver
+[Ajustes al código de antes](#ajustes-al-código-de-antes)). Está en la rama `ferfinance` y todavía no se ha desplegado.
+
 ## Informe final (sección 35)
 
 Resume las cinco fases. El detalle de cada una está más abajo y en los documentos enlazados. Ningún documento lleva
@@ -901,6 +904,13 @@ compras admiten 300, como las del motor.
   - `components/PeriodPicker.tsx`: «Diciembre de 2026» en vez de «Diciembre De 2026».
 - `types.ts`, `api.ts`, `theme/ferfinance.css` y `src/router.tsx`.
 
+**Calendario del rango** (`web/src/apps/fernance/`):
+
+- `components/PeriodPicker.tsx`: en el teléfono, un solo mes y cuál se ve, sin teclado, y la página se corre si el
+  calendario queda cortado por abajo. En cualquier pantalla, el calendario se corre para no salirse por un borde.
+- `theme/ferfinance.css`: los atajos arriba por debajo de 960 px, y por debajo de 768 px un solo mes, del ancho de la
+  pantalla y con filas un poco más bajas.
+
 ## Decisiones
 
 - **El motor va dentro de la API**, sin NestJS ni Prisma, para poder sacarlo a un paquete después.
@@ -1173,6 +1183,23 @@ compras admiten 300, como las del motor.
   meses de la proyección del Resumen ponían en mayúscula cada palabra. Ahora solo va en mayúscula la primera letra:
   «Diciembre de 2026», «Lunes 2 de noviembre».
 
+**Calendario del rango** (el selector de periodo de Balance, Movimientos y el Resumen):
+
+- Antes medía unos 870 px: los atajos a la izquierda y dos meses al lado. En el teléfono se cortaba la mitad del primer
+  mes y la página se corría de lado; en la tableta también se salía.
+- Por debajo de 960 px los atajos («Este mes», «Mes anterior», «Últimos 3 meses», «Este año») van arriba, en fichas.
+- En el teléfono (hasta 767 px) se ve un solo mes, del ancho de la pantalla, con las flechas a los dos lados:
+  - al abrirlo se ve el mes de la fecha que se tocó, la inicial o la final. Sin esto, al abrir por la fecha final de un
+    rango de varios meses, la librería dejaba ese mes en el segundo calendario, el que no se ve;
+  - las flechas, el mes y el año del encabezado, y la fecha que se marca deciden qué mes sigue a la vista;
+  - tocar las fechas no abre el teclado, que taparía medio calendario;
+  - si el selector está bajo en la página, como en Movimientos, la página se corre lo justo para ver el calendario
+    entero.
+- Si el calendario no cabe ni hacia la derecha ni hacia la izquierda del selector (en la tableta o en un computador
+  angosto), se corre hasta quedar dentro de la pantalla en vez de cortarse por un borde.
+- El valor que recibe el calendario es el mismo mientras no cambie el periodo. Si cambiara en cada dibujo, al escoger
+  un rango se perdería la fecha inicial recién marcada.
+
 ## Pruebas y verificación
 
 - **API**: 154 pruebas en `src/fernance` (motor, propiedades con 500 créditos al azar, servicios con Prisma simulado:
@@ -1427,6 +1454,16 @@ compras admiten 300, como las del motor.
     la barra de abajo se ve;
   - la consola, en una carga limpia, solo muestra el aviso de antd que ya estaba (`destroyOnClose`).
 
+**Calendario del rango:**
+
+- **Web**: las 176 pruebas siguen bien, `tsc` no da errores y `vite build` arma la web.
+- **Navegador, en local**, en Balance y Movimientos:
+  - a 320 px, 375 px, 800 px, 1024 px y 1280 px, en claro y oscuro: el calendario queda dentro de la pantalla y la
+    página no se corre de lado;
+  - en el teléfono: escoger un rango entre dos meses (el 10 de uno y el 15 del siguiente) y ver el Balance de ese rango,
+    abrir por la fecha final y ver su mes, los atajos, y la lista de meses del encabezado;
+  - en Movimientos, a 375 × 812 y a 320 × 640, la página se corre y el calendario se ve entero.
+
 ## Pendientes y limitaciones conocidas
 
 - **Fase 2:**
@@ -1488,8 +1525,9 @@ compras admiten 300, como las del motor.
   - El periodo llega hasta un año. Lo que viene después de hoy, mes a mes, está en Planear.
   - «El mapa de tu plata» solo se ve en el computador (desde 860 px): en el teléfono no se lee bien.
   - La comparación con el periodo anterior sale solo para periodos de hasta tres meses.
-  - El calendario del rango (el mismo de Movimientos) muestra dos meses y en el teléfono se sale un poco por la derecha.
-    Pasaba antes en Movimientos.
+- **Calendario del rango:** si se toca el nombre del mes en el encabezado, se escoge otro mes y se cierra sin marcar
+  días, la casilla de la fecha inicial muestra el día 1 de ese mes aunque el periodo no cambió. Así lo hace la librería
+  (antd) y pasaba antes de este arreglo.
 - Importar un respaldo crea los créditos con ids nuevos y reconoce uno que ya existe por su id o por su nombre en la
   misma cuenta. Si se importan dos respaldos de fechas distintas en una cuenta nueva de HabitFer y entre uno y otro el
   crédito cambió de cuenta, queda duplicado. Pasaba igual antes de esta fase.

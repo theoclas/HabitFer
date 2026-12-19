@@ -182,6 +182,53 @@
   font: 700 1rem/1.2 var(--ff-display);
   color: var(--ff-ink);
 }
+/* El calendario del rango mide unos 870 px: los atajos a la izquierda y dos meses. Por debajo de 960 px los atajos
+   pasan arriba; en el teléfono se ve un solo mes, ajustado al ancho de la pantalla (PeriodPicker decide cuál). */
+@media (max-width: 959px) {
+  .ant-picker-dropdown.ff-range-popup .ant-picker-panel-layout { flex-direction: column; }
+  .ant-picker-dropdown.ff-range-popup .ant-picker-presets {
+    /* Que los atajos no ensanchen el calendario: toman el ancho que dejan los meses. */
+    width: 0;
+    min-width: 100%;
+    max-width: none;
+  }
+  .ant-picker-dropdown.ff-range-popup .ant-picker-presets ul {
+    height: auto;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 10px 10px 8px;
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--ff-line);
+  }
+  .ant-picker-dropdown.ff-range-popup .ant-picker-presets ul li {
+    margin: 0;
+    padding: 3px 12px;
+    border: 1px solid var(--ff-line);
+    border-radius: 999px;
+  }
+}
+@media (max-width: 767px) {
+  .ant-picker-dropdown.ff-range-popup .ant-picker-panels > .ant-picker-panel:last-child { display: none; }
+  /* La librería esconde las flechas «siguiente» del primer mes (las pone en el segundo) con un estilo en línea. */
+  .ant-picker-dropdown.ff-range-popup .ant-picker-panels > .ant-picker-panel:first-child .ant-picker-header-next-btn,
+  .ant-picker-dropdown.ff-range-popup .ant-picker-panels > .ant-picker-panel:first-child .ant-picker-header-super-next-btn {
+    visibility: visible !important;
+  }
+  /* También la lista de meses, de años y de décadas que sale al tocar el encabezado. */
+  .ant-picker-dropdown.ff-range-popup .ant-picker-date-panel,
+  .ant-picker-dropdown.ff-range-popup .ant-picker-month-panel,
+  .ant-picker-dropdown.ff-range-popup .ant-picker-year-panel,
+  .ant-picker-dropdown.ff-range-popup .ant-picker-decade-panel { width: min(367px, calc(100vw - 32px)); }
+  .ant-picker-dropdown.ff-range-popup .ant-picker-month-panel .ant-picker-content,
+  .ant-picker-dropdown.ff-range-popup .ant-picker-year-panel .ant-picker-content,
+  .ant-picker-dropdown.ff-range-popup .ant-picker-decade-panel .ant-picker-content { height: 240px; }
+  .ant-picker-dropdown.ff-range-popup .ant-picker-date-panel .ant-picker-body { padding: 8px; }
+  .ant-picker-dropdown.ff-range-popup .ant-picker-date-panel .ant-picker-content { width: 100%; }
+  /* Filas un poco más bajas para que el calendario quepa debajo del selector en teléfonos pequeños. */
+  .ant-picker-dropdown.ff-range-popup .ant-picker-date-panel .ant-picker-content th { height: 34px; }
+  .ant-picker-dropdown.ff-range-popup .ant-picker-date-panel .ant-picker-cell { padding-block: 3px; }
+}
 
 /* ---------- Tarjetas ---------- */
 .ff-card {
