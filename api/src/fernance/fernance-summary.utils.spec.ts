@@ -105,6 +105,22 @@ describe('buildSummary', () => {
     expect(s.upcoming.map((u) => u.id)).toEqual(['n']);
   });
 
+  it('las cuotas de un crédito con tasa salen marcadas para pagarlas con «Registrar pago»', () => {
+    const s = buildSummary({
+      ...base,
+      range: NOV,
+      credits: [
+        credit('tv', [inst('o', '2026-10-31', 300_000)], { financial: true }),
+        credit('moto', [inst('m', '2026-11-20', 500_000)]),
+      ],
+    });
+    expect(s.overdue).toEqual([
+      expect.objectContaining({ id: 'o', financial: true }),
+    ]);
+    expect(s.upcoming).toEqual([expect.objectContaining({ id: 'm' })]);
+    expect(s.upcoming[0]).not.toHaveProperty('financial');
+  });
+
   it('en un mes pasado, la vencida no se arrastra pero sigue en la lista de vencidas', () => {
     const s = buildSummary({
       ...base,

@@ -101,6 +101,21 @@ export function CreditDetailPage() {
       { replace: true },
     );
 
+  // «Pagar» en una cuota del Resumen llega con ?pagar=cuota: abre «Registrar pago» una vez y quita la marca.
+  const askedPay = params.get("pagar");
+  useEffect(() => {
+    if (askedPay !== "cuota" || !credit) return;
+    if (credit.mode === "FINANCIAL" && changeable) setPayIntent({ kind: "INSTALLMENT" });
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("pagar");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [askedPay, credit, changeable, setParams]);
+
   // La tabla se pide al abrir su pestaña y otra vez cuando el crédito cambia (un pago, condiciones nuevas…).
   useEffect(() => {
     if (!credit || credit.mode !== "FINANCIAL" || tab !== "amortizacion") return undefined;

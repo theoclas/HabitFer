@@ -615,6 +615,8 @@ export type DueItem = {
   dueDate: string;
   amount: number;
   daysLate?: number;
+  /** Cuota de un crédito con tasa: se paga con «Registrar pago» en su crédito, no con «Pagar». */
+  financial?: boolean;
 };
 
 export type FinanceProjectionMonth = {

@@ -29,6 +29,12 @@ export function DashboardPage() {
   const [error, setError] = useState<string | null>(null);
   const [payTarget, setPayTarget] = useState<PayTarget | null>(null);
 
+  // En un crédito con tasa la cuota se paga con «Registrar pago», que reparte capital e intereses: se abre en su crédito.
+  const pay = (item: DueItem) => {
+    if (item.financial) navigate(`${BASE}/credits/${item.creditId}?tab=pagos&pagar=cuota`);
+    else setPayTarget(payTargetOf(item));
+  };
+
   const load = useCallback(async () => {
     try {
       setError(null);
@@ -228,7 +234,7 @@ export function DashboardPage() {
                           <Money value={item.amount} />
                         </span>
                       </span>
-                      <Button size="small" type="primary" onClick={() => setPayTarget(payTargetOf(item))}>
+                      <Button size="small" type="primary" onClick={() => pay(item)}>
                         Pagar
                       </Button>
                     </div>
@@ -259,7 +265,7 @@ export function DashboardPage() {
                           {dueLabel(item.dueDate, summary.today)} · <Money value={item.amount} />
                         </span>
                       </span>
-                      <Button size="small" onClick={() => setPayTarget(payTargetOf(item))}>
+                      <Button size="small" onClick={() => pay(item)}>
                         Pagar
                       </Button>
                     </div>

@@ -1,5 +1,9 @@
 import { Injectable } from '@nestjs/common';
-import { CreditPaymentStatus, type FinanceAccountType } from '@prisma/client';
+import {
+  CreditMode,
+  CreditPaymentStatus,
+  type FinanceAccountType,
+} from '@prisma/client';
 import { localTodayKey, parseDateKey, toDateKey } from '../common/date.utils';
 import { PrismaService } from '../prisma/prisma.service';
 import { decimalToNumber, paidKeyOf, parseRange } from './fernance.utils';
@@ -72,6 +76,7 @@ export class FernanceSummaryService {
         name: c.name,
         accountId: c.accountId,
         status: c.status,
+        financial: c.mode === CreditMode.FINANCIAL,
         installments: c.installments.map((i) => ({
           id: i.id,
           dueKey: toDateKey(i.dueDate),

@@ -36,6 +36,8 @@ export type SummaryCredit = {
   installments: SummaryInstallment[];
   /** Los pagos activos de «Registrar pago» (cada uno sale una vez de su cuenta). */
   payments?: Omit<MovementPayment, 'creditId' | 'creditName'>[];
+  /** Crédito con tasa (`FINANCIAL`): sus cuotas se pagan con «Registrar pago». */
+  financial?: boolean;
 };
 
 /** Movimientos de la lista vieja del resumen (se conserva para las apps que aún no se actualizan). */
@@ -68,6 +70,8 @@ export type DueItem = {
   amount: number;
   /** Días de atraso (solo en las vencidas). */
   daysLate?: number;
+  /** Cuota de un crédito con tasa: se paga con «Registrar pago», no con «Pagar» (solo si lo es). */
+  financial?: boolean;
 };
 
 export type ProjectionMonth = {
@@ -222,6 +226,7 @@ export function buildSummary(input: SummaryInput) {
         accountName: nameOf(credit.accountId),
         dueDate: inst.dueKey,
         amount: due,
+        ...(credit.financial ? { financial: true } : {}),
       };
       const late = inst.dueKey < todayKey;
       if (late) {
