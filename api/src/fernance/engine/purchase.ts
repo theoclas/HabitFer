@@ -327,7 +327,7 @@ export interface PurchaseOutcome {
 }
 
 export type PurchaseVerdict =
-  'BUY_NOW' | 'WAIT' | 'CASH' | 'NOT_YET' | 'FIX_FIRST';
+  'BUY_NOW' | 'MORE_DOWN' | 'WAIT' | 'CASH' | 'TIGHT' | 'NOT_YET' | 'FIX_FIRST';
 
 export interface PurchaseConclusion {
   verdict: PurchaseVerdict;
@@ -342,9 +342,11 @@ const monthsDiff = (a: DateKey, b: DateKey) =>
   (Number(b.slice(5, 7)) - Number(a.slice(5, 7)));
 
 /**
- * La conclusión, con reglas que se pueden revisar: una opción «cuadra» si la proyección no deja ningún día en rojo.
- * Primero se mira seguir como vas (si ya hay días en rojo, eso va primero); luego comprar ahora, esperar 3 o 6 meses
- * y pagar de contado. Cada frase sale de los números de la proyección y de los costos.
+ * La conclusión, con reglas que se pueden revisar. Una opción «cuadra» si la proyección no deja ningún día en rojo y,
+ * si lleva cuota, la cuota cabe en tu capacidad de endeudamiento prudente (cuando se conoce). En orden: si aun sin
+ * comprar hay días en rojo, eso va primero; luego comprar ahora, con más cuota inicial, esperar 3 o 6 meses y pagar de
+ * contado. Si solo alcanza pasándose de la capacidad, se dice así («alcanza, pero aprieta»). Cada frase sale de los
+ * números de la proyección y de los costos.
  */
 export function purchaseConclusion(
   outcomes: PurchaseOutcome[],
@@ -353,31 +355,83 @@ export function purchaseConclusion(
   const by = new Map(outcomes.map((o) => [o.variant, o]));
   const keep = by.get('KEEP');
   const now = by.get('NOW');
+  const cash = by.get('CASH');
+  const more = by.get('MORE_DOWN');
   const lines: string[] = [];
   const name = opts.name.trim() || 'la compra';
-  const ok = (o: PurchaseOutcome | undefined) => !!o && !o.firstRedDay;
+  const cap = decOrNull(opts.capacityMonthly ?? null);
+  const noRed = (o: PurchaseOutcome | undefined) => !!o && !o.firstRedDay;
+  const fits = (o: PurchaseOutcome) =>
+    cap === null ||
+    !o.costs ||
+    dec(o.costs.installment).lte(0) ||
+    dec(o.costs.installment).lte(cap);
+  const ok = (o: PurchaseOutcome | undefined) => !!o && noRed(o) && fits(o);
   const lowestText = (o: PurchaseOutcome) =>
     `tu saldo más bajo sería ${fmtMoney(o.lowest.balance)} (${longDateEs(o.lowest.date)})`;
+  const overCapText = (o: PurchaseOutcome) =>
+    `la cuota (${fmtMoney(o.costs?.installment ?? 0)}) pasa tu capacidad de endeudamiento prudente (${fmtMoney(cap ?? 0)} al mes)`;
+  // «Con más cuota inicial» solo cuenta si todavía se financia algo (si no, es lo mismo que de contado).
+  const moreCounts =
+    !!more?.costs &&
+    !!now?.costs &&
+    dec(more.costs.financed).gt(0) &&
+    dec(more.costs.downPayment).gt(now.costs.downPayment);
+  const financed = (
+    [
+      ['NOW', 'comprando ahora'],
+      ...(moreCounts && more?.costs
+        ? [
+            [
+              'MORE_DOWN',
+              `con ${fmtMoney(more.costs.downPayment)} de cuota inicial`,
+            ],
+          ]
+        : []),
+      ['IN_3', 'si esperas 3 meses'],
+      ['IN_6', 'si esperas 6 meses'],
+    ] as [PurchaseVariant, string][]
+  ).flatMap(([v, when]) => {
+    const o = by.get(v);
+    return o ? [{ o, when }] : [];
+  });
 
   let verdict: PurchaseVerdict;
   let best: PurchaseVariant | null = null;
   let headline: string;
+  const tight = financed.find((f) => noRed(f.o));
   if (keep && keep.firstRedDay) {
     verdict = 'FIX_FIRST';
     headline = `Aun sin comprar, tu saldo proyectado queda en rojo el ${longDateEs(keep.firstRedDay)}: primero hay que cuadrar eso.`;
-  } else if (ok(now)) {
+  } else if (now && ok(now)) {
     verdict = 'BUY_NOW';
     best = 'NOW';
-    headline = `Con tus números de hoy, puedes comprar ${name} ahora: ${lowestText(now as PurchaseOutcome)} y ningún día queda en rojo.`;
+    headline = `Con tus números de hoy, puedes comprar ${name} ahora: ${lowestText(now)} y ningún día queda en rojo.`;
+  } else if (moreCounts && more?.costs && now?.costs && ok(more)) {
+    verdict = 'MORE_DOWN';
+    best = 'MORE_DOWN';
+    const why = now.firstRedDay
+      ? `Comprando ahora con ${fmtMoney(now.costs.downPayment)} de cuota inicial, tu saldo quedaría en rojo el ${longDateEs(now.firstRedDay)}.`
+      : `Con ${fmtMoney(now.costs.downPayment)} de cuota inicial, ${overCapText(now)}.`;
+    headline = `${why} Con ${fmtMoney(more.costs.downPayment)}, la cuota baja a ${fmtMoney(more.costs.installment)} y cuadra: ${lowestText(more)}.`;
   } else if (ok(by.get('IN_3')) || ok(by.get('IN_6'))) {
     verdict = 'WAIT';
     best = ok(by.get('IN_3')) ? 'IN_3' : 'IN_6';
     const w = by.get(best) as PurchaseOutcome;
-    headline = `Si compras ${name} ahora, tu saldo quedaría en rojo el ${longDateEs(now?.firstRedDay as DateKey)}. Si esperas ${best === 'IN_3' ? '3' : '6'} meses, no: ${lowestText(w)}.`;
-  } else if (ok(by.get('CASH'))) {
+    headline = now?.firstRedDay
+      ? `Si compras ${name} ahora, tu saldo quedaría en rojo el ${longDateEs(now.firstRedDay)}. Si esperas ${best === 'IN_3' ? '3' : '6'} meses, no: ${lowestText(w)}.`
+      : `Si esperas ${best === 'IN_3' ? '3' : '6'} meses para comprar ${name}, cuadra: ${lowestText(w)}.`;
+  } else if (cash && ok(cash)) {
     verdict = 'CASH';
     best = 'CASH';
-    headline = `A crédito tu saldo quedaría en rojo; de contado no: ${lowestText(by.get('CASH') as PurchaseOutcome)}.`;
+    headline =
+      now?.costs && noRed(now)
+        ? `A crédito, ${overCapText(now)}; de contado no hay cuota: ${lowestText(cash)}.`
+        : `A crédito tu saldo quedaría en rojo; de contado no: ${lowestText(cash)}.`;
+  } else if (tight) {
+    verdict = 'TIGHT';
+    best = tight.o.variant;
+    headline = `Tu saldo alcanzaría ${tight.when}, pero ${overCapText(tight.o)}: te quedaría muy poco margen para imprevistos.`;
   } else {
     verdict = 'NOT_YET';
     headline = now?.firstRedDay
@@ -402,7 +456,6 @@ export function purchaseConclusion(
           : `Aun sin cuota, tenerla cuesta ${fmtMoney(after)} al mes más que tu transporte de hoy (${fmtMoney(replaced)}).`,
       );
     }
-    const cap = decOrNull(opts.capacityMonthly ?? null);
     if (cap !== null && dec(c.installment).gt(0))
       lines.push(
         dec(c.installment).gt(cap)
@@ -410,14 +463,12 @@ export function purchaseConclusion(
           : `La cuota cabe en tu capacidad de endeudamiento prudente (${fmtMoney(cap)} al mes).`,
       );
   }
-  const cash = by.get('CASH');
   if (now && cash && c && dec(c.totalInterest).gt(0))
     lines.push(
-      ok(cash)
+      noRed(cash)
         ? `De contado te ahorras ${fmtMoney(c.totalInterest)} de intereses; ${lowestText(cash)}.`
         : `De contado te ahorras ${fmtMoney(c.totalInterest)} de intereses, pero tu saldo quedaría en rojo el ${longDateEs(cash.firstRedDay as DateKey)}.`,
     );
-  const more = by.get('MORE_DOWN');
   if (
     now &&
     more?.costs &&
@@ -425,9 +476,14 @@ export function purchaseConclusion(
     dec(more.costs.downPayment).gt(c.downPayment)
   ) {
     const saved = dec(c.totalInterest).minus(more.costs.totalInterest);
+    const tail = !noRed(more)
+      ? ', pero tu saldo quedaría en rojo'
+      : !fits(more)
+        ? `, aunque la cuota (${fmtMoney(more.costs.installment)}) seguiría pasando tu capacidad de endeudamiento prudente`
+        : '';
     if (saved.gt(0))
       lines.push(
-        `Con ${fmtMoney(more.costs.downPayment)} de cuota inicial pagarías ${fmtMoney(saved)} menos de intereses${ok(more) ? '' : ', pero tu saldo quedaría en rojo'}.`,
+        `Con ${fmtMoney(more.costs.downPayment)} de cuota inicial pagarías ${fmtMoney(saved)} menos de intereses${tail}.`,
       );
   }
   if (

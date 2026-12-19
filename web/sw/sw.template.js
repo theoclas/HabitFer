@@ -50,7 +50,9 @@ async function networkFirst(request, cacheName, ms) {
   const cache = await caches.open(cacheName);
   try {
     const response = await Promise.race([fetch(request), timeout(ms)]);
-    if (response && response.ok) cache.put(request, response.clone()).catch(() => undefined);
+    // Lo que el servidor pide no guardar (respaldos, descargas) no se guarda.
+    const noStore = /no-store/i.test(response?.headers.get("Cache-Control") || "");
+    if (response && response.ok && !noStore) cache.put(request, response.clone()).catch(() => undefined);
     return response;
   } catch (err) {
     const cached = await cache.match(request);
@@ -101,8 +103,13 @@ self.addEventListener("fetch", (event) => {
 
   if (url.origin === self.location.origin) {
     if (url.pathname.startsWith("/api/")) {
-      // Sesion y push siempre van a la red.
-      if (url.pathname.startsWith("/api/auth/") || url.pathname.startsWith("/api/push/")) return;
+      // Sesion, push y las descargas (respaldos, Excel: pueden tardar) siempre van a la red.
+      if (
+        url.pathname.startsWith("/api/auth/") ||
+        url.pathname.startsWith("/api/push/") ||
+        url.pathname.startsWith("/api/fernance/export")
+      )
+        return;
       event.respondWith(networkFirst(request, API_CACHE, 8000));
       return;
     }

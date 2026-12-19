@@ -27,18 +27,25 @@ import type {
   SimulateExtraDto,
 } from './dto/credit-finance.dto';
 import {
+  balancesOf,
+  balanceTimeline,
   buildSchedule,
   compareExtraPayment,
   dec,
   fmtMoney,
   info,
+  installmentSplit,
   longDateEs,
+  maxDec,
+  mergeSeries,
   moneyStr,
   normalizeRate,
+  paidVsExpected,
   plural,
   rateOut,
   warning,
   withContractPeriods,
+  yearSplit,
   type AllocationBucket,
   type EngineMessage,
   type LoanSpec,
@@ -874,6 +881,315 @@ export class FernanceCreditFinanceService {
       installments,
       stats,
       plan: this.plannedPayment(credit, terms, spec, contract, today),
+    };
+  }
+
+  /**
+   * Las 6 gráficas del crédito (sección 24): el saldo (real hasta hoy y proyectado), capital frente a intereses por
+   * año, cómo se reparte cada cuota, lo pagado frente a lo que tocaba, el efecto de tus abonos y el plan original
+   * frente al actual. Todo sale de la tabla del motor y de lo registrado (pagos y cuotas). Un crédito sin tasa tiene
+   * las que se pueden armar con sus cuotas y dice por qué faltan las otras.
+   */
+  async creditCharts(userId: string, id: string) {
+    const credit = await this.load(userId, id);
+    const today = localTodayKey();
+    const cur = credit.currency;
+    const installments = credit.installments
+      .filter((i) => i.status !== InstallmentStatus.SKIPPED)
+      .map(serializeInstallment);
+    const pending = installments.filter(
+      (i) => i.status === InstallmentStatus.PENDING,
+    );
+    // Las cuotas pagadas con «Pagar» de antes (las de «Registrar pago» ya están en los pagos).
+    const legacyPaid = installments.filter(
+      (i) => i.status === InstallmentStatus.PAID && !i.paidByPayments,
+    );
+    const paidList = [
+      ...credit.payments.map((p) => ({
+        date: toDateKey(p.date),
+        amount: p.amount.toString(),
+      })),
+      ...legacyPaid.map((i) => ({
+        date: i.paidDate ?? i.dueDate,
+        amount: i.paidAmount ?? i.amount,
+      })),
+    ];
+
+    // 4. Lo pagado frente a lo que tocaba, acumulado por mes.
+    const vsPoints = runEngine(() =>
+      paidVsExpected({
+        today,
+        expected: installments.map((i) => ({
+          date: i.dueDate,
+          amount: i.amount,
+        })),
+        paid: paidList,
+      }),
+    );
+    const lastVs = vsPoints[vsPoints.length - 1];
+    const paidVs = {
+      points: vsPoints,
+      difference: lastVs
+        ? moneyStr(dec(lastVs.paid).minus(lastVs.expected))
+        : null,
+      message: vsPoints.length
+        ? null
+        : 'Todavía no vence ninguna cuota ni hay pagos: la comparación empieza con la primera.',
+    };
+
+    const overdue = pending.filter((i) => i.dueDate < today);
+    const overdueTotal = roundMoney(
+      overdue.reduce((s, i) => s + i.remaining, 0),
+    );
+    const assumptions = [
+      'Lo pagado incluye los pagos registrados y las cuotas marcadas como pagadas, por su fecha.',
+    ];
+
+    if (credit.mode !== CreditMode.FINANCIAL || !credit.terms[0]) {
+      // Sin tasa: lo que debes es la suma de las cuotas que faltan.
+      const total = roundMoney(installments.reduce((s, i) => s + i.amount, 0));
+      const current = roundMoney(pending.reduce((s, i) => s + i.remaining, 0));
+      let left = current;
+      const future = pending
+        .filter((i) => i.dueDate > today)
+        .map((i) => {
+          left = Math.max(0, roundMoney(left - i.remaining));
+          return { date: i.dueDate, balance: left };
+        });
+      const dates = [
+        ...installments.map((i) => i.dueDate),
+        ...paidList.map((p) => p.date),
+      ].sort();
+      const points = dates.length
+        ? runEngine(() =>
+            balanceTimeline({
+              start: { date: dates[0], balance: total },
+              reductions: paidList,
+              today,
+              current,
+              future,
+            }),
+          )
+        : [];
+      const noRate =
+        'Este crédito no tiene tasa ni tabla: completa su información financiera para ver esta gráfica.';
+      return {
+        creditId: credit.id,
+        name: credit.name,
+        currency: cur,
+        mode: credit.mode,
+        today,
+        balance: {
+          points,
+          kind: 'DEBT' as const,
+          message: overdue.length
+            ? `La línea proyectada no llega a cero: ${plural(overdue.length, 'cuota vencida', 'cuotas vencidas')} por ${fmtMoney(overdueTotal, cur)} todavía no se ha${overdue.length === 1 ? '' : 'n'} pagado.`
+            : null,
+        },
+        years: { rows: null, message: noRate },
+        installments: { rows: null, message: noRate },
+        paidVsExpected: paidVs,
+        extras: { points: null, message: noRate, summary: null },
+        plans: { points: null, message: noRate, original: null, current: null },
+        assumptions: [
+          'Lo que debes es la suma de las cuotas que faltan (este crédito no tiene tasa).',
+          ...assumptions,
+        ],
+        estimated: false,
+      };
+    }
+
+    const { termsRow, terms, charges, base, spec } = creditSpec(credit);
+    const contract = runEngine(() => buildSchedule(spec));
+    const start = effectiveFrom(terms);
+    const summaryOf = (s: ScheduleResult, version: number) => ({
+      version,
+      endDate: s.summary.endDate,
+      periods: s.summary.periods,
+      payment: s.summary.typicalPayment,
+      totalInterest: s.summary.totalInterest,
+      totalCost: s.summary.totalCost,
+    });
+
+    // 1. El capital pendiente: lo real (lo que bajó con cada pago) hasta hoy y lo que dice la tabla desde hoy.
+    const cov = coverageByInstallment(credit.payments);
+    const first = pending[0];
+    const principalNow = first
+      ? Math.max(
+          0,
+          roundMoney(
+            (first.openingBalance ?? decimalToNumber(terms.principal)) -
+              decimalToNumber(
+                cov.get(first.id)?.parts.PRINCIPAL.toFixed(2) ?? '0',
+              ),
+          ),
+        )
+      : 0;
+    const reductions: { date: string; amount: string | number }[] = [];
+    for (const p of credit.payments)
+      for (const a of p.allocations)
+        if (a.part === 'PRINCIPAL')
+          reductions.push({
+            date: toDateKey(p.date),
+            amount: a.amount.toString(),
+          });
+    for (const i of legacyPaid)
+      if (i.termsId === termsRow.id && i.principalPart !== null)
+        reductions.push({
+          date: i.paidDate ?? i.dueDate,
+          amount: i.principalPart,
+        });
+    // Las cuotas de la tabla anteriores a la primera anotada se tomaron como pagadas (así se registró el crédito).
+    const firstRecorded =
+      installments.find((i) => i.termsId === termsRow.id)?.dueDate ?? today;
+    for (const r of contract.rows)
+      if (r.kind === 'INSTALLMENT' && r.date < firstRecorded)
+        reductions.push({ date: r.date, amount: r.principal });
+    const balancePoints = runEngine(() =>
+      balanceTimeline({
+        start: { date: start, balance: terms.principal },
+        reductions,
+        today,
+        current: principalNow,
+        future: contract.rows
+          .filter((r) => r.date > today)
+          .map((r) => ({ date: r.date, balance: r.closingBalance })),
+      }),
+    );
+
+    // 5. El efecto de tus abonos: la tabla con ellos frente a la misma sin ellos.
+    const plain = spec.extraPayments?.length
+      ? runEngine(() => buildSchedule(base))
+      : null;
+    const extras = plain
+      ? {
+          points: mergeSeries([
+            { key: 'withExtras', points: balancesOf(contract.rows, start) },
+            { key: 'withoutExtras', points: balancesOf(plain.rows, start) },
+          ]),
+          message: null,
+          summary: {
+            totalExtra: contract.summary.totalExtra,
+            interestSaved: moneyStr(
+              maxDec(
+                dec(0),
+                dec(plain.summary.totalCost).minus(contract.summary.totalCost),
+              ),
+            ),
+            installmentsSaved: Math.max(
+              0,
+              plain.summary.periods - contract.summary.periods,
+            ),
+            endWith: contract.summary.endDate,
+            endWithout: plain.summary.endDate,
+          },
+        }
+      : {
+          points: null,
+          message:
+            'Todavía no has hecho abonos a capital. En «Simular abono» puedes ver qué pasaría con uno.',
+          summary: null,
+        };
+
+    // 6. El plan original (la primera versión de las condiciones) frente al de hoy.
+    const firstTerms = await this.prisma.creditTerms.findFirst({
+      where: { creditId: credit.id },
+      orderBy: { version: 'asc' },
+    });
+    let plans: {
+      points: ReturnType<typeof mergeSeries<'original' | 'current'>> | null;
+      message: string | null;
+      original: ReturnType<typeof summaryOf> | null;
+      current: ReturnType<typeof summaryOf> | null;
+    };
+    if (firstTerms && firstTerms.id !== termsRow.id) {
+      try {
+        const origTerms = termsDataFromRow(firstTerms);
+        const original =
+          credit.originalPrincipal === null
+            ? null
+            : moneyStr(credit.originalPrincipal.toString());
+        const orig = runEngine(() =>
+          buildSchedule(
+            withContractPeriods(termsToSpec(origTerms, charges, original)),
+          ),
+        );
+        plans = {
+          points: mergeSeries([
+            {
+              key: 'original',
+              points: balancesOf(orig.rows, effectiveFrom(origTerms)),
+            },
+            { key: 'current', points: balancesOf(contract.rows, start) },
+          ]),
+          message: null,
+          original: summaryOf(orig, firstTerms.version),
+          current: summaryOf(contract, termsRow.version),
+        };
+        assumptions.push(
+          'El plan original se arma con la primera versión de las condiciones y los seguros de hoy.',
+        );
+      } catch {
+        plans = {
+          points: null,
+          message:
+            'No pude rearmar el plan original con las condiciones de la primera versión.',
+          original: null,
+          current: summaryOf(contract, termsRow.version),
+        };
+      }
+    } else if (plain) {
+      plans = {
+        points: mergeSeries([
+          { key: 'original', points: balancesOf(plain.rows, start) },
+          { key: 'current', points: balancesOf(contract.rows, start) },
+        ]),
+        message:
+          'No has cambiado las condiciones: el plan original es la tabla sin tus abonos.',
+        original: summaryOf(plain, termsRow.version),
+        current: summaryOf(contract, termsRow.version),
+      };
+    } else {
+      plans = {
+        points: null,
+        message:
+          'Tu plan es el mismo del principio: no has cambiado las condiciones ni hecho abonos.',
+        original: summaryOf(contract, termsRow.version),
+        current: summaryOf(contract, termsRow.version),
+      };
+    }
+
+    assumptions.push(
+      'Lo que viene sale de la tabla del motor con tus abonos: es un estimado.',
+    );
+    if (terms.rateSource === 'IMPLIED' || terms.rateSource === 'USER_ESTIMATE')
+      assumptions.push(
+        'La tasa es estimada (calculada por FerFinance o escrita por ti), así que la tabla también lo es.',
+      );
+
+    return {
+      creditId: credit.id,
+      name: credit.name,
+      currency: cur,
+      mode: credit.mode,
+      today,
+      balance: {
+        points: balancePoints,
+        kind: 'PRINCIPAL' as const,
+        message: overdue.length
+          ? `${plural(overdue.length, 'cuota vencida', 'cuotas vencidas')} por ${fmtMoney(overdueTotal, cur)}: la línea proyectada cuenta con que la${overdue.length === 1 ? '' : 's'} pagas.`
+          : null,
+      },
+      years: { rows: runEngine(() => yearSplit(contract.rows)), message: null },
+      installments: {
+        rows: runEngine(() => installmentSplit(contract.rows)),
+        message: null,
+      },
+      paidVsExpected: paidVs,
+      extras,
+      plans,
+      assumptions,
+      estimated: true,
     };
   }
 

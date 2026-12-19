@@ -481,20 +481,20 @@ describe('¿Puedo permitirme esta compra? (sección 21)', () => {
     ...extra,
   });
 
-  it('concluye con reglas: comprar ahora si no deja días en rojo', () => {
+  it('concluye con reglas: comprar ahora si no deja días en rojo y la cuota cabe', () => {
     const r = purchaseConclusion(
       [
         outcome('KEEP', null, { debtFreeDate: '2027-06-01' }),
         outcome('NOW', null, { debtFreeDate: '2030-02-10' }),
         outcome('CASH', '2027-01-10'),
       ],
-      { name: 'la moto', capacityMonthly: '300000' },
+      { name: 'la moto', capacityMonthly: '500000' },
     );
     expect(r.verdict).toBe('BUY_NOW');
     expect(r.best).toBe('NOW');
     expect(r.headline).toContain('puedes comprar la moto ahora');
     expect(r.lines.join(' ')).toContain(
-      'La cuota pasa tu capacidad de endeudamiento prudente ($ 300.000 al mes).',
+      'La cuota cabe en tu capacidad de endeudamiento prudente ($ 500.000 al mes).',
     );
     expect(r.lines.join(' ')).toContain('De contado te ahorras');
     expect(r.lines.join(' ')).toContain(
@@ -503,6 +503,53 @@ describe('¿Puedo permitirme esta compra? (sección 21)', () => {
     expect(r.lines.join(' ')).toContain(
       'Tu fecha sin deudas pasaría del 1 de junio de 2027 al 10 de febrero de 2030 (32 meses después).',
     );
+  });
+
+  it('si la cuota pasa tu capacidad: con más cuota inicial, de contado o «alcanza, pero aprieta»', () => {
+    const more = () =>
+      outcome('MORE_DOWN', null, {
+        costs: purchaseCosts(moto, altDownOf(moto)),
+      });
+    // La cuota de ahora (unos $ 380.000) no cabe en $ 350.000; con $ 3.200.000 de cuota inicial (unos $ 335.000) sí.
+    const a = purchaseConclusion(
+      [outcome('KEEP', null), outcome('NOW', null), more()],
+      { name: 'la moto', capacityMonthly: '350000' },
+    );
+    expect(a.verdict).toBe('MORE_DOWN');
+    expect(a.headline).toMatch(
+      /^Con \$ 2\.000\.000 de cuota inicial, la cuota \(\$ 380\.\d{3},\d{2}\) pasa tu capacidad de endeudamiento prudente \(\$ 350\.000 al mes\)\. Con \$ 3\.200\.000, la cuota baja a \$ 33\d\.\d{3},\d{2} y cuadra/,
+    );
+    // Sin capacidad que alcance, de contado (sin cuota) es lo que cuadra.
+    const b = purchaseConclusion(
+      [
+        outcome('KEEP', null),
+        outcome('NOW', null),
+        more(),
+        outcome('CASH', null),
+      ],
+      { name: 'la moto', capacityMonthly: '0' },
+    );
+    expect(b.verdict).toBe('CASH');
+    expect(b.headline).toContain('de contado no hay cuota');
+    expect(b.lines.join(' ')).toContain(
+      'seguiría pasando tu capacidad de endeudamiento prudente',
+    );
+    // Alcanza esperando 3 meses, pero pasándose de la capacidad.
+    const c = purchaseConclusion(
+      [
+        outcome('KEEP', null),
+        outcome('NOW', '2027-02-01'),
+        outcome('IN_3', null),
+        outcome('CASH', '2027-01-10'),
+      ],
+      { name: 'la moto', capacityMonthly: '300000' },
+    );
+    expect(c.verdict).toBe('TIGHT');
+    expect(c.best).toBe('IN_3');
+    expect(c.headline).toContain(
+      'Tu saldo alcanzaría si esperas 3 meses, pero la cuota',
+    );
+    expect(c.headline).toContain('te quedaría muy poco margen');
   });
 
   it('esperar, de contado, todavía no, o primero cuadrar lo de hoy', () => {
@@ -608,7 +655,7 @@ describe('Gráficas de un crédito (sección 24)', () => {
     ]);
   });
 
-  it('lo pagado frente a lo que tocaba, acumulado por mes hasta el mes de hoy', () => {
+  it('lo pagado frente a lo que tocaba (lo ya vencido), acumulado por mes hasta el mes de hoy', () => {
     const pts = paidVsExpected({
       today: TODAY,
       expected: [
@@ -625,7 +672,8 @@ describe('Gráficas de un crédito (sección 24)', () => {
     expect(pts).toEqual([
       { month: '2026-11', expected: '100.00', paid: '100.00' },
       { month: '2026-12', expected: '200.00', paid: '100.00' },
-      { month: '2027-01', expected: '300.00', paid: '250.00' },
+      // La del 20 de enero todavía no vence (hoy es 10): no cuenta como atrasada.
+      { month: '2027-01', expected: '200.00', paid: '250.00' },
     ]);
     expect(paidVsExpected({ today: TODAY, expected: [], paid: [] })).toEqual(
       [],

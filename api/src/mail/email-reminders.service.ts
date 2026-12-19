@@ -6,6 +6,7 @@ import { levelAllows, type ReminderKind } from '../reminders/reminder-level';
 import {
   actionLink,
   coachMail,
+  financeAlertsMail,
   habitReminderMail,
   morningMail,
   summaryMail,
@@ -99,6 +100,26 @@ export class EmailRemindersService {
   /** Mensaje de la mañana (va con el resumen y el coach: niveles SUMMARY y ALL). */
   morning(userId: string, m: MorningText) {
     return this.deliver(userId, 'digest', (appUrl) => morningMail({ appUrl, ...m }));
+  }
+
+  /**
+   * FerFinance: el resumen de avisos. La persona lo enciende en FerFinance (no depende del nivel de los recordatorios),
+   * con los topes del correo. Nunca lanza.
+   */
+  async financeAlerts(userId: string, p: { title: string; body: string; items: string[] }): Promise<boolean> {
+    if (!this.mail.enabled) return false;
+    try {
+      const user = await this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { email: true, status: true },
+      });
+      if (!user || user.status !== UserStatus.ACTIVE) return false;
+      const result = await this.mail.send(userId, user.email, financeAlertsMail({ appUrl: this.mail.appUrl, ...p }));
+      return result.ok;
+    } catch (err) {
+      this.logger.warn(`No se pudo preparar el correo (FerFinance): ${(err as Error).message}`);
+      return false;
+    }
   }
 
   /* ---------- Ajustes (Notificaciones…) ---------- */

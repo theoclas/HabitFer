@@ -58,6 +58,16 @@ export function summaryText(p: { title: string; body: string; items: string[]; a
   return lines.join('\n');
 }
 
+/** FerFinance: los avisos del día (sin cifras ni nombres si la persona no pidió el detalle). */
+export function financeAlertsText(p: { title: string; body: string; items: string[]; appUrl: string }): string {
+  const items = p.items.slice(0, MAX_ITEMS).map((i) => `• ${oneLine(i)}`);
+  if (p.items.length > MAX_ITEMS) items.push(`• y ${p.items.length - MAX_ITEMS} más`);
+  const lines = [`💰 ${bold(p.title)}`, oneLine(p.body)];
+  if (items.length) lines.push('', ...items);
+  lines.push('', `Abrir FerFinance: ${p.appUrl}/app/fernance`);
+  return lines.join('\n');
+}
+
 /** Mensaje de la mañana: lo de hoy, la racha y la frase del día (en cursiva). */
 export function morningText(p: {
   title: string;

@@ -2,6 +2,7 @@ import {
   actionLink,
   coachMail,
   escapeHtml,
+  financeAlertsMail,
   habitReminderMail,
   morningMail,
   summaryMail,
@@ -108,5 +109,21 @@ describe('plantillas de correo', () => {
   it('prueba: saluda por el nombre', () => {
     expect(testMail({ appUrl: APP, name: 'Fer' }).html).toContain('¡Hola, Fer!');
     expect(testMail({ appUrl: APP, name: '' }).html).toContain('¡Hola!');
+  });
+});
+
+describe('FerFinance por correo', () => {
+  it('el resumen de avisos lleva cada aviso y el botón a FerFinance, sin HTML de lo escrito', () => {
+    const mail = financeAlertsMail({
+      appUrl: APP,
+      title: 'FerFinance: 2 avisos',
+      body: 'Tienes 2 avisos nuevos en FerFinance.',
+      items: ['Pronto vence un pago.', '<b>Moto</b> termina pronto.'],
+    });
+    expect(mail.subject).toContain('FerFinance: 2 avisos');
+    expect(mail.html).toContain('Pronto vence un pago.');
+    expect(mail.html).toContain('&lt;b&gt;Moto&lt;/b&gt;');
+    expect(mail.html).toContain(`${APP}/app/fernance`);
+    expect(mail.text).toContain('Pronto vence un pago.');
   });
 });

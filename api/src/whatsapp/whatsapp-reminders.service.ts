@@ -18,6 +18,7 @@ import { WaClient, type WaStatus } from './wa-client';
 import {
   MAX_WHATSAPP_NUMBERS,
   coachText,
+  financeAlertsText,
   formatPhone,
   habitText,
   maskPhone,
@@ -83,20 +84,47 @@ export class WhatsappRemindersService {
       });
       if (!user || user.status !== UserStatus.ACTIVE || !levelAllows(user.whatsappReminders, kind)) return 0;
       if (user.whatsappNumbers.length === 0) return 0;
-      const text = await build();
-      let sent = 0;
-      for (const { phone } of user.whatsappNumbers) {
-        if (!this.take(userId)) {
-          this.logger.warn('WhatsApp omitido por el tope del día');
-          break;
-        }
-        const result = await this.wa.send(phone, text);
-        if (result.ok) sent++;
-        else this.logger.warn(`WhatsApp a ${maskPhone(phone)} no salió: ${result.error}`);
-      }
-      return sent;
+      return await this.sendAll(userId, user.whatsappNumbers, await build());
     } catch (err) {
       this.logger.warn(`No se pudo preparar el WhatsApp (${kind}): ${(err as Error).message}`);
+      return 0;
+    }
+  }
+
+  /** Manda el texto a cada número, mientras quede cupo hoy. */
+  private async sendAll(userId: string, numbers: { phone: string }[], text: string): Promise<number> {
+    let sent = 0;
+    for (const { phone } of numbers) {
+      if (!this.take(userId)) {
+        this.logger.warn('WhatsApp omitido por el tope del día');
+        break;
+      }
+      const result = await this.wa.send(phone, text);
+      if (result.ok) sent++;
+      else this.logger.warn(`WhatsApp a ${maskPhone(phone)} no salió: ${result.error}`);
+    }
+    return sent;
+  }
+
+  get enabled(): boolean {
+    return this.wa.enabled;
+  }
+
+  /**
+   * FerFinance: el resumen de avisos. La persona lo enciende en FerFinance (no depende del nivel de los recordatorios),
+   * con los mismos topes del día. Nunca lanza.
+   */
+  async financeAlerts(userId: string, p: { title: string; body: string; items: string[] }): Promise<number> {
+    if (!this.wa.enabled) return 0;
+    try {
+      const user = await this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { status: true, whatsappNumbers: { select: { phone: true } } },
+      });
+      if (!user || user.status !== UserStatus.ACTIVE || user.whatsappNumbers.length === 0) return 0;
+      return await this.sendAll(userId, user.whatsappNumbers, financeAlertsText({ ...p, appUrl: this.appUrl }));
+    } catch (err) {
+      this.logger.warn(`No se pudo preparar el WhatsApp (FerFinance): ${(err as Error).message}`);
       return 0;
     }
   }

@@ -296,6 +296,15 @@ export class FernancePlansService {
       currency: c.currency,
       debt: c.debt,
       limit: c.limit,
+      // El próximo pago: el mínimo del extracto (o lo que pide), o lo estimado / planeado (se marca estimado).
+      next: c.next
+        ? {
+            date: c.next.date,
+            amount: c.next.minimum ?? c.next.total ?? c.next.planned ?? null,
+            overdue: c.next.overdue,
+            estimated: c.next.estimated || c.next.source !== 'STATEMENT',
+          }
+        : null,
     }));
     for (const card of built) {
       const key = `card:${card.id}`;

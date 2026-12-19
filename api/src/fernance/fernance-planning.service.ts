@@ -578,6 +578,28 @@ export class FernancePlanningService {
             });
       }
     }
+    // Las fechas de tus metas (solo como aviso): las de estas cuentas o sin cuenta.
+    const goals = await this.prisma.financeGoal.findMany({
+      where: {
+        userId,
+        archivedAt: null,
+        achievedAt: null,
+        targetDate: { gte: parseDateKey(from), lte: parseDateKey(to) },
+      },
+      select: { id: true, name: true, targetDate: true, accountId: true },
+    });
+    for (const g of goals) {
+      if (!g.targetDate || (g.accountId && !ids.has(g.accountId))) continue;
+      const date = toDateKey(g.targetDate);
+      events.push({
+        date,
+        amount: 0,
+        kind: 'GOAL',
+        label: `Meta: ${g.name}`,
+        projected: date >= today,
+        ref: `goal:${g.id}`,
+      });
+    }
     // Las deudas sin cuenta de pago: un aviso por cada una que tenga pagos en estas fechas.
     const unassigned = all.projection.debts.filter((d) => {
       const m = all.meta.get(d.key) as DebtMeta;

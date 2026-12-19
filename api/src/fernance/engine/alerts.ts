@@ -67,6 +67,8 @@ export interface AlertDue {
   dueDate: DateKey;
   amount: DecLike;
   currency?: string;
+  /** Lo calculó FerFinance (el pago de una tarjeta sin extracto): el texto lo dice. */
+  estimated?: boolean;
 }
 
 export interface AlertCash {
@@ -263,7 +265,7 @@ export function buildAlerts(f: AlertFacts): FinanceAlert[] {
           code: 'DUE_SOON',
           level: days <= 1 ? 'warning' : 'info',
           title: `${next.name}: vence ${days <= 1 ? when.toLowerCase() : `en ${plural(days, 'día', 'días')}`}`,
-          text: `${when} vence ${subject}: ${fmtMoney(next.amount, cur)} (${longDateEs(next.dueDate)}).`,
+          text: `${when} vence ${subject}: ${fmtMoney(next.amount, cur)}${next.estimated ? ' (estimado)' : ''} (${longDateEs(next.dueDate)}).`,
           privateText:
             days <= 0
               ? 'Hoy vence un pago.'
@@ -284,6 +286,7 @@ export function buildAlerts(f: AlertFacts): FinanceAlert[] {
             dueDate: next.dueDate,
             amount: dec(next.amount).toFixed(2),
             days,
+            estimated: !!next.estimated,
           },
         });
       }

@@ -10,6 +10,7 @@ import {
   Put,
   Query,
   Res,
+  StreamableFile,
   UseGuards,
   ValidationPipe,
 } from '@nestjs/common';
@@ -82,6 +83,12 @@ import { FernanceQuickService } from './fernance-quick.service';
 import { FernanceSummaryService } from './fernance-summary.service';
 import { FernanceTransactionsService } from './fernance-transactions.service';
 import { FinanceExportService } from './finance-export.service';
+import { FernanceXlsxService, type XlsxFile } from './fernance-xlsx.service';
+import { XLSX_MIME } from '../common/xlsx';
+import { ProjectionQuery } from './dto/forecast.dto';
+
+/** Armar un Excel lee bastante: unos pocos por minuto. */
+const XLSX_LIMIT = { default: { limit: 20, ttl: 60000 } };
 import { FernancePlansService } from './fernance-plans.service';
 
 @Controller('fernance/accounts')
@@ -252,6 +259,12 @@ export class FernanceCreditsController {
       user.userId,
       await validateBody(CreateCreditDto, simple),
     );
+  }
+
+  /** Las 6 gráficas del crédito (calculadas aquí, nunca en la pantalla). */
+  @Get(':id/charts')
+  charts(@CurrentUser() user: AuthUserPayload, @Param('id') id: string) {
+    return this.finance.creditCharts(user.userId, id);
   }
 
   /** La tabla de amortización: el contrato, lo pagado y tu plan. */
@@ -604,7 +617,62 @@ export class FernanceQuickController {
 @Controller('fernance/export')
 @UseGuards(JwtAuthGuard)
 export class FernanceExportController {
-  constructor(private exporter: FinanceExportService) {}
+  constructor(
+    private exporter: FinanceExportService,
+    private xlsx: FernanceXlsxService,
+  ) {}
+
+  private sendXlsx(res: Response, file: XlsxFile) {
+    res.setHeader('Content-Type', XLSX_MIME);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${file.filename}"`,
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    return new StreamableFile(file.buffer);
+  }
+
+  /** Un crédito en Excel: resumen, tabla de amortización, cuotas y pagos. */
+  @Get('xlsx/credit/:id')
+  @Throttle(XLSX_LIMIT)
+  async creditXlsx(
+    @CurrentUser() user: AuthUserPayload,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return this.sendXlsx(res, await this.xlsx.credit(user.userId, id));
+  }
+
+  @Get('xlsx/credits')
+  @Throttle(XLSX_LIMIT)
+  async creditsXlsx(
+    @CurrentUser() user: AuthUserPayload,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return this.sendXlsx(res, await this.xlsx.creditsList(user.userId));
+  }
+
+  /** Los movimientos con los filtros de la pantalla. */
+  @Get('xlsx/movements')
+  @Throttle(XLSX_LIMIT)
+  async movementsXlsx(
+    @CurrentUser() user: AuthUserPayload,
+    @Query() q: ListMovementsQuery,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return this.sendXlsx(res, await this.xlsx.movements(user.userId, q));
+  }
+
+  /** La proyección con los filtros de la pantalla (todo estimado). */
+  @Get('xlsx/projection')
+  @Throttle(XLSX_LIMIT)
+  async projectionXlsx(
+    @CurrentUser() user: AuthUserPayload,
+    @Query() q: ProjectionQuery,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return this.sendXlsx(res, await this.xlsx.projection(user.userId, q));
+  }
 
   /** Respaldo de FerFinance en JSON (se descarga como archivo). */
   @Get()

@@ -94,3 +94,26 @@ describe('EmailRemindersService', () => {
     expect(send.mock.calls[0][2].html).toContain('¡Hola, Fernando!');
   });
 });
+
+describe('Correo de FerFinance', () => {
+  beforeAll(() => jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined));
+  afterAll(() => jest.restoreAllMocks());
+  const digest = { title: 'FerFinance', body: 'Tienes 1 aviso nuevo en FerFinance.', items: ['Pronto vence un pago.'] };
+
+  it('sale aunque los recordatorios de HabitFer estén apagados (se encendió en FerFinance)', async () => {
+    const { service, send } = setup(user(ReminderLevel.OFF));
+    await expect(service.financeAlerts('u1', digest)).resolves.toBe(true);
+    expect(send.mock.calls[0][1]).toBe('fer@gmail.com');
+    expect(send.mock.calls[0][2].html).toContain('Pronto vence un pago.');
+    expect(send.mock.calls[0][2].html).toContain('/app/fernance');
+  });
+
+  it('nada si la cuenta no está activa o el correo no está configurado', async () => {
+    const pending = setup(user(ReminderLevel.ALL, UserStatus.PENDING));
+    await expect(pending.service.financeAlerts('u1', digest)).resolves.toBe(false);
+    const disabled = setup(user(ReminderLevel.ALL), { enabled: false });
+    await expect(disabled.service.financeAlerts('u1', digest)).resolves.toBe(false);
+    expect(pending.send).not.toHaveBeenCalled();
+    expect(disabled.send).not.toHaveBeenCalled();
+  });
+});

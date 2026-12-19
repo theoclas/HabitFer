@@ -118,7 +118,8 @@ export interface PaidVsExpectedPoint {
 
 /**
  * Lo pagado de verdad frente a lo que tocaba, acumulado por mes, desde el primer mes con algo hasta el mes de hoy.
- * Lo que tocaba: las cuotas que vencían; lo pagado: los pagos (cuotas, abonos y pagos de antes) por su fecha.
+ * Lo que tocaba: las cuotas que ya vencieron (hasta hoy: una de este mes que todavía no vence no cuenta); lo pagado:
+ * los pagos (cuotas, abonos y pagos de antes) por su fecha.
  */
 export function paidVsExpected(input: {
   today: DateKey;
@@ -126,7 +127,7 @@ export function paidVsExpected(input: {
   paid: { date: DateKey; amount: DecLike }[];
 }): PaidVsExpectedPoint[] {
   const thisMonth = monthOf(input.today);
-  const exp = input.expected.filter((e) => monthOf(e.date) <= thisMonth);
+  const exp = input.expected.filter((e) => e.date <= input.today);
   const pay = input.paid.filter((p) => p.date <= input.today);
   const months = [
     ...new Set([...exp, ...pay].map((x) => monthOf(x.date))),

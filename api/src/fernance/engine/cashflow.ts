@@ -17,12 +17,14 @@ export const CASH_EVENT_KINDS = [
   'PLAN_PAYMENT',
   'CARD_CUTOFF',
   'CARD_DUE',
+  /** La fecha de una meta (solo como aviso, sin plata). */
+  'GOAL',
 ] as const;
 export type CashEventKind = (typeof CASH_EVENT_KINDS)[number];
 
 export interface CashEvent {
   date: DateKey;
-  /** Con signo: positivo entra, negativo sale. Cero = solo un aviso (el corte de una tarjeta). */
+  /** Con signo: positivo entra, negativo sale. Cero = solo un aviso (el corte de una tarjeta, la fecha de una meta). */
   amount: DecLike;
   kind: CashEventKind;
   label: string;

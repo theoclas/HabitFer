@@ -1,4 +1,14 @@
 import { Module } from '@nestjs/common';
+import { MailModule } from '../mail/mail.module';
+import { PushModule } from '../push/push.module';
+import { WhatsappModule } from '../whatsapp/whatsapp.module';
+import {
+  FernanceAlertsController,
+  FernancePurchasesController,
+} from './fernance-alerts.controller';
+import { FernanceAlertsService } from './fernance-alerts.service';
+import { FernancePurchasesService } from './fernance-purchases.service';
+import { FernanceXlsxService } from './fernance-xlsx.service';
 import {
   FernanceAccountsController,
   FernanceCategoriesController,
@@ -46,6 +56,8 @@ import { FernanceTransactionsService } from './fernance-transactions.service';
 import { FinanceExportService } from './finance-export.service';
 
 @Module({
+  // Los avisos salen por las mismas vías de HabitFer (notificación, correo y WhatsApp).
+  imports: [PushModule, MailModule, WhatsappModule],
   controllers: [
     FernanceAccountsController,
     FernanceIncomesController,
@@ -67,6 +79,8 @@ import { FinanceExportService } from './finance-export.service';
     FernanceForecastController,
     FernanceScenariosController,
     FernanceGoalsController,
+    FernanceAlertsController,
+    FernancePurchasesController,
   ],
   providers: [
     FernanceLedgerService,
@@ -88,6 +102,9 @@ import { FinanceExportService } from './finance-export.service';
     FernancePlanningService,
     FernanceForecastService,
     FernanceGoalsService,
+    FernanceAlertsService,
+    FernancePurchasesService,
+    FernanceXlsxService,
   ],
   exports: [FinanceExportService],
 })

@@ -236,6 +236,16 @@ export class FernanceGoalsService {
   }
 
   /** Tus metas con su avance y los conflictos entre ellas (la plata que piden frente a lo que te sobra al mes). */
+  /** Las metas activas con su avance, con un resumen de los meses ya calculado (para los avisos). */
+  async activeWith(userId: string, s: Snapshot) {
+    const rows = await this.prisma.financeGoal.findMany({
+      where: { userId, archivedAt: null },
+      include: { account: { select: { name: true } } },
+      orderBy: [{ priority: 'asc' }, { createdAt: 'asc' }],
+    });
+    return rows.map((g) => this.goalOut(g, s, s.today));
+  }
+
   async list(userId: string) {
     const [rows, s] = await Promise.all([
       this.prisma.financeGoal.findMany({

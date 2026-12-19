@@ -196,6 +196,19 @@ export function summaryMail(p: { appUrl: string; title: string; body: string; it
   });
 }
 
+/** FerFinance: los avisos del día (sin cifras ni nombres si la persona no pidió el detalle). */
+export function financeAlertsMail(p: { appUrl: string; title: string; body: string; items: string[] }): MailContent {
+  return build({
+    appUrl: p.appUrl,
+    subject: `💰 ${p.title}`,
+    preheader: p.body,
+    heading: p.title,
+    paragraphs: [p.body],
+    list: p.items,
+    buttons: [{ ...openApp(p.appUrl, '/app/fernance'), label: 'Abrir FerFinance', primary: true }],
+  });
+}
+
 /** El mensaje semanal del coach, completo. */
 export function coachMail(p: { appUrl: string; text: string }): MailContent {
   const paragraphs = p.text

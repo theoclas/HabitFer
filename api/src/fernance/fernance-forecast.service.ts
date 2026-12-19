@@ -211,7 +211,7 @@ const engineChanges = (changes: ScenarioChange[]): ScenarioChange[] =>
         : String(Number(c.eaRate) / 100),
   }));
 
-interface Ctx {
+export interface Ctx {
   today: DateKey;
   specs: DebtSpec[];
   specByKey: Map<string, DebtSpec>;
@@ -223,13 +223,44 @@ interface Ctx {
     currency: string;
     debt: number;
     limit: number | null;
+    /** El próximo pago de la tarjeta (del extracto, estimado o el que planeas). */
+    next: {
+      date: DateKey;
+      amount: number | null;
+      overdue: boolean;
+      estimated: boolean;
+    } | null;
   }[];
   projection: PlansProjection;
   fx: FxConverter;
   settings: PlanningSettings;
 }
 
-interface CashBase {
+/** Los gastos variables de un mes: los de los ajustes o el promedio de los últimos meses (siempre estimado). */
+export interface VariableEstimate {
+  monthly: number;
+  source: 'SETTING' | 'AVERAGE' | 'NONE';
+  months: number;
+}
+
+/** Lo que se lee una vez para varios cálculos (el resumen de los meses, varias simulaciones, los avisos). */
+export interface PlanningData {
+  ctx: Ctx;
+  base: CashBase;
+  variable: VariableEstimate;
+  /** Lo que ya se calculó con estos datos (la proyección sin cambios, por ejemplo). */
+  memo: Map<string, unknown>;
+}
+
+/** Meses entre dos fechas (por mes del calendario): de enero a abril, 3. */
+export function monthsBetween(a: DateKey, b: DateKey): number {
+  return (
+    (Number(b.slice(0, 4)) - Number(a.slice(0, 4))) * 12 +
+    (Number(b.slice(5, 7)) - Number(a.slice(5, 7)))
+  );
+}
+
+export interface CashBase {
   today: DateKey;
   accounts: FinanceAccount[];
   cash: FinanceAccount[];
@@ -366,6 +397,22 @@ export class FernanceForecastService {
       fx: this.fx.converterFrom(rates),
       settings: settingsOut(settingsRow),
     };
+  }
+
+  /** Las deudas, las cuentas de plata y los gastos variables, leídos una sola vez. */
+  async loadPlanning(userId: string): Promise<PlanningData> {
+    const [ctx, base] = await Promise.all([
+      this.context(userId),
+      this.cashBase(userId, {}),
+    ]);
+    const variable = await this.variableEstimate(
+      userId,
+      base.cash,
+      base.convert,
+      ctx.settings,
+      ctx.today,
+    );
+    return { ctx, base, variable, memo: new Map() };
   }
 
   /** Pesos por cada unidad de una moneda (la tasa de referencia más reciente). null = falta. */
@@ -826,11 +873,7 @@ export class FernanceForecastService {
     ) => number | null,
     settings: PlanningSettings,
     today: DateKey,
-  ): Promise<{
-    monthly: number;
-    source: 'SETTING' | 'AVERAGE' | 'NONE';
-    months: number;
-  }> {
+  ): Promise<VariableEstimate> {
     if (settings.variableMonthly !== null)
       return {
         monthly: settings.variableMonthly,
@@ -977,11 +1020,11 @@ export class FernanceForecastService {
   // ---------------------------------------------------------------- salud financiera
 
   /** Todo lo de cada mes (próximos 12) en pesos: fijos, deudas, carga y lo que te queda. */
-  async snapshot(userId: string) {
-    const ctx = await this.context(userId);
+  async snapshot(userId: string, pre?: PlanningData) {
+    const ctx = pre?.ctx ?? (await this.context(userId));
     const { today, fx } = ctx;
     const [base, accountBalances] = await Promise.all([
-      this.cashBase(userId, {}),
+      pre ? Promise.resolve(pre.base) : this.cashBase(userId, {}),
       this.accountsInCop(userId, ctx),
     ]);
     const months = Array.from({ length: 12 }, (_, k) =>
@@ -1090,13 +1133,15 @@ export class FernanceForecastService {
     const series = runEngine(() =>
       loadSeries(months, income, debtMonths, ranges),
     );
-    const variable = await this.variableEstimate(
-      userId,
-      base.cash,
-      (amount, cur, on) => base.convert(amount, cur, on),
-      ctx.settings,
-      today,
-    );
+    const variable =
+      pre?.variable ??
+      (await this.variableEstimate(
+        userId,
+        base.cash,
+        (amount, cur, on) => base.convert(amount, cur, on),
+        ctx.settings,
+        today,
+      ));
     // Si la plata se ve en otra moneda (todas tus cuentas en dólares), el estimado se pasa a pesos.
     const variableCop =
       base.currency === 'COP'
@@ -1190,6 +1235,7 @@ export class FernanceForecastService {
     return {
       today,
       ctx,
+      base,
       months: monthsOut,
       series,
       ranges,
@@ -1377,6 +1423,133 @@ export class FernanceForecastService {
   async capacity(userId: string, dto: CapacityDto) {
     const s = await this.snapshot(userId);
     return this.capacityFrom(s, dto);
+  }
+
+  /** La capacidad con tus datos de siempre (para «¿Puedo permitirme esta compra?»). */
+  capacityOf(s: Awaited<ReturnType<FernanceForecastService['snapshot']>>) {
+    return this.capacityFrom(s, {});
+  }
+
+  /**
+   * La plata de los próximos días con todo lo proyectado y sin los ingresos extraordinarios (primas, bonos y lo que
+   * pasa una vez), que todavía no llegan. Para los avisos.
+   */
+  cashOutlook(pre: PlanningData, days: number) {
+    const { ctx, base, variable } = pre;
+    const today = ctx.today;
+    const to = addDaysKey(today, Math.max(1, days) - 1);
+    const built = this.cashEvents(base, ctx.projection, ctx.meta, to);
+    const run = (events: ProjectionEvent[]) =>
+      runEngine(() =>
+        buildProjection({
+          from: today,
+          to,
+          opening: base.opening,
+          events,
+          variableMonthly: variable.monthly,
+          debt: null,
+          view: 'MONTH',
+        }),
+      );
+    const all = run(built.events);
+    const extras = built.events.filter(
+      (e) => e.line === 'EXTRA_INCOME' && Number(e.amount) > 0,
+    );
+    const without = extras.length
+      ? run(built.events.filter((e) => e.line !== 'EXTRA_INCOME'))
+      : null;
+    return {
+      today,
+      to,
+      currency: base.currency,
+      opening: base.opening,
+      with: { firstRedDay: all.firstRedDay, lowest: all.lowest },
+      without: without
+        ? {
+            firstRedDay: without.firstRedDay,
+            lowest: without.lowest,
+            extraTotal: moneyStr(sumDec(extras.map((e) => dec(e.amount)))),
+            names: [...new Set(extras.map((e) => e.label))],
+          }
+        : null,
+    };
+  }
+
+  /**
+   * ¿Y si abonas hoy? Para los créditos tuyos en pesos con tasa conocida (los 5 de tasa más alta), un abono de lo que
+   * dice la regla: el 10 % de lo que debes, sin pasar de la mitad de tu saldo más bajo de los próximos días (`lowest`),
+   * redondeado a miles hacia abajo y desde $ 50.000. Se simula con el motor de los escenarios; no guarda nada.
+   */
+  extraTips(pre: PlanningData, lowest: number) {
+    const { ctx } = pre;
+    const out: {
+      creditId: string;
+      name: string;
+      amount: string;
+      monthsSaved: number;
+      interestSaved: string;
+      newEndDate: DateKey | null;
+      affordable: boolean;
+    }[] = [];
+    if (!(lowest > 0)) return out;
+    const before = new Map(ctx.projection.debts.map((d) => [d.key, d]));
+    const candidates = ctx.specs
+      .filter((s) => {
+        const m = ctx.meta.get(s.key);
+        return (
+          s.key.startsWith('credit:') &&
+          !s.noRateInfo &&
+          s.monthlyRate !== null &&
+          s.monthlyRate !== undefined &&
+          Number(s.monthlyRate) > 0 &&
+          !!m &&
+          m.ownership !== 'THIRD_PARTY' &&
+          m.currency === 'COP' &&
+          !!before.get(s.key)?.payoffDate
+        );
+      })
+      .sort((a, b) => Number(b.monthlyRate) - Number(a.monthlyRate))
+      .slice(0, 5);
+    for (const s of candidates) {
+      const m = ctx.meta.get(s.key) as DebtMeta;
+      const b = before.get(s.key);
+      const amount =
+        Math.floor(Math.min(Number(s.balance) * 0.1, lowest * 0.5) / 1000) *
+        1000;
+      if (!b?.payoffDate || amount < 50000) continue;
+      const applied = runEngine(() =>
+        applyScenario(
+          ctx.specs,
+          engineChanges([
+            {
+              kind: 'EXTRA_PAYMENT',
+              debtKey: s.key,
+              date: ctx.today,
+              amount: String(amount),
+            },
+          ]),
+          { today: ctx.today, until: addMonthsKey(ctx.today, 36) },
+        ),
+      );
+      const after = runEngine(() => projectPlans(applied.specs)).debts.find(
+        (d) => d.key === s.key,
+      );
+      if (!after) continue;
+      out.push({
+        creditId: m.id,
+        name: m.name,
+        amount: moneyStr(amount),
+        monthsSaved: after.payoffDate
+          ? Math.max(0, monthsBetween(after.payoffDate, b.payoffDate))
+          : 0,
+        interestSaved: moneyStr(
+          Math.max(0, Number(b.totalInterest) - Number(after.totalInterest)),
+        ),
+        newEndDate: after.payoffDate,
+        affordable: amount <= lowest,
+      });
+    }
+    return out;
   }
 
   // ---------------------------------------------------------------- escenarios
@@ -1656,21 +1829,24 @@ export class FernanceForecastService {
       strict?: boolean;
     },
   ) {
-    const [ctx, base] = await Promise.all([
-      this.context(userId),
-      this.cashBase(userId, {}),
-    ]);
-    if (input.strict) this.strictChanges(ctx, input.changes);
+    const pre = await this.loadPlanning(userId);
+    if (input.strict) this.strictChanges(pre.ctx, input.changes);
+    return this.compareLoaded(pre, input);
+  }
+
+  /** Antes y después de un escenario con los datos ya leídos (varias simulaciones con una sola lectura). */
+  compareLoaded(
+    pre: PlanningData,
+    input: {
+      horizonMonths: number;
+      changes: ScenarioChange[];
+      strategy: StrategyChoice | null;
+    },
+  ) {
+    const { ctx, base, variable } = pre;
     const today = ctx.today;
     const to = this.horizon(today, input.horizonMonths, null);
     const sim = this.applyScenarioDto(ctx, input, to);
-    const variable = await this.variableEstimate(
-      userId,
-      base.cash,
-      base.convert,
-      ctx.settings,
-      today,
-    );
     const cashOf = (
       projection: PlansProjection,
       meta: Map<string, DebtMeta>,
@@ -1697,7 +1873,12 @@ export class FernanceForecastService {
         }),
       );
     };
-    const before = cashOf(ctx.projection, ctx.meta, [], null);
+    // Sin cambios, la proyección es la misma en cada simulación con estos datos: se calcula una vez.
+    const memoKey = `before:${to}`;
+    const before =
+      (pre.memo.get(memoKey) as ReturnType<typeof buildProjection>) ??
+      cashOf(ctx.projection, ctx.meta, [], null);
+    pre.memo.set(memoKey, before);
     const after = cashOf(
       sim.projection,
       sim.meta,

@@ -146,3 +146,47 @@ describe('WhatsappRemindersService', () => {
     expect(good.send.mock.calls[0][1]).toContain('¡Hola, Fernando!');
   });
 });
+
+describe('WhatsApp de FerFinance', () => {
+  beforeAll(() => jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined));
+  afterAll(() => jest.restoreAllMocks());
+  const digest = { title: 'FerFinance', body: 'Tienes 1 aviso nuevo en FerFinance.', items: ['Pronto vence un pago.'] };
+
+  it('sale a cada número aunque los recordatorios de HabitFer estén apagados (se encendió en FerFinance)', async () => {
+    const { service, send } = setup({
+      status: UserStatus.ACTIVE,
+      whatsappReminders: ReminderLevel.OFF,
+      whatsappNumbers: [{ phone: '573001112233' }, { phone: '573004445566' }],
+    });
+    await expect(service.financeAlerts('u1', digest)).resolves.toBe(2);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[0][1]).toContain('Pronto vence un pago.');
+    expect(send.mock.calls[0][1]).toContain('https://habitfer.test/app/fernance');
+  });
+
+  it('nada si la cuenta no está activa, no hay números o WhatsApp no está configurado', async () => {
+    const off = setup({ status: UserStatus.PENDING, whatsappReminders: ReminderLevel.ALL, whatsappNumbers: [{ phone: '573001112233' }] });
+    await expect(off.service.financeAlerts('u1', digest)).resolves.toBe(0);
+    const none = setup({ status: UserStatus.ACTIVE, whatsappReminders: ReminderLevel.ALL, whatsappNumbers: [] });
+    await expect(none.service.financeAlerts('u1', digest)).resolves.toBe(0);
+    const disabled = setup(
+      { status: UserStatus.ACTIVE, whatsappReminders: ReminderLevel.ALL, whatsappNumbers: [{ phone: '573001112233' }] },
+      { enabled: false },
+    );
+    await expect(disabled.service.financeAlerts('u1', digest)).resolves.toBe(0);
+    expect(off.send).not.toHaveBeenCalled();
+    expect(none.send).not.toHaveBeenCalled();
+    expect(disabled.send).not.toHaveBeenCalled();
+  });
+
+  it('respeta el tope del día por persona', async () => {
+    const { service, send } = setup({
+      status: UserStatus.ACTIVE,
+      whatsappReminders: ReminderLevel.ALL,
+      whatsappNumbers: [{ phone: '573001112233' }],
+    });
+    for (let k = 0; k < WA_PER_USER_DAILY_CAP; k++) await service.financeAlerts('u1', digest);
+    await expect(service.financeAlerts('u1', digest)).resolves.toBe(0);
+    expect(send).toHaveBeenCalledTimes(WA_PER_USER_DAILY_CAP);
+  });
+});

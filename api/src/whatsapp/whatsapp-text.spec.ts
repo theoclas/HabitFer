@@ -1,4 +1,4 @@
-import { coachText, formatPhone, habitText, maskPhone, morningText, normalizePhone, summaryText, taskText, testText } from './whatsapp-text';
+import { coachText, financeAlertsText, formatPhone, habitText, maskPhone, morningText, normalizePhone, summaryText, taskText, testText } from './whatsapp-text';
 
 describe('números de WhatsApp', () => {
   it('normaliza celulares colombianos con o sin indicativo', () => {
@@ -79,5 +79,28 @@ describe('textos de WhatsApp', () => {
     expect(coachText({ text: '  Hola Fer.\n\nSigue así.  ' })).toBe('🔥 *Tu coach de la semana*\n\nHola Fer.\n\nSigue así.');
     expect(testText({ name: 'Fernando' })).toContain('¡Hola, Fernando! Así te llegarán los recordatorios por WhatsApp.');
     expect(testText({ name: '' })).toContain('¡Hola! Así te llegarán');
+  });
+});
+
+describe('FerFinance por WhatsApp', () => {
+  it('el resumen de avisos: título en negrilla, cada aviso en su línea y el enlace a FerFinance', () => {
+    const text = financeAlertsText({
+      title: 'FerFinance',
+      body: 'Tienes 2 avisos nuevos en FerFinance.',
+      items: ['Pronto vence un pago.', 'Una tarjeta está cerca\nde su cupo.'],
+      appUrl: 'https://habitfer.test',
+    });
+    expect(text).toContain('*FerFinance*');
+    expect(text).toContain('• Pronto vence un pago.');
+    expect(text).toContain('• Una tarjeta está cerca de su cupo.');
+    expect(text).toContain('https://habitfer.test/app/fernance');
+  });
+
+  it('con muchos avisos muestra los primeros y dice cuántos más hay', () => {
+    const items = Array.from({ length: 15 }, (_, k) => `Aviso ${k + 1}`);
+    const text = financeAlertsText({ title: 'FerFinance', body: 'x', items, appUrl: 'https://habitfer.test' });
+    expect(text).toContain('• Aviso 12');
+    expect(text).not.toContain('• Aviso 13');
+    expect(text).toContain('• y 3 más');
   });
 });
