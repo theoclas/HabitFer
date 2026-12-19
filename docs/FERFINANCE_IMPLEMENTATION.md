@@ -5,8 +5,8 @@ amortización y simulaciones. El trabajo va en cinco fases; cada una se muestra 
 con el «arranca» de la persona. Desplegar a producción siempre pide su «sí».
 
 - Motor y fórmulas: [`ferfinance-motor-financiero.md`](ferfinance-motor-financiero.md).
-- Cambios de la base de datos, diff en seco y cómo volver atrás: [`ferfinance-esquema-fase1.md`](ferfinance-esquema-fase1.md)
-  y [`ferfinance-esquema-fase2.md`](ferfinance-esquema-fase2.md).
+- Cambios de la base de datos, diff en seco y cómo volver atrás: [`ferfinance-esquema-fase1.md`](ferfinance-esquema-fase1.md),
+  [`ferfinance-esquema-fase2.md`](ferfinance-esquema-fase2.md) y [`ferfinance-esquema-fase3.md`](ferfinance-esquema-fase3.md).
 
 ## Estado por fase
 
@@ -14,7 +14,7 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
 |---|---|---|
 | 1 | Motor financiero y créditos con intereses | En producción desde el 18 dic 2026 (2c08708) |
 | 2 | Pagos de verdad: pagos con reparto, abonos reales, reversar, refinanciar | En producción desde el 19 dic 2026 (2e65759) |
-| 3 | Tarjetas, varias monedas, planes de pago y lo recurrente (quincenas) | Espera su «arranca» |
+| 3 | Tarjetas, varias monedas, planes de pago y lo recurrente (quincenas) | Terminada en la rama `ferfinance`; espera su «sí» para desplegar |
 | 4 | Planear: proyección, escenarios, salud financiera, estrategias, objetivos, deslizador de «Tu camino sin deudas» | Espera su «arranca» |
 | 5 | Pulir: gráficas, Excel y PDF, alertas, «¿Puedo permitirme esta compra?», rendimiento, informe final | Espera su «arranca» |
 
@@ -75,6 +75,65 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
 - **Respaldo versión 4**: lleva los pagos (también los reversados) con su reparto. El CSV trae las columnas «capital»
   e «intereses y cargos».
 
+## Fase 3: qué se puede hacer
+
+- **Varias monedas**: cada cuenta lleva la suya (pesos, dólares o euros). Se escoge al crearla, y solo se cambia
+  mientras la cuenta no tenga movimientos, créditos, fijos ni compras. Un crédito toma la moneda de su cuenta.
+  - Pasar plata entre monedas es una transferencia que guarda lo que salió, lo que llegó y la tasa real: en Anotar
+    aparece «Llegan USD…».
+  - Lo que está en dólares o euros muestra también su equivalente en pesos, con la tasa de referencia y su fecha
+    («≈ $ 3.024.120 en pesos»), en Cuentas, en el Resumen y en las tarjetas.
+  - El Resumen y Movimientos dan los totales en la moneda de lo que se mira, o en pesos si se mezclan monedas. Si falta
+    una tasa, lo dicen y no suman esa moneda.
+  - **«Dólares y euros»**, en Cuentas:
+    - «Traer la TRM» la descarga de datos.gov.co (no envía nada) y «Escribir una tasa» guarda la de un día o una de
+      presupuesto.
+    - Muestra la lista de tasas y la calculadora «¿Cuánto son en pesos?»: el mismo valor con la tasa de presupuesto,
+      la de hoy y si sube o baja 5 % o 10 %.
+- **Tarjetas de crédito**: la sección «Tarjetas de crédito» en Créditos y «Ver tarjeta» en Cuentas llevan al detalle.
+  La deuda es el saldo de la cuenta tipo tarjeta.
+  - **Datos de la tarjeta**:
+    - lo del banco: cupo, día de corte y de pago, tasa (E.A., E.M. o N.M.V.) y cuota de manejo;
+    - lo de la persona: cuánto piensa pagar cada mes y de qué cuenta;
+    - cómo se lleva: simplificada (solo el saldo) o detallada (compra por compra).
+  - **Próximo pago**: dice de dónde sale el valor (del extracto, estimado o lo que planeas) y el mínimo con «ya lo
+    cubriste» o «te falta…». El estado del extracto es uno de: nada que pagar, pagado, mínimo pagado, pendiente o
+    vencido.
+  - **Extractos**: se anotan como los da el banco (corte, fecha límite, total, mínimo, intereses y cargos). Su estado
+    sale de lo que entró a la tarjeta después del corte.
+  - **Compras a cuotas, avances y rediferidos**:
+    - vista previa de las cuotas, con capital fijo o cuota fija;
+    - cómo quedan en el saldo: anotar el gasto, enlazar uno que ya estaba o «ya estaba en el saldo».
+  - **Rediferir**: pasa compras a un plazo y una tasa nuevos y compara los intereses.
+  - «Pagar la tarjeta» abre Anotar con la transferencia lista. «Cuadrar con el banco» también está en la tarjeta.
+- **Planear**, una página nueva. En el teléfono va en la barra de abajo, y Cuentas pasa a un ícono arriba.
+  - **Calendario**, por mes o por quincena:
+    - lo que entra y sale cada día, con el saldo real hasta ayer y el proyectado desde hoy;
+    - el día más bajo y los días en rojo;
+    - cuotas, corte y fecha límite de las tarjetas, fijos y pagos de los planes;
+    - un ingreso que no ha llegado sale «Sin confirmar» y no suma hasta que se confirma.
+  - **Fijos y tu mes**:
+    - la quincena, la prima, el arriendo, los servicios o el ahorro, con su repetición: una vez, cada semana, cada
+      14 días, dos días al mes, cada mes o cada año;
+    - si cae en fin de semana, se corre al viernes antes o al lunes después;
+    - «¿Te llegó…?» lo confirma y lo anota como un movimiento normal; también se puede omitir una vez;
+    - el presupuesto del mes suma lo que entra, los gastos fijos, el ahorro y las deudas, y dice cuánto queda.
+  - **Salir de deudas**: cada crédito y tarjeta con su plan, la fecha sin deudas y la línea de tiempo con la plata que
+    se libera cada vez que termina una deuda.
+- **Planes de pago**, en la pestaña «Plan» del crédito y de la tarjeta.
+  - Pasos: «Cada mes», «Un abono» («Un pago» en una tarjeta sin pago planeado), «Pagar todo» y «Al terminar otra
+    deuda» (pasarle lo que se pagaba a la que termina).
+  - Muestra cuándo se termina, los intereses que faltan, el total y lo que se libera.
+  - Solo proyecta: nunca mueve plata ni cambia cuotas.
+- **«Tu camino sin deudas»** cuenta una tarjeta cuando se sabe cómo se paga (un pago planeado, un plan o un
+  extracto) y, si está en otra moneda, cuánto es en pesos. Usa las fechas de los planes.
+- **Cuotas personalizadas**: «Agregar varias» en el cronograma del banco crea de una vez varias cuotas mensuales del
+  mismo valor.
+- **Respaldo versión 5**:
+  - lleva tarjetas, extractos, compras, tasas de cambio, fijos con lo confirmado y planes;
+  - sigue aceptando las versiones 1 a 4;
+  - importarlo otra vez no duplica nada.
+
 ## Archivos
 
 **API** (`api/`):
@@ -128,6 +187,73 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
   `BackupCard.tsx`, `FfHelp.tsx` y en `components/credit/`: `AmortizationTable`, `CompleteFinancialInfo`,
   `CreditConditions` y `ExtraPaymentSimulator`.
 - `types.ts`, `api.ts` y `theme/ferfinance.css`.
+
+**Fase 3, API** (`api/`):
+
+- `prisma/schema.prisma`: solo agrega (ver el documento del esquema de la fase 3).
+- `src/fernance/engine/` (nuevos):
+  - `fx.ts`: tasas y escenarios;
+  - `recurrence.ts`: fechas de los fijos;
+  - `card-cycle.ts`: cortes y fechas límite;
+  - `card-purchase.ts`: cuotas de compras y rediferidos;
+  - `plan-projection.ts`: planes, con «al terminar otra deuda»;
+  - `cashflow.ts`: el calendario;
+  - `budget.ts`: el presupuesto del mes.
+  - `errors.ts` e `index.ts` se ajustan.
+- `src/fernance/fernance-cards.service.ts` y `fernance-cards.utils.ts`: tarjetas, extractos, compras y rediferidos.
+- `src/fernance/fernance-fx.service.ts`: tasas, TRM y escenarios.
+- `src/fernance/fernance-recurring.service.ts`: fijos; confirmar, omitir y deshacer.
+- `src/fernance/fernance-plans.service.ts`: planes y su proyección, y las tarjetas en «Tu camino».
+- `src/fernance/fernance-planning.service.ts` y `fernance-planning.controller.ts`: presupuesto, calendario y las
+  rutas nuevas.
+- `src/fernance/dto/card.dto.ts`, `fx.dto.ts`, `plan.dto.ts` y `recurring.dto.ts` (nuevos). `dto/account.dto.ts` y
+  `dto/transaction.dto.ts` agregan la moneda y las transferencias entre monedas.
+- `src/fernance/fernance-ledger.service.ts`, `fernance-accounts.service.ts`, `fernance-transactions.service.ts`,
+  `fernance-movements.utils.ts`, `fernance-summary.service.ts`, `fernance-summary.utils.ts` y `fernance.utils.ts`:
+  monedas en saldos, movimientos y resumen.
+- `src/fernance/fernance-credit-finance.service.ts`, `fernance-credit-overview.utils.ts`, `fernance.controller.ts` y
+  `fernance.module.ts`: tarjetas y planes en «Tu camino».
+- `src/fernance/finance-export.service.ts`, `finance-backup-planning.ts` y `finance-backup.utils.ts`: respaldo
+  versión 5.
+
+Rutas nuevas, todas con sesión y filtradas por la persona:
+
+| Ruta | Para qué |
+|---|---|
+| `GET /api/fernance/cards`, `GET /api/fernance/cards/:accountId` | Las tarjetas y el detalle de una (próximo pago, compras, extractos) |
+| `PUT /api/fernance/cards/:accountId/profile` | Los datos de una tarjeta |
+| `POST /api/fernance/cards/:accountId/statements`, `PATCH` y `DELETE /api/fernance/cards/statements/:id` | Extractos (el mismo corte dos veces responde 409) |
+| `POST /api/fernance/cards/purchases/preview`, `POST /api/fernance/cards/:accountId/purchases` | Vista previa y registro de una compra a cuotas |
+| `PATCH` y `DELETE /api/fernance/cards/purchases/:id`, `POST /api/fernance/cards/purchases/:id/cancel` | Corregir, borrar o anular una compra |
+| `POST /api/fernance/cards/:accountId/redefer/preview` y `/redefer` | Rediferir, con la comparación de intereses |
+| `GET` y `POST /api/fernance/fx/rates`, `DELETE /api/fernance/fx/rates/:id` | Tasas de cambio |
+| `POST /api/fernance/fx/trm` | Trae la TRM de datos.gov.co (10 por minuto) |
+| `POST /api/fernance/fx/scenarios` | ¿Cuánto son en pesos con distintas tasas? |
+| `GET` y `POST /api/fernance/recurring`, `GET`, `PATCH` y `DELETE /api/fernance/recurring/:id`, `POST …/:id/restore` | Fijos |
+| `POST /api/fernance/recurring/:id/confirm`, `/skip` y `/unconfirm` | Confirmar, omitir o deshacer una vez de un fijo |
+| `GET /api/fernance/plans`, `POST /api/fernance/plans/preview` | Las deudas con sus planes proyectados, y la vista previa de un plan |
+| `PUT /api/fernance/plans/credit/:creditId`, `PUT /api/fernance/plans/card/:accountId`, `DELETE /api/fernance/plans/:id` | Guardar o quitar un plan |
+| `GET /api/fernance/budget?month=` | El presupuesto de un mes (de todos los libros o de uno, con `book`) |
+| `GET /api/fernance/calendar?from=&to=` | El calendario, hasta 93 días por pedido (de un libro o una cuenta, con `book` o `accountId`) |
+
+Las vistas previas y los escenarios admiten 300 pedidos por minuto, como las del motor.
+
+**Fase 3, web** (`web/src/apps/fernance/`):
+
+- `pages/PlanPage.tsx`, `components/plan/` y `planning.ts`, este con sus pruebas: la página Planear (`CashCalendar`,
+  `BudgetCard`, `RecurringList`, `RecurringFormModal`, `ConfirmOccurrenceModal`, `PlansList` y `PlanEditor`).
+- `pages/CardDetailPage.tsx` y `components/card/`: las tarjetas (`CardsSection`, `CardProfileModal`,
+  `StatementModal`, `PurchaseModal` y `RedeferModal`).
+- `components/FxRatesCard.tsx` («Dólares y euros») e `InPesos.tsx` (el equivalente en pesos).
+- Monedas en `pages/AccountsPage.tsx`, `MovementsPage.tsx` y `DashboardPage.tsx`; en `components/AccountFormModal`,
+  `QuickAddSheet`, `Keypad`, `ReconcileModal`, `Money` y `MovementRow`; y en `money.ts` y `movements.ts`, con sus
+  pruebas.
+- `pages/CreditsPage.tsx` y `CreditDetailPage.tsx`, y `components/credit/DebtFreePath.tsx` y
+  `ManualScheduleEditor.tsx`: la sección de tarjetas, la pestaña Plan, las tarjetas en «Tu camino» y «Agregar
+  varias».
+- `layouts/FernanceShell.tsx` y `src/router.tsx`: Planear en el menú y en la barra del teléfono, Cuentas como ícono
+  arriba en el teléfono, y las rutas `/app/fernance/plan` y `/app/fernance/cards/:accountId`.
+- `components/FfHelp.tsx`, `BackupCard.tsx`, `types.ts`, `api.ts` y `theme/ferfinance.css`.
 
 ## Decisiones
 
@@ -185,6 +311,57 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
 - **Borrar una cuenta no se lleva los créditos**: desde la papelera, una cuenta con créditos, con pagos de créditos o
   con cuotas pagadas desde ella no se borra para siempre. Se pide pasarlos antes a otra cuenta.
 
+**Fase 3:**
+
+- **Una sola fuente para la deuda de una tarjeta: el saldo de su cuenta.** Las compras no suman deuda, la explican.
+  - Cada compra dice cómo está en el saldo: FerFinance anotó el gasto, enlazó uno que ya estaba, o ya estaba dentro
+    del saldo.
+  - Un gasto explica a lo sumo una compra. Así nada se cuenta dos veces.
+- **Pagar la tarjeta es una transferencia** de la cuenta de la que sale la plata a la tarjeta: un solo movimiento.
+- **El mínimo no se inventa** (sección 12):
+  - en una tarjeta simplificada solo se usa el del extracto;
+  - en una detallada sin extracto se estima con las cuotas del ciclo más la cuota de manejo, y se marca «estimado».
+- **Pagar el mínimo no es mora** (sección 14): el extracto queda «Mínimo pagado», no vencido, y se dice que lo que
+  falta genera intereses.
+- **Monedas** (sección 13):
+  - Una cuenta, una moneda. Entre monedas solo se pasa con una transferencia, que guarda lo que salió, lo que llegó y
+    la tasa real.
+  - Los totales en pesos usan la tasa de cada movimiento si la tiene; si no, la de referencia vigente en su fecha. Una
+    tasa nueva no cambia lo que ya pasó.
+  - **La tasa de referencia** es la más reciente: la escrita por la persona o la TRM; si el mismo día están las dos,
+    gana la de la persona.
+  - **La de presupuesto** va aparte y solo sirve para planear.
+  - **Una tasa con un cero de más o de menos se rechaza.**
+  - **Nunca se suman monedas distintas como si fueran una**:
+    - los totales de cada libro en Cuentas van por moneda («$ … + USD …»);
+    - una moneda sin tasa no entra en los totales en pesos, y se avisa.
+  - Lo que está en otra moneda muestra también su valor en pesos.
+- **La TRM es opcional** y solo se descarga con el botón. FerFinance pide el número a datos.gov.co y no envía nada de
+  la persona; si no responde, la tasa se escribe a mano.
+- **Lo proyectado no toca el saldo real** (secciones 15, 17 y 33):
+  - Un fijo solo anota plata al confirmarlo, y entonces es un movimiento normal.
+  - Un ingreso que no ha llegado no suma, tampoco en el calendario: sale «Sin confirmar» con lo que se esperaba.
+  - Un gasto fijo que ya pasó sin confirmar cuenta hoy como pendiente, por prudencia.
+  - **Confirmar dos veces no anota dos veces**: cada vez de un fijo es única por fijo y fecha, también con dos clics a
+    la vez. Si se borra su movimiento, esa vez vuelve a quedar por confirmar.
+- **Los planes solo proyectan**: nunca mueven plata ni cambian cuotas.
+  - Lo que pide el contrato siempre se paga: si un plan dice menos que la cuota o el mínimo, se cuenta lo del contrato
+    y se avisa.
+  - En un crédito, o en una deuda con pago planeado, «Un abono» es plata aparte y se suma a la cuota de ese mes.
+  - En una tarjeta sin pago planeado, «Un pago» es lo de ese mes; así se lee «un pago de USD 500».
+  - «Al terminar otra deuda» empieza en el primer pago después del día en que termina la otra. Una cadena (A → B → C)
+    se resuelve por vueltas, hasta que nada cambie.
+  - Sin plan, la proyección de un crédito es su tabla; desde el primer pago de más, los intereses salen del saldo.
+- **El presupuesto no cuenta dos veces**:
+  - si un fijo ya paga una tarjeta, el pago de esa tarjeta no se suma otra vez;
+  - lo que se compra con la tarjeta va como deuda de la tarjeta, no como gasto de la cuenta.
+- **El calendario** es de las cuentas con efectivo (no tarjetas ni inversiones), en pesos.
+- **El menú**:
+  - Con Planear son seis destinos, y la barra del teléfono tiene cinco lugares.
+  - Por eso Planear entra a la barra, y Cuentas pasa a un ícono del encabezado en el teléfono; en el computador sigue
+    en el menú.
+  - Entre 768 y 1099 px el menú de arriba baja a una segunda fila.
+
 ## Ajustes al código de antes
 
 - Recalcular un crédito ya no suma las cuotas reemplazadas (`SKIPPED`); la API las devuelve aparte, para que la lista
@@ -206,6 +383,17 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
   pago.
 - Borrar una cuenta para siempre ya no borra en cascada sus créditos (ver Decisiones).
 - El respaldo pasa a la versión 4 y sigue aceptando las versiones 1, 2 y 3.
+
+**Fase 3:**
+
+- El saldo de una cuenta suma lo que llegó en una transferencia entre monedas (`toAmount`), no lo que salió. Entre
+  cuentas de la misma moneda todo sigue igual.
+- El Resumen y Movimientos dicen en qué moneda van sus totales (`currency`) y qué monedas no tienen tasa
+  (`missingRates`).
+- «Tu camino sin deudas» recibe las tarjetas y los planes. Si su proyección falla, se arma como antes.
+- Cuadrar una cuenta en dólares o euros trabaja en su moneda.
+- El detalle de una tarjeta marca «Créditos» en el menú; las categorías siguen marcando «Cuentas».
+- El respaldo pasa a la versión 5 y sigue aceptando las versiones 1 a 4.
 
 ## Pruebas y verificación
 
@@ -257,6 +445,48 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
   - «Pagar» en el Resumen abre «Registrar pago» en los créditos con tasa, y «Marcar la cuota pagada» en los demás.
   - La consola no muestra errores nuevos.
 
+**Fase 3:**
+
+- **API**: 240 pruebas en `src/fernance` y 590 en toda la API. Una más se salta cuando no está el archivo privado.
+  - Motor (`engine-fase3.spec.ts`):
+    - fijos: fin de mes, la quincena en febrero, cada 14 días, la prima, fines de semana y la fecha final;
+    - tarjetas: corte y fecha límite, también en meses cortos;
+    - compras: capital fijo y cuota fija, sin intereses, sin tasa conocida (solo capital y un aviso, nunca una tasa
+      inventada) y anotadas a mitad de camino;
+    - monedas: la tasa vigente en una fecha, la tasa real de una transferencia, escenarios, tasas raras y presupuesto
+      contra realidad;
+    - calendario, presupuesto del mes y planes (ver Decisiones).
+  - Servicios con Prisma simulado (`fernance-planning.spec.ts`):
+    - el mínimo pagado nunca deja vencido un extracto;
+    - una tarjeta simple no inventa un mínimo, y una detallada estima y lo dice;
+    - a la cuenta destino entra lo que llegó;
+    - confirmar un fijo dos veces, o con dos clics a la vez, deja un solo movimiento;
+    - una tarjeta en otra moneda sin tasa no se suma a ciegas en «Tu camino»;
+    - el respaldo enlaza compras y fijos con sus movimientos.
+- **Casos reales** de la persona: pasan, también los nuevos de tarjeta en dólares y presupuesto. El archivo vive fuera
+  del repositorio.
+- **Web**: 137 pruebas con `node:test`; `tsc` sin errores en la API y la web; `vite build` correcto.
+- **Esquema**: diff en seco contra el de la fase 2. Trae `CREATE TABLE`, `ADD COLUMN` y llaves foráneas, más un
+  `MODIFY` que agrega dos valores al final de un enum. No trae `DROP`.
+- **De punta a punta, en local**: dos guiones contra la API y la base.
+  - Cuentas en pesos y en dólares, tasas, y una transferencia de pesos a dólares.
+  - Tarjeta: datos, extracto, el mismo corte dos veces (409), compras a cuotas, rediferir y pagar el mínimo.
+  - Fijos: confirmar, omitir y deshacer.
+  - Planes: con la prima termina antes; el abono se suma a la cuota; «al terminar otra deuda»; errores con 400.
+  - Presupuesto del mes que viene, calendario y «Tu camino» con la tarjeta.
+  - Respaldo versión 5, exportado e importado en otra cuenta de HabitFer:
+    - la tarjeta, sus compras y su extracto quedan enlazados a los movimientos nuevos;
+    - el fijo trae lo confirmado y lo omitido, y el plan queda en su crédito nuevo;
+    - importarlo otra vez no suma nada;
+    - lo de otra persona responde 404.
+- **Navegador**, a 375 px, 768 px y 1280 px, en claro y oscuro:
+  - Planear: calendario por mes y por quincena, confirmar un ingreso, fijos, presupuesto y salir de deudas.
+  - Una tarjeta: próximo pago, compras con su vista previa, extractos y plan; «Pagar la tarjeta».
+  - La pestaña Plan de un crédito.
+  - «Dólares y euros»: traer la TRM, borrar una tasa y la calculadora.
+  - Los valores en dólares con su equivalente en pesos.
+  - El menú y la barra del teléfono sin desbordes.
+
 ## Pendientes y limitaciones conocidas
 
 - **Fase 2:**
@@ -268,7 +498,21 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
   - El rastro de cambios (`FinanceAudit`) no va en el respaldo.
   - Los intereses y cargos de los pagos salen aparte en Movimientos, en los totales del mes y en el CSV, pero todavía
     no son una categoría que se pueda escoger en los informes por categoría (fase 4, con la salud financiera).
-- Las tarjetas de crédito siguen siendo cuentas; su deuda no entra todavía en «Tu camino sin deudas» (fase 3).
+- **Fase 3:**
+  - **Créditos en otra moneda.** Un crédito de una cuenta en dólares o euros se calcula en su moneda, pero los
+    indicadores de Créditos lo suman con los de pesos sin convertir, y sus pantallas lo muestran con el signo de pesos.
+    Las cuentas y las tarjetas en otra moneda sí se convierten. Queda para la fase 4, con la salud financiera.
+  - **Intereses de las tarjetas.** Cuando un plan paga más de lo del banco, la proyección cobra un mes completo de
+    intereses sobre lo que se debe, y lo dice como supuesto. El banco cobra por días y por la fecha de cada compra: el
+    valor real llega en el extracto.
+  - **La TRM** se trae con el botón; no se descarga sola cada día.
+  - **Fijos.** Cambiar un fijo no cambia las veces ya confirmadas, porque esas son movimientos normales que se corrigen
+    en Movimientos.
+  - **Tarjetas en «Tu camino».** Entran las que tienen un pago planeado, un plan o un extracto (y, en otra moneda,
+    una tasa). Las demás dejan la fecha sin deudas «Pendiente» y dicen qué falta.
+  - **Planes contra lo real.** Los planes no avisan cuando lo pagado se aparta del plan: eso llega con las alertas de
+    la fase 5.
+  - **Calendario.** Muestra hasta 93 días por pedido; la proyección a 1, 3, 6, 12, 24 o 36 meses es de la fase 4.
 - El deslizador «¿Qué pasa si pagas más?» llega en la fase 4.
 - Importar un respaldo crea los créditos con ids nuevos y reconoce uno que ya existe por su id o por su nombre en la
   misma cuenta. Si se importan dos respaldos de fechas distintas en una cuenta nueva de HabitFer y entre uno y otro el
@@ -318,7 +562,8 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
 3. Antes de construir, dar nombre a las imágenes que corren (`docker tag <imagen> habitfer-api:<commit>`, igual la
    web), para volver atrás sin reconstruir.
 4. Diff en seco del esquema contra producción: solo `ADD COLUMN`, `CREATE TABLE`, `CREATE INDEX` y
-   `ADD FOREIGN KEY`, sin `DROP`. Compararlo con el diff local.
+   `ADD FOREIGN KEY`, sin `DROP`. Compararlo con el diff local. La fase 3 trae además un `MODIFY` que solo agrega dos
+   valores al final del enum de `FinanceAudit` (ver [`ferfinance-esquema-fase3.md`](ferfinance-esquema-fase3.md)).
 5. Conteos y huellas de las tablas de FerFinance, y respaldo de la base justo antes de arrancar la API nueva.
 6. Desplegar (la API aplica el esquema con `prisma db push`, sin `--accept-data-loss`) y verificar en producción que
    los conteos y las huellas dan igual y que los créditos de antes se ven igual.

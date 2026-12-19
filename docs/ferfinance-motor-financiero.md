@@ -24,6 +24,13 @@ La web nunca repite fórmulas: pide los cálculos a la API, y la API recalcula t
 | `extra-payment.ts` | Comparación de un abono: reducir plazo, reducir cuota o cancelar |
 | `existing-loan.ts` | Créditos en curso: cuadre de la deuda a la fecha, cuotas que faltan y avance del capital |
 | `solve.ts` | Recibe lo que la persona sabe y calcula lo que falta (`solveLoan`) |
+| `fx.ts` | Monedas: la tasa vigente en una fecha, el paso a pesos, la tasa real de una transferencia y escenarios (fase 3) |
+| `recurrence.ts` | Las fechas de lo que se repite, con el corrimiento por fin de semana (fase 3) |
+| `card-cycle.ts` | Cortes y fechas límite de una tarjeta (fase 3) |
+| `card-purchase.ts` | Las cuotas de una compra diferida, un avance o un rediferido (fase 3) |
+| `plan-projection.ts` | Planes de pago: la proyección mes a mes y «al terminar otra deuda» (fase 3) |
+| `cashflow.ts` | El flujo de caja día por día: quincenas, punto más bajo y días en rojo (fase 3) |
+| `budget.ts` | El presupuesto de un mes (fase 3) |
 | `format.ts` | Textos con formato de Colombia para los mensajes del motor |
 | `index.ts` | Lo público del motor |
 
@@ -189,6 +196,69 @@ se libera. Un abono no puede ser antes de que empiecen las condiciones vigentes.
 Responde con `status`: `OK` (con la tabla, el resumen y los supuestos), `MISSING` (dice qué dato falta, uno solo) o
 `INCONSISTENT` (los datos no cuadran y explica por qué). Nunca inventa tasas, seguros ni fechas.
 
+## Tarjetas, monedas, fijos y planes (fase 3)
+
+**Monedas (`fx.ts`).**
+
+- Una tasa es siempre «pesos por 1 dólar» o «pesos por 1 euro».
+- **La tasa vigente** en una fecha es la más reciente en ese día o antes:
+  - la de referencia sale de las escritas por la persona y de la TRM; si el mismo día están las dos, gana la escrita;
+  - la de presupuesto sale de las de presupuesto, y si no hay ninguna, de la de referencia.
+- **A pesos**: valor × tasa, redondeado a centavos, mitad hacia arriba.
+- **La tasa real de una transferencia** sale de lo que salió y lo que llegó: pesos ÷ dólares (o euros), con 4
+  decimales. Entre dólares y euros no hay pesos de por medio, así que no hay tasa.
+- **Rango**: una tasa fuera de $ 100 a $ 100.000 por unidad se rechaza (un cero de más o de menos).
+- **Escenarios** (`fxScenarios`): el mismo valor con la tasa de presupuesto, la de referencia y la de referencia ± 5 %
+  y ± 10 %. La diferencia de cada uno es frente al primero.
+- **Presupuesto contra realidad** (`budgetVsActual`): los pagos ya hechos en otra moneda, con la tasa presupuestada y
+  la real. Positivo quiere decir que costó más de lo presupuestado.
+
+**Fijos (`recurrence.ts`).**
+
+- **Repeticiones**: una vez, cada semana, cada 14 días, dos días al mes (la quincena), cada N meses o cada año.
+- **Fin de mes**: el día 31 (o el 30 de la quincena) cae el último día de los meses cortos.
+- **Fin de semana**: se puede correr al viernes antes o al lunes después.
+- **La llave de cada vez** es la fecha que le tocaba, sin correr: con ella se confirma, así un corrimiento no la cambia.
+- `timesPerMonth` dice cuánto pesa un fijo en un mes típico (la quincena 2, lo semanal unas 4,33 y la prima 1/12). El
+  presupuesto usa las fechas reales de cada mes.
+
+**Tarjetas (`card-cycle.ts` y `card-purchase.ts`).**
+
+- **Corte**: cierra el extracto. Una compra del mismo día del corte entra en ese extracto.
+- **Fecha límite**: el primer día de pago después del corte, el mismo mes o el siguiente. Si el mes es más corto, su
+  último día.
+- **Compras diferidas**: capital fijo por defecto (lo usual en Colombia: la misma parte de capital más los intereses
+  del saldo), o cuota fija.
+  - A una cuota, o sin intereses, no se cobran intereses.
+  - Sin tasa conocida se proyecta solo el capital y se avisa: nunca se inventa una tasa.
+  - **Anotada a mitad de camino**: sigue desde el capital que dice el extracto y las cuotas que faltan.
+  - **Cómo va una compra**: se dan por pagadas las cuotas con la fecha límite ya pasada (la tarjeta al día) y las que
+    se declararon pagadas.
+- **La tasa de una tarjeta** es vencida, en E.A., E.M. o N.M.V., y se guarda normalizada como en los créditos.
+
+**Planes (`plan-projection.ts`).** Mes a mes:
+
+1. Intereses sobre lo que se debe, y los cargos.
+2. Lo que pide el contrato: la cuota o el mínimo.
+3. Lo que presupuesta el plan, sumando los pasos de ese mes:
+   - «Cada mes» es el pago total del mes;
+   - un abono se suma, y en un crédito (o con pago planeado) se suma a la cuota;
+   - liquidar paga todo lo que falte.
+4. Se paga lo mayor entre el contrato y el plan, sin pasar de lo que se debe. Si el plan dice menos que el contrato,
+   se avisa.
+5. Mientras se paga justo lo del contrato, se usan los intereses y cargos de cada cuota guardada: sin plan, la
+   proyección es la tabla del crédito.
+6. Desde el primer pago de más, los intereses salen del saldo (saldo × tasa del periodo).
+
+«Al terminar otra deuda» se resuelve proyectando todas sin esas reglas. Luego se activan con las fechas en que termina
+cada una y se vuelve a proyectar, hasta que nada cambie. Si la otra deuda no termina, el plan lo dice.
+
+**Calendario (`cashflow.ts`) y presupuesto (`budget.ts`).**
+
+- **Calendario**: suma lo real y lo proyectado que la API ya separó, día por día. Agrupa por quincena y busca el punto
+  más bajo y los días en rojo, hasta 93 días por pedido.
+- **Presupuesto**: suma lo que cae en un mes, lo que entra, los gastos fijos, el ahorro y las deudas, y da lo que queda.
+
 ## Rutas de la API (con la sesión, siempre filtradas por la persona)
 
 | Ruta | Para qué |
@@ -212,6 +282,9 @@ Responde con `status`: `OK` (con la tabla, el resumen y los supuestos), `MISSING
 Las rutas del motor, las simulaciones y la vista previa de un pago admiten 300 pedidos por minuto (el resto de la
 API, 100). Son `POST`, así el service worker no las guarda.
 
+Las rutas de la fase 3 (tarjetas, tasas, fijos, planes, presupuesto y calendario) están en
+[`FERFINANCE_IMPLEMENTATION.md`](FERFINANCE_IMPLEMENTATION.md#archivos).
+
 ## Pruebas
 
 - `engine-basics.spec.ts`: tasas, cuota, plazo y capital (también una sola cuota y el máximo de 600), tasa
@@ -225,6 +298,9 @@ API, 100). Son `POST`, así el service worker no las guarda.
   azar (semilla fija) revisa que el reparto siempre sume el pago.
 - `engine-properties.spec.ts`: 500 créditos al azar con semilla fija. El saldo final es 0, la suma del capital es el
   capital inicial, las partes suman la cuota, no hay cuotas negativas ni intereses después de pagar.
+- `engine-fase3.spec.ts`: fijos (fin de mes, quincena, fines de semana, la prima), cortes y fechas límite, compras
+  diferidas (capital fijo, cuota fija, sin tasa, a mitad de camino), monedas (tasa vigente, transferencias, escenarios,
+  tasas raras), flujo de caja, presupuesto y planes (contrato, abonos, liquidar, «al terminar otra deuda» y avisos).
 - `engine-real-cases.spec.ts`: casos reales de la persona, que viven fuera del repositorio. Solo corre si existe la
   variable `FERFINANCE_REAL_CASES` con la ruta del archivo; si no, se salta. El repositorio no tiene ninguna cifra
   personal.
