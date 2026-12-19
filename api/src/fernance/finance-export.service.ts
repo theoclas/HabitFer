@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import {
+  CreditMode,
   CreditStatus,
   FinanceAccountKind,
   FinanceAccountType,
@@ -25,12 +26,21 @@ import {
   roundPesos,
 } from './fernance.utils';
 import { FernanceCategoriesService } from './fernance-categories.service';
+import {
+  importedCreditFields,
+  importedFinancial,
+  type ImportedFinancial,
+} from './finance-import-credit.utils';
 import { normalizeKeyword } from './text/money-text.parse';
 
 export const FINANCE_BACKUP_APP = 'FerFinance';
-/** 1 = fase 0 (cuentas, ingresos y créditos). 2 = fase 1 (movimientos, categorías, palabras y «lo de siempre»). */
-export const FINANCE_BACKUP_VERSION = 2;
-const ACCEPTED_VERSIONS = [1, 2];
+/**
+ * 1 = fase 0 (cuentas, ingresos y créditos). 2 = fase 1 (movimientos, categorías, palabras y «lo de siempre»).
+ * 3 = créditos con tasa: datos generales, condiciones (con su historial), seguros y cargos, y las partes de cada
+ * cuota; también las cuotas reemplazadas.
+ */
+export const FINANCE_BACKUP_VERSION = 3;
+const ACCEPTED_VERSIONS = [1, 2, 3];
 const MAX_ROWS = 50_000;
 const MAX_DATE = '2200-12-31';
 const HEX = /^#[0-9A-Fa-f]{6}$/;
@@ -65,6 +75,8 @@ const instant = (v: unknown): Date | null => {
   return Number.isNaN(d.getTime()) ? null : d;
 };
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+const num = (v: { toString(): string } | null): number | null =>
+  v === null ? null : decimalToNumber(v);
 
 export type FinanceImportReport = {
   accounts: number;
@@ -129,7 +141,11 @@ export class FinanceExportService {
         this.prisma.credit.findMany({
           where: { userId },
           orderBy: { createdAt: 'asc' },
-          include: { installments: { orderBy: { dueDate: 'asc' } } },
+          include: {
+            installments: { orderBy: [{ dueDate: 'asc' }, { seq: 'asc' }] },
+            terms: { orderBy: { version: 'asc' } },
+            charges: { orderBy: { createdAt: 'asc' } },
+          },
         }),
       ]);
     return {
@@ -203,6 +219,70 @@ export class FinanceExportService {
         installmentAmount: decimalToNumber(c.installmentAmount),
         status: c.status,
         createdAt: c.createdAt.toISOString(),
+        mode: c.mode,
+        kind: c.kind,
+        lenderType: c.lenderType,
+        ownership: c.ownership,
+        ownSharePct: num(c.ownSharePct),
+        institution: c.institution,
+        reference: c.reference,
+        description: c.description,
+        holderName: c.holderName,
+        currency: c.currency,
+        originalPrincipal: num(c.originalPrincipal),
+        disbursementDate: c.disbursementDate
+          ? toDateKey(c.disbursementDate)
+          : null,
+        originalTermPeriods: c.originalTermPeriods,
+        installmentsPaidDeclared: c.installmentsPaidDeclared,
+        minimumPayment: num(c.minimumPayment),
+        plannedPayment: num(c.plannedPayment),
+        paymentDay: c.paymentDay,
+        legacyTotalMeaning: c.legacyTotalMeaning,
+        financialSince: c.financialSince?.toISOString() ?? null,
+        terms: c.terms.map((t) => ({
+          id: t.id,
+          version: t.version,
+          effectiveFrom: toDateKey(t.effectiveFrom),
+          system: t.system,
+          periodMonths: t.periodMonths,
+          dayCount: t.dayCount,
+          hasInterest: t.hasInterest,
+          rateType: t.rateType,
+          rateInput: t.rateInput?.toString() ?? null,
+          rateKind: t.rateKind,
+          compoundingPerYear: t.compoundingPerYear,
+          rateTiming: t.rateTiming,
+          eaRate: t.eaRate?.toString() ?? null,
+          periodicRate: t.periodicRate?.toString() ?? null,
+          rateSource: t.rateSource,
+          startDate: t.startDate ? toDateKey(t.startDate) : null,
+          principal: decimalToNumber(t.principal),
+          accruedInterest: decimalToNumber(t.accruedInterest),
+          lateInterest: decimalToNumber(t.lateInterest),
+          otherAccrued: decimalToNumber(t.otherAccrued),
+          declaredDebt: num(t.declaredDebt),
+          periods: t.periods,
+          installment: num(t.installment),
+          firstDueDate: toDateKey(t.firstDueDate),
+          customPlan: t.customPlan ?? null,
+          manualRows: t.manualRows ?? null,
+          note: t.note,
+          createdAt: t.createdAt.toISOString(),
+          supersededAt: t.supersededAt?.toISOString() ?? null,
+        })),
+        charges: c.charges.map((ch) => ({
+          name: ch.name,
+          type: ch.type,
+          calc: ch.calc,
+          value: ch.value.toString(),
+          frequency: ch.frequency,
+          startDate: ch.startDate ? toDateKey(ch.startDate) : null,
+          endDate: ch.endDate ? toDateKey(ch.endDate) : null,
+          included: ch.includedInInstallment,
+          accrued: num(ch.accruedAtBalance),
+          archivedAt: ch.archivedAt?.toISOString() ?? null,
+        })),
         installments: c.installments.map((i) => ({
           dueDate: toDateKey(i.dueDate),
           amount: decimalToNumber(i.amount),
@@ -212,6 +292,17 @@ export class FinanceExportService {
           paidAmount:
             i.paidAmount === null ? null : decimalToNumber(i.paidAmount),
           paidAccountId: i.paidAccountId,
+          seq: i.seq,
+          termsId: i.termsId,
+          principalPart: num(i.principalPart),
+          interestPart: num(i.interestPart),
+          insurancePart: num(i.insurancePart),
+          feesPart: num(i.feesPart),
+          lateInterestPart: num(i.lateInterestPart),
+          openingBalance: num(i.openingBalance),
+          closingBalance: num(i.closingBalance),
+          supersededAt: i.supersededAt?.toISOString() ?? null,
+          supersededReason: i.supersededReason,
         })),
       })),
     };
@@ -260,8 +351,12 @@ export class FinanceExportService {
       });
     }
     for (const c of data.credits) {
-      const n = c.installments.length;
-      c.installments.forEach((i, k) => {
+      // Las cuotas reemplazadas por condiciones nuevas no se pagan: no salen en el CSV ni cuentan al numerar.
+      const visible = c.installments.filter(
+        (i) => i.status !== InstallmentStatus.SKIPPED,
+      );
+      const n = visible.length;
+      visible.forEach((i, k) => {
         const label = `Cuota ${k + 1} de ${n}`;
         if (i.status === InstallmentStatus.PAID) {
           const date = i.paidDate ?? i.dueDate;
@@ -780,6 +875,10 @@ export class FinanceExportService {
         (typeof r.id === 'string' ? creditById.get(r.id) : undefined) ??
         creditByName.get(`${accountId}|${normTitle(name)}`);
       if (found) {
+        // A uno con tabla (o desde un respaldo con tabla) no se le suman cuotas sueltas: duplicaría las de las
+        // condiciones nuevas.
+        if (found.mode === CreditMode.FINANCIAL || r.mode === 'FINANCIAL')
+          continue;
         const have = new Set(
           found.installments.map(
             (i) =>
@@ -796,6 +895,19 @@ export class FinanceExportService {
             })
           ).count;
         }
+        continue;
+      }
+      const financial = importedFinancial(r, accountMap);
+      if (financial) {
+        await this.createImportedFinancial(
+          userId,
+          accountId,
+          name,
+          r,
+          financial,
+        );
+        report.credits++;
+        report.installments += financial.installments.length;
         continue;
       }
       const total = installments.reduce((s, i) => s + i.amount, 0);
@@ -818,12 +930,70 @@ export class FinanceExportService {
             money(r.installmentAmount) ?? roundPesos(installments[0].amount),
           status,
           datesCheckedAt: new Date(),
+          ...importedCreditFields(r),
           installments: { create: installments },
         },
       });
       report.credits++;
       report.installments += installments.length;
     }
+  }
+
+  /** Un crédito con tabla desde un respaldo v3: condiciones (con su historial), cargos y cuotas, todo de una vez. */
+  private async createImportedFinancial(
+    userId: string,
+    accountId: string,
+    name: string,
+    r: Record<string, unknown>,
+    f: ImportedFinancial,
+  ) {
+    const visible = f.installments.filter(
+      (i) => i.status !== InstallmentStatus.SKIPPED,
+    );
+    const total = visible.reduce((s, i) => s + Number(i.amount), 0);
+    const pending = visible.some((i) => i.status === InstallmentStatus.PENDING);
+    const status =
+      r.status === CreditStatus.CANCELLED
+        ? CreditStatus.CANCELLED
+        : pending
+          ? CreditStatus.ACTIVE
+          : CreditStatus.PAID_OFF;
+    await this.prisma.$transaction(async (tx) => {
+      const credit = await tx.credit.create({
+        data: {
+          userId,
+          accountId,
+          name,
+          totalAmount: Math.round(total * 100) / 100,
+          installmentAmount:
+            money(r.installmentAmount) ?? Number(visible[0]?.amount ?? 1),
+          status,
+          datesCheckedAt: new Date(),
+          ...importedCreditFields(r),
+          mode: CreditMode.FINANCIAL,
+          financialSince: instant(r.financialSince) ?? new Date(),
+        },
+      });
+      const termsIds = new Map<string, string>();
+      for (const t of f.terms) {
+        const { backupId, ...data } = t;
+        const created = await tx.creditTerms.create({
+          data: { ...data, creditId: credit.id },
+        });
+        if (backupId) termsIds.set(backupId, created.id);
+      }
+      if (f.charges.length)
+        await tx.creditCharge.createMany({
+          data: f.charges.map((c) => ({ ...c, creditId: credit.id })),
+        });
+      await tx.creditInstallment.createMany({
+        data: f.installments.map(({ backupTermsId, ...i }) => ({
+          ...i,
+          creditId: credit.id,
+          termsId: backupTermsId ? (termsIds.get(backupTermsId) ?? null) : null,
+        })),
+      });
+    });
   }
 
   private installmentsFrom(value: unknown, accountMap: Map<string, string>) {
@@ -833,6 +1003,8 @@ export class FinanceExportService {
         const due = validDateKey(i.dueDate, MAX_DATE);
         const amount = money(i.amount);
         if (!due || amount === null) return [];
+        // Una cuota reemplazada ya no se paga: no vuelve como pendiente.
+        if (i.status === InstallmentStatus.SKIPPED) return [];
         const paid = i.status === InstallmentStatus.PAID;
         const paidKey = paid ? validDateKey(i.paidDate, MAX_DATE) : null;
         const paidAccountId =

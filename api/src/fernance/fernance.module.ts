@@ -3,6 +3,7 @@ import {
   FernanceAccountsController,
   FernanceCategoriesController,
   FernanceCreditsController,
+  FernanceEngineController,
   FernanceExportController,
   FernanceIncomesController,
   FernanceInstallmentsController,
@@ -13,6 +14,7 @@ import {
 } from './fernance.controller';
 import { FernanceAccountsService } from './fernance-accounts.service';
 import { FernanceCategoriesService } from './fernance-categories.service';
+import { FernanceCreditFinanceService } from './fernance-credit-finance.service';
 import { FernanceCreditsService } from './fernance-credits.service';
 import { FernanceIncomesService } from './fernance-incomes.service';
 import { FernanceLedgerService } from './fernance-ledger.service';
@@ -27,6 +29,7 @@ import { FinanceExportService } from './finance-export.service';
     FernanceAccountsController,
     FernanceIncomesController,
     FernanceCreditsController,
+    FernanceEngineController,
     FernanceInstallmentsController,
     FernanceSummaryController,
     FernanceTransactionsController,
@@ -41,6 +44,7 @@ import { FinanceExportService } from './finance-export.service';
     FernanceCategoriesService,
     FernanceIncomesService,
     FernanceCreditsService,
+    FernanceCreditFinanceService,
     FernanceTransactionsService,
     FernanceQuickService,
     FernanceSummaryService,

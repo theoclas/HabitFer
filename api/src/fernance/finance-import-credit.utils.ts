@@ -1,0 +1,321 @@
+import {
+  CreditAmortizationSystem,
+  CreditChargeCalc,
+  CreditChargeFrequency,
+  CreditChargeType,
+  CreditDayCount,
+  CreditKind,
+  CreditLegacyTotalMeaning,
+  CreditLenderType,
+  CreditOwnership,
+  CreditRateKind,
+  CreditRateSource,
+  CreditRateTiming,
+  CreditRateType,
+  InstallmentStatus,
+  InstallmentSupersededReason,
+  Prisma,
+} from '@prisma/client';
+import { parseDateKey } from '../common/date.utils';
+import { cleanText, validDateKey } from '../export/export.utils';
+import { looksLikeCardNumber } from './dto/validators';
+import { MAX_AMOUNT } from './fernance.utils';
+
+/**
+ * Lectura de los créditos de un respaldo v3: los datos generales y, para los que tienen tabla, sus condiciones,
+ * cargos y cuotas. Todo se revisa campo por campo; lo que no sirve se descarta (y si las condiciones no sirven, el
+ * crédito entra como uno sencillo con sus cuotas). Nunca guarda un número de tarjeta.
+ */
+
+type Obj = Record<string, unknown>;
+const MAX_DATE = '2200-12-31';
+const MAX_PERIODS = 600;
+
+const isObj = (v: unknown): v is Obj =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+const pick = <T extends string>(v: unknown, options: Record<string, T>) =>
+  typeof v === 'string' && (Object.values(options) as string[]).includes(v)
+    ? (v as T)
+    : null;
+const pickNum = (v: unknown, options: readonly number[]) =>
+  typeof v === 'number' && options.includes(v) ? v : null;
+const int = (v: unknown, min: number, max: number) =>
+  typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max
+    ? v
+    : null;
+const nonNeg = (v: unknown): number | null =>
+  typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= MAX_AMOUNT
+    ? Math.round(v * 100) / 100
+    : null;
+const positive = (v: unknown) => {
+  const n = nonNeg(v);
+  return n !== null && n >= 0.01 ? n : null;
+};
+const decText = (v: unknown, re: RegExp): string | null => {
+  const s =
+    typeof v === 'number' && Number.isFinite(v)
+      ? String(v)
+      : typeof v === 'string'
+        ? v.trim()
+        : null;
+  return s && re.test(s) ? s : null;
+};
+const MONEY_TEXT = /^\d{1,12}(\.\d{1,2})?$/;
+const RATE_INPUT = /^\d{1,6}(\.\d{1,6})?$/;
+const RATE_FRACTION = /^-?\d{1,4}(\.\d{1,16})?$/;
+const CHARGE_VALUE = /^\d{1,10}(\.\d{1,6})?$/;
+const dateKey = (v: unknown) => validDateKey(v, MAX_DATE);
+const dateOrNull = (v: unknown) => {
+  const k = dateKey(v);
+  return k ? parseDateKey(k) : null;
+};
+const instant = (v: unknown): Date | null => {
+  if (typeof v !== 'string') return null;
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+const moneyText = (v: unknown): string | null => {
+  const s = decText(v, MONEY_TEXT);
+  return s === null ? null : Number(s).toFixed(2);
+};
+
+/** Los datos generales de un crédito (también de los sencillos). */
+export function importedCreditFields(r: Obj) {
+  const reference = cleanText(r.reference, 40);
+  const ownership = pick(r.ownership, CreditOwnership) ?? CreditOwnership.OWN;
+  const share =
+    typeof r.ownSharePct === 'number' &&
+    r.ownSharePct >= 0.01 &&
+    r.ownSharePct <= 100
+      ? Math.round(r.ownSharePct * 100) / 100
+      : null;
+  return {
+    kind: pick(r.kind, CreditKind),
+    lenderType: pick(r.lenderType, CreditLenderType),
+    ownership,
+    ownSharePct: ownership === CreditOwnership.SHARED ? share : null,
+    institution: cleanText(r.institution, 80),
+    reference: reference && !looksLikeCardNumber(reference) ? reference : null,
+    description: cleanText(r.description, 300),
+    holderName: cleanText(r.holderName, 120),
+    currency:
+      typeof r.currency === 'string' && /^[A-Z]{3}$/.test(r.currency)
+        ? r.currency
+        : 'COP',
+    originalPrincipal: positive(r.originalPrincipal),
+    disbursementDate: dateOrNull(r.disbursementDate),
+    originalTermPeriods: int(r.originalTermPeriods, 1, MAX_PERIODS),
+    installmentsPaidDeclared: int(r.installmentsPaidDeclared, 0, MAX_PERIODS),
+    minimumPayment: positive(r.minimumPayment),
+    plannedPayment: positive(r.plannedPayment),
+    paymentDay: int(r.paymentDay, 1, 31),
+    legacyTotalMeaning: pick(r.legacyTotalMeaning, CreditLegacyTotalMeaning),
+  };
+}
+
+function customPlanFrom(v: unknown) {
+  if (!isObj(v)) return null;
+  const payments = (Array.isArray(v.payments) ? v.payments : [])
+    .filter(isObj)
+    .flatMap((p) => {
+      const d = dateKey(p.dueDate);
+      const a = moneyText(p.amount);
+      return d && a !== null ? [{ dueDate: d, amount: a }] : [];
+    })
+    .slice(0, MAX_PERIODS);
+  const def = moneyText(v.default);
+  if (!payments.length && def === null) return null;
+  return { payments, default: def };
+}
+
+function manualRowsFrom(v: unknown) {
+  if (!Array.isArray(v)) return null;
+  const rows = v
+    .filter(isObj)
+    .flatMap((r) => {
+      const d = dateKey(r.dueDate);
+      const a = moneyText(r.amount);
+      if (!d || a === null) return [];
+      return [
+        {
+          dueDate: d,
+          amount: a,
+          principal: moneyText(r.principal),
+          interest: moneyText(r.interest),
+          insurance: moneyText(r.insurance),
+          fees: moneyText(r.fees),
+        },
+      ];
+    })
+    .slice(0, MAX_PERIODS);
+  return rows.length ? rows : null;
+}
+
+type TermsImport = Omit<Prisma.CreditTermsUncheckedCreateInput, 'creditId'> & {
+  backupId: string | null;
+};
+
+function termsFrom(t: Obj): TermsImport | null {
+  const version = int(t.version, 1, 10_000);
+  const effective = dateOrNull(t.effectiveFrom);
+  const system = pick(t.system, CreditAmortizationSystem);
+  const principal = positive(t.principal);
+  const firstDue = dateOrNull(t.firstDueDate);
+  if (!version || !effective || !system || principal === null || !firstDue)
+    return null;
+  const rateInput = decText(t.rateInput, RATE_INPUT);
+  const rateKind = pick(t.rateKind, CreditRateKind);
+  const customPlan = customPlanFrom(t.customPlan);
+  const manualRows = manualRowsFrom(t.manualRows);
+  if (system === CreditAmortizationSystem.CUSTOM && !customPlan) return null;
+  if (system === CreditAmortizationSystem.MANUAL && !manualRows) return null;
+  const hasRate = rateInput !== null && rateKind !== null;
+  return {
+    backupId: typeof t.id === 'string' ? t.id : null,
+    version,
+    effectiveFrom: effective,
+    system,
+    periodMonths: pickNum(t.periodMonths, [1, 2, 3, 6, 12]) ?? 1,
+    dayCount:
+      pick(t.dayCount, CreditDayCount) ?? CreditDayCount.MONTHLY_UNIFORM,
+    hasInterest: typeof t.hasInterest === 'boolean' ? t.hasInterest : hasRate,
+    rateType: pick(t.rateType, CreditRateType) ?? CreditRateType.FIXED,
+    rateInput: hasRate ? rateInput : null,
+    rateKind: hasRate ? rateKind : null,
+    compoundingPerYear:
+      hasRate && rateKind === CreditRateKind.NOMINAL
+        ? (pickNum(t.compoundingPerYear, [12, 6, 4, 2, 1]) ?? 12)
+        : null,
+    rateTiming: hasRate
+      ? (pick(t.rateTiming, CreditRateTiming) ?? CreditRateTiming.VENCIDA)
+      : null,
+    eaRate: decText(t.eaRate, RATE_FRACTION),
+    periodicRate: decText(t.periodicRate, RATE_FRACTION),
+    rateSource: pick(t.rateSource, CreditRateSource) ?? CreditRateSource.NONE,
+    startDate: dateOrNull(t.startDate),
+    principal,
+    accruedInterest: nonNeg(t.accruedInterest) ?? 0,
+    lateInterest: nonNeg(t.lateInterest) ?? 0,
+    otherAccrued: nonNeg(t.otherAccrued) ?? 0,
+    declaredDebt: nonNeg(t.declaredDebt),
+    periods: int(t.periods, 1, MAX_PERIODS),
+    installment: positive(t.installment),
+    firstDueDate: firstDue,
+    customPlan: customPlan ?? Prisma.JsonNull,
+    manualRows: manualRows ?? Prisma.JsonNull,
+    note: cleanText(t.note, 300),
+    supersededAt: instant(t.supersededAt),
+  };
+}
+
+function chargeFrom(
+  c: Obj,
+): Omit<Prisma.CreditChargeCreateManyInput, 'creditId'> | null {
+  const name = cleanText(c.name, 80);
+  const value = decText(c.value, CHARGE_VALUE);
+  if (!name || value === null) return null;
+  return {
+    name,
+    type: pick(c.type, CreditChargeType) ?? CreditChargeType.OTHER,
+    calc: pick(c.calc, CreditChargeCalc) ?? CreditChargeCalc.FIXED,
+    value,
+    frequency:
+      pick(c.frequency, CreditChargeFrequency) ??
+      CreditChargeFrequency.EVERY_PERIOD,
+    startDate: dateOrNull(c.startDate),
+    endDate: dateOrNull(c.endDate),
+    includedInInstallment: typeof c.included === 'boolean' ? c.included : true,
+    accruedAtBalance: nonNeg(c.accrued),
+    archivedAt: instant(c.archivedAt),
+  };
+}
+
+type InstallmentImport = Omit<
+  Prisma.CreditInstallmentCreateManyInput,
+  'creditId' | 'termsId'
+> & { backupTermsId: string | null };
+
+function installmentFrom(
+  i: Obj,
+  accountMap: Map<string, string>,
+): InstallmentImport | null {
+  const due = dateOrNull(i.dueDate);
+  const amount = positive(i.amount);
+  if (!due || amount === null) return null;
+  const status = pick(i.status, InstallmentStatus) ?? InstallmentStatus.PENDING;
+  const paid = status === InstallmentStatus.PAID;
+  const skipped = status === InstallmentStatus.SKIPPED;
+  const paidKey = paid ? dateKey(i.paidDate) : null;
+  return {
+    backupTermsId: typeof i.termsId === 'string' ? i.termsId : null,
+    dueDate: due,
+    amount,
+    status,
+    paidAt: paid
+      ? (instant(i.paidAt) ?? (paidKey ? parseDateKey(paidKey) : new Date()))
+      : null,
+    paidDate: paidKey ? parseDateKey(paidKey) : null,
+    paidAmount: paid ? positive(i.paidAmount) : null,
+    paidAccountId:
+      paid && typeof i.paidAccountId === 'string'
+        ? (accountMap.get(i.paidAccountId) ?? null)
+        : null,
+    seq: int(i.seq, 1, MAX_PERIODS),
+    principalPart: nonNeg(i.principalPart),
+    interestPart: nonNeg(i.interestPart),
+    insurancePart: nonNeg(i.insurancePart),
+    feesPart: nonNeg(i.feesPart),
+    lateInterestPart: nonNeg(i.lateInterestPart),
+    openingBalance: nonNeg(i.openingBalance),
+    closingBalance: nonNeg(i.closingBalance),
+    supersededAt: skipped ? (instant(i.supersededAt) ?? new Date()) : null,
+    supersededReason: skipped
+      ? (pick(i.supersededReason, InstallmentSupersededReason) ??
+        InstallmentSupersededReason.REPLACED_BY_TERMS)
+      : null,
+  };
+}
+
+export interface ImportedFinancial {
+  terms: TermsImport[];
+  charges: Omit<Prisma.CreditChargeCreateManyInput, 'creditId'>[];
+  installments: InstallmentImport[];
+}
+
+/** Lo financiero de un crédito del respaldo, o null si no tiene (o si sus condiciones no sirven). */
+export function importedFinancial(
+  r: Obj,
+  accountMap: Map<string, string>,
+): ImportedFinancial | null {
+  if (r.mode !== 'FINANCIAL' || !Array.isArray(r.terms)) return null;
+  const seen = new Set<number>();
+  const terms = r.terms
+    .filter(isObj)
+    .map(termsFrom)
+    .filter((t): t is TermsImport => {
+      if (!t || seen.has(t.version)) return false;
+      seen.add(t.version);
+      return true;
+    })
+    .sort((a, b) => a.version - b.version);
+  if (!terms.length) return null;
+  // Solo la última queda vigente.
+  const now = new Date();
+  terms.forEach((t, k) => {
+    if (k < terms.length - 1 && !t.supersededAt) t.supersededAt = now;
+  });
+  terms[terms.length - 1].supersededAt = null;
+  const installments = (Array.isArray(r.installments) ? r.installments : [])
+    .filter(isObj)
+    .map((i) => installmentFrom(i, accountMap))
+    .filter((i): i is InstallmentImport => i !== null)
+    .slice(0, 5_000);
+  if (!installments.some((i) => i.status !== InstallmentStatus.SKIPPED))
+    return null;
+  const charges = (Array.isArray(r.charges) ? r.charges : [])
+    .filter(isObj)
+    .map(chargeFrom)
+    .filter((c): c is NonNullable<typeof c> => c !== null)
+    .slice(0, 50);
+  return { terms, charges, installments };
+}

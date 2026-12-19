@@ -10,6 +10,7 @@ import {
   Min,
 } from 'class-validator';
 import { MAX_INSTALLMENTS } from '../fernance.utils';
+import { GeneralInfoDto } from './credit-finance.dto';
 import { IsDateKey, IsMoney } from './validators';
 
 const ACCOUNT_MSG = { message: 'Elige una cuenta.' };
@@ -40,7 +41,8 @@ export class CreateCreditDto {
   firstDueDate!: string;
 }
 
-export class UpdateCreditDto {
+/** Nombre, cuenta, estado y cuota, y los datos generales (tipo, entidad, número de la obligación…). */
+export class UpdateCreditDto extends GeneralInfoDto {
   @IsOptional()
   @IsString(NAME_MSG)
   @Matches(/\S/, NAME_MSG)

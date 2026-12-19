@@ -1,0 +1,806 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  CreditMode,
+  CreditStatus,
+  FinanceAccountKind,
+  InstallmentStatus,
+  InstallmentSupersededReason,
+  Prisma,
+  type CreditCharge,
+  type CreditTerms,
+} from '@prisma/client';
+import { localTodayKey, parseDateKey, toDateKey } from '../common/date.utils';
+import { PrismaService } from '../prisma/prisma.service';
+import type {
+  CompleteFinancialDto,
+  CreateFinancialCreditDto,
+  EngineRatesDto,
+  EngineScheduleDto,
+  LoanTermsDto,
+  SimulateExtraDto,
+} from './dto/credit-finance.dto';
+import {
+  buildSchedule,
+  compareExtraPayment,
+  dec,
+  fmtMoney,
+  info,
+  moneyStr,
+  normalizeRate,
+  plural,
+  rateOut,
+  warning,
+  type EngineMessage,
+  type LoanSpec,
+  type ScheduleResult,
+  type SolveResult,
+} from './engine';
+import {
+  chargesFromDto,
+  debtCheck,
+  draftTotals,
+  effectiveFrom,
+  installmentDrafts,
+  pastRowsNotice,
+  runEngine,
+  solveTerms,
+  termsDataFrom,
+  termsToSpec,
+  typicalAmount,
+  type ChargeData,
+  type InstallmentDraft,
+  type TermsData,
+} from './fernance-credit-finance.utils';
+import { buildCreditsOverview } from './fernance-credit-overview.utils';
+import {
+  CREDIT_INCLUDE,
+  FernanceCreditsService,
+  generalInfoData,
+  serializeCharge,
+  serializeCredit,
+  serializeInstallment,
+  serializeTerms,
+} from './fernance-credits.service';
+import { FernanceAccountsService } from './fernance-accounts.service';
+import { FernanceLedgerService } from './fernance-ledger.service';
+import { decimalToNumber, roundMoney } from './fernance.utils';
+
+type CreditRow = Prisma.CreditGetPayload<{ include: typeof CREDIT_INCLUDE }>;
+
+const NOT_FINANCIAL =
+  'Este crédito todavía no tiene tasa ni tabla: completa su información financiera.';
+const VERSION_CHANGED =
+  'Las condiciones de este crédito cambiaron mientras tanto (quizá en otra pestaña). Vuelve a abrirlo para ver lo último.';
+
+/** Filas de muestra para la vista previa mientras se escribe: las tres primeras y la última. */
+function previewRows(schedule: ScheduleResult) {
+  const rows = schedule.rows;
+  return rows.length <= 4 ? rows : [...rows.slice(0, 3), rows[rows.length - 1]];
+}
+
+function termsDataFromRow(t: CreditTerms): TermsData {
+  const money = (v: Prisma.Decimal | null) =>
+    v === null ? null : moneyStr(v.toString());
+  return {
+    system: t.system,
+    periodMonths: t.periodMonths,
+    dayCount: t.dayCount,
+    hasInterest: t.hasInterest,
+    rateType: t.rateType,
+    rateInput: t.rateInput === null ? null : t.rateInput.toString(),
+    rateKind: t.rateKind,
+    compoundingPerYear: t.compoundingPerYear,
+    rateTiming: t.rateTiming,
+    eaRate: t.eaRate === null ? null : t.eaRate.toString(),
+    periodicRate: t.periodicRate === null ? null : t.periodicRate.toString(),
+    rateSource: t.rateSource,
+    startDate: t.startDate ? toDateKey(t.startDate) : null,
+    principal: moneyStr(t.principal.toString()),
+    accruedInterest: moneyStr(t.accruedInterest.toString()),
+    lateInterest: moneyStr(t.lateInterest.toString()),
+    otherAccrued: moneyStr(t.otherAccrued.toString()),
+    declaredDebt: money(t.declaredDebt),
+    periods: t.periods,
+    installment: money(t.installment),
+    firstDueDate: toDateKey(t.firstDueDate),
+    customPlan: (t.customPlan ?? null) as TermsData['customPlan'],
+    manualRows: (t.manualRows ?? null) as TermsData['manualRows'],
+    note: t.note,
+  };
+}
+
+function chargeDataFromRow(c: CreditCharge): ChargeData {
+  return {
+    name: c.name,
+    type: c.type,
+    calc: c.calc,
+    value: c.value.toString(),
+    frequency: c.frequency,
+    startDate: c.startDate ? toDateKey(c.startDate) : null,
+    endDate: c.endDate ? toDateKey(c.endDate) : null,
+    included: c.includedInInstallment,
+    accrued:
+      c.accruedAtBalance === null
+        ? null
+        : moneyStr(c.accruedAtBalance.toString()),
+  };
+}
+
+function termsCreateData(
+  creditId: string,
+  version: number,
+  t: TermsData,
+): Prisma.CreditTermsUncheckedCreateInput {
+  return {
+    creditId,
+    version,
+    effectiveFrom: parseDateKey(effectiveFrom(t)),
+    system: t.system,
+    periodMonths: t.periodMonths,
+    dayCount: t.dayCount,
+    hasInterest: t.hasInterest,
+    rateType: t.rateType,
+    rateInput: t.rateInput,
+    rateKind: t.rateKind,
+    compoundingPerYear: t.compoundingPerYear,
+    rateTiming: t.rateTiming,
+    eaRate: t.eaRate,
+    periodicRate: t.periodicRate,
+    rateSource: t.rateSource,
+    startDate: t.startDate ? parseDateKey(t.startDate) : null,
+    principal: t.principal,
+    accruedInterest: t.accruedInterest,
+    lateInterest: t.lateInterest,
+    otherAccrued: t.otherAccrued,
+    declaredDebt: t.declaredDebt,
+    periods: t.periods,
+    installment: t.installment,
+    firstDueDate: parseDateKey(t.firstDueDate),
+    customPlan: t.customPlan ?? Prisma.JsonNull,
+    manualRows: t.manualRows ?? Prisma.JsonNull,
+    note: t.note,
+  };
+}
+
+function chargeCreateData(
+  creditId: string,
+  c: ChargeData,
+): Prisma.CreditChargeCreateManyInput {
+  return {
+    creditId,
+    name: c.name,
+    type: c.type,
+    calc: c.calc,
+    value: c.value,
+    frequency: c.frequency,
+    startDate: c.startDate ? parseDateKey(c.startDate) : null,
+    endDate: c.endDate ? parseDateKey(c.endDate) : null,
+    includedInInstallment: c.included,
+    accruedAtBalance: c.accrued,
+  };
+}
+
+function installmentCreateData(
+  creditId: string,
+  termsId: string,
+  d: InstallmentDraft,
+): Prisma.CreditInstallmentCreateManyInput {
+  return {
+    creditId,
+    termsId,
+    seq: d.seq,
+    dueDate: parseDateKey(d.dueDate),
+    amount: d.amount,
+    status: InstallmentStatus.PENDING,
+    principalPart: d.principalPart,
+    interestPart: d.interestPart,
+    insurancePart: d.insurancePart,
+    feesPart: d.feesPart,
+    lateInterestPart: d.lateInterestPart,
+    openingBalance: d.openingBalance,
+    closingBalance: d.closingBalance,
+  };
+}
+
+const numOrNull = (v: { toString(): string } | null | undefined) =>
+  v === null || v === undefined ? null : decimalToNumber(v);
+
+/** Lo que el motor resolvió, sin los datos internos y con la tabla recortada (la vista previa no la necesita toda). */
+function publicResult(result: SolveResult, full: boolean) {
+  const { spec: _spec, schedule, ...rest } = result;
+  void _spec;
+  return {
+    ...rest,
+    schedule: schedule
+      ? {
+          summary: schedule.summary,
+          rate: schedule.rate,
+          periodicRate: schedule.periodicRate,
+          rows: full ? schedule.rows : previewRows(schedule),
+          rowsTotal: schedule.rows.length,
+        }
+      : null,
+  };
+}
+
+/**
+ * Créditos con tasa, intereses y tabla de amortización: crear, completar la información de uno de antes, cambiar
+ * condiciones, ver la tabla, simular abonos y el resumen «Tu camino hacia una vida sin deudas». Todo se calcula con
+ * el motor (decimal.js) en el servidor: la web nunca repite fórmulas. Nada de esto crea movimientos ni toca pagos
+ * ya hechos.
+ */
+@Injectable()
+export class FernanceCreditFinanceService {
+  constructor(
+    private prisma: PrismaService,
+    private credits: FernanceCreditsService,
+    private accounts: FernanceAccountsService,
+    private ledger: FernanceLedgerService,
+  ) {}
+
+  // ——— Motor sin guardar ———
+
+  /** Equivalencias de una tasa (E.A., E.M., nominal, diaria). */
+  rates(dto: EngineRatesDto) {
+    return runEngine(() => {
+      const rate = normalizeRate({
+        percent: dto.percent,
+        kind: dto.kind,
+        compoundingPerYear: dto.compoundingPerYear ?? null,
+        timing: dto.timing ?? null,
+      });
+      const out = rateOut(rate, dto.periodMonths ?? 1);
+      const messages: EngineMessage[] = [];
+      if (rate.ea.gt(1))
+        messages.push(
+          warning(
+            'HIGH_RATE',
+            `Esa tasa equivale a ${out.labels.ea}: es muy alta. Compárala con la tasa de usura vigente que publica la Superintendencia Financiera.`,
+            'rate',
+          ),
+        );
+      return { ...out, messages };
+    });
+  }
+
+  /** Lo que sabes → lo que falta (cuota, plazo, capital o tasa implícita), con supuestos y avisos. */
+  solve(dto: LoanTermsDto) {
+    const result = solveTerms(dto);
+    return { ...publicResult(result, false), ...this.notices(result, dto) };
+  }
+
+  /** La tabla completa sin guardar (también con abonos para ver qué pasaría). */
+  schedule(dto: EngineScheduleDto) {
+    const result = solveTerms(dto);
+    if (result.status !== 'OK' || !result.spec || !dto.extraPayments?.length)
+      return { ...publicResult(result, true), ...this.notices(result, dto) };
+    const spec: LoanSpec = { ...result.spec, extraPayments: dto.extraPayments };
+    const schedule = runEngine(() => buildSchedule(spec));
+    return {
+      ...publicResult({ ...result, schedule }, true),
+      messages: [...result.messages, ...schedule.messages],
+      ...this.notices({ ...result, schedule }, dto),
+    };
+  }
+
+  /** Avisos que dependen de hoy o de la deuda que escribiste (el motor no sabe qué día es). */
+  private notices(result: SolveResult, dto: LoanTermsDto) {
+    const today = localTodayKey();
+    const notices: EngineMessage[] = [];
+    let pastInstallments = 0;
+    if (result.schedule) {
+      const past = pastRowsNotice(result.schedule, today);
+      pastInstallments = past.count;
+      if (past.message) notices.push(past.message);
+    }
+    let debt: ReturnType<typeof debtCheck> | null = null;
+    if (result.status === 'OK' && dto.declaredDebt !== undefined) {
+      debt = debtCheck(termsDataFrom(result, dto), chargesFromDto(dto.charges));
+      if (debt.message) notices.push(debt.message);
+    }
+    return { notices, pastInstallments, debt };
+  }
+
+  // ——— Créditos guardados ———
+
+  private async load(userId: string, id: string): Promise<CreditRow> {
+    const credit = await this.prisma.credit.findFirst({
+      where: { id, userId },
+      include: CREDIT_INCLUDE,
+    });
+    if (!credit) throw new NotFoundException('No encontré ese crédito.');
+    return credit;
+  }
+
+  /** Resuelve, guarda en limpio (tasa redondeada) y vuelve a armar la tabla con lo que se va a guardar. */
+  private plan(dto: LoanTermsDto, original: number | null, todayKey: string) {
+    const result = solveTerms(dto, original);
+    const data = termsDataFrom(result, dto);
+    const charges = chargesFromDto(dto.charges);
+    const spec = termsToSpec(
+      data,
+      charges,
+      original === null ? null : moneyStr(original),
+    );
+    const schedule = runEngine(() => buildSchedule(spec));
+    const drafts = installmentDrafts(schedule, todayKey);
+    if (!drafts.length)
+      throw new BadRequestException(
+        'Todas las cuotas de esa tabla ya pasaron. Si el crédito sigue activo, escribe el saldo de hoy y la fecha de la próxima cuota.',
+      );
+    return { result, data, charges, schedule, drafts };
+  }
+
+  /** Crear un crédito con tasa y tabla. Guarda el crédito, sus condiciones, sus cargos y sus cuotas de una vez. */
+  async createFinancial(userId: string, dto: CreateFinancialCreditDto) {
+    await this.accounts.assertActiveAccount(userId, dto.accountId);
+    const today = localTodayKey();
+    const original =
+      dto.terms.originalPrincipal ?? dto.originalPrincipal ?? null;
+    const { data, charges, schedule, drafts } = this.plan(
+      dto.terms,
+      original,
+      today,
+    );
+    const past = pastRowsNotice(schedule, today);
+    const now = new Date();
+    const id = await this.prisma.$transaction(async (tx) => {
+      const credit = await tx.credit.create({
+        data: {
+          userId,
+          accountId: dto.accountId,
+          name: dto.name.trim(),
+          totalAmount: 0,
+          installmentAmount: typicalAmount(drafts, schedule),
+          status: CreditStatus.ACTIVE,
+          datesCheckedAt: now,
+          mode: CreditMode.FINANCIAL,
+          financialSince: now,
+          ...generalInfoData(dto),
+          originalPrincipal:
+            original === null ? undefined : roundMoney(original),
+          installmentsPaidDeclared:
+            dto.installmentsPaidDeclared ?? (past.count || undefined),
+        },
+      });
+      const terms = await tx.creditTerms.create({
+        data: termsCreateData(credit.id, 1, data),
+      });
+      if (charges.length)
+        await tx.creditCharge.createMany({
+          data: charges.map((c) => chargeCreateData(credit.id, c)),
+        });
+      await tx.creditInstallment.createMany({
+        data: drafts.map((d) => installmentCreateData(credit.id, terms.id, d)),
+      });
+      await this.credits.refresh(tx, credit.id);
+      return credit.id;
+    });
+    return this.credits.getOne(userId, id);
+  }
+
+  private assertChangeable(credit: CreditRow) {
+    if (credit.status === CreditStatus.CANCELLED)
+      throw new BadRequestException(
+        'Este crédito está cancelado: reactívalo antes de cambiar sus condiciones.',
+      );
+    if (
+      credit.status === CreditStatus.PAID_OFF ||
+      !credit.installments.some((i) => i.status === InstallmentStatus.PENDING)
+    )
+      throw new BadRequestException(
+        'Este crédito ya no tiene cuotas por pagar: no hay condiciones que cambiar.',
+      );
+  }
+
+  /** Antes y después de completar la información (o cambiar las condiciones). No guarda nada. */
+  async preview(userId: string, id: string, dto: CompleteFinancialDto) {
+    const credit = await this.load(userId, id);
+    this.assertChangeable(credit);
+    const today = localTodayKey();
+    const currentVersion = credit.terms[0]?.version ?? 0;
+    const original =
+      dto.terms.originalPrincipal ??
+      dto.originalPrincipal ??
+      numOrNull(credit.originalPrincipal);
+    const result = solveTerms(dto.terms, original);
+    const base = {
+      ...publicResult(result, false),
+      ...this.notices(result, dto.terms),
+    };
+    const visible = credit.installments.filter(
+      (i) => i.status !== InstallmentStatus.SKIPPED,
+    );
+    const pending = visible.filter(
+      (i) => i.status === InstallmentStatus.PENDING,
+    );
+    const overdue = pending.filter((i) => toDateKey(i.dueDate) < today);
+    const financial = credit.mode === CreditMode.FINANCIAL;
+    const firstPending = pending[0];
+    const before = {
+      mode: credit.mode,
+      paidCount: visible.length - pending.length,
+      pendingCount: pending.length,
+      pendingTotal: roundMoney(
+        pending.reduce((s, i) => s + decimalToNumber(i.amount), 0),
+      ),
+      installmentAmount: decimalToNumber(credit.installmentAmount),
+      endDate: pending.length
+        ? toDateKey(pending[pending.length - 1].dueDate)
+        : null,
+      totalAmount: decimalToNumber(credit.totalAmount),
+      legacyTotalMeaning: credit.legacyTotalMeaning,
+      principalOutstanding:
+        financial && firstPending
+          ? numOrNull(firstPending.openingBalance)
+          : null,
+      pendingInterest: financial
+        ? roundMoney(
+            pending.reduce((s, i) => s + decimalToNumber(i.interestPart), 0),
+          )
+        : null,
+    };
+    let after:
+      | (ReturnType<typeof draftTotals> & {
+          typicalPayment: string;
+          firstDueDate: string;
+        })
+      | null = null;
+    if (result.status === 'OK') {
+      const { schedule, drafts } = this.plan(dto.terms, original, today);
+      after = {
+        ...draftTotals(drafts),
+        typicalPayment: typicalAmount(drafts, schedule),
+        firstDueDate: drafts[0].dueDate,
+      };
+    }
+    return {
+      ...base,
+      currentVersion,
+      versionMatches: currentVersion === dto.expectedVersion,
+      before,
+      after,
+      overdue: overdue.map((i) => ({
+        id: i.id,
+        dueDate: toDateKey(i.dueDate),
+        amount: decimalToNumber(i.amount),
+      })),
+      needsOverdueAction: overdue.length > 0,
+      replacedCount: pending.length - overdue.length,
+    };
+  }
+
+  /**
+   * Aplica la información financiera (o condiciones nuevas) en una transacción: las cuotas pagadas no se tocan; las
+   * pendientes quedan guardadas como reemplazadas (SKIPPED, con fecha y motivo) y llegan las de la tabla nueva.
+   * Pide la versión que viste: si cambió, responde 409 (así un doble clic no aplica dos veces).
+   */
+  async apply(userId: string, id: string, dto: CompleteFinancialDto) {
+    const credit = await this.load(userId, id);
+    this.assertChangeable(credit);
+    if ((credit.terms[0]?.version ?? 0) !== dto.expectedVersion)
+      throw new ConflictException(VERSION_CHANGED);
+    const today = localTodayKey();
+    const original =
+      dto.terms.originalPrincipal ??
+      dto.originalPrincipal ??
+      numOrNull(credit.originalPrincipal);
+    const { data, charges, schedule, drafts } = this.plan(
+      dto.terms,
+      original,
+      today,
+    );
+    const overdue = credit.installments.filter(
+      (i) =>
+        i.status === InstallmentStatus.PENDING && toDateKey(i.dueDate) < today,
+    );
+    if (overdue.length && !dto.overdueAction)
+      throw new BadRequestException(
+        `${plural(overdue.length, 'Hay 1 cuota vencida', `Hay ${overdue.length} cuotas vencidas`)} sin marcar: di si ya las pagaste o si el saldo de hoy ya las incluye.`,
+      );
+    const now = new Date();
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        const current = await tx.creditTerms.findFirst({
+          where: { creditId: id, supersededAt: null },
+          orderBy: { version: 'desc' },
+        });
+        if ((current?.version ?? 0) !== dto.expectedVersion)
+          throw new ConflictException(VERSION_CHANGED);
+        const max = await tx.creditTerms.aggregate({
+          where: { creditId: id },
+          _max: { version: true },
+        });
+        for (const i of overdue) {
+          await tx.creditInstallment.updateMany({
+            where: { id: i.id, status: InstallmentStatus.PENDING },
+            data:
+              dto.overdueAction === 'PAID'
+                ? {
+                    status: InstallmentStatus.PAID,
+                    paidAt: now,
+                    paidDate: i.dueDate,
+                  }
+                : {
+                    status: InstallmentStatus.SKIPPED,
+                    supersededAt: now,
+                    supersededReason:
+                      InstallmentSupersededReason.INCLUDED_IN_BALANCE,
+                  },
+          });
+        }
+        await tx.creditInstallment.updateMany({
+          where: { creditId: id, status: InstallmentStatus.PENDING },
+          data: {
+            status: InstallmentStatus.SKIPPED,
+            supersededAt: now,
+            supersededReason: InstallmentSupersededReason.REPLACED_BY_TERMS,
+          },
+        });
+        if (current)
+          await tx.creditTerms.update({
+            where: { id: current.id },
+            data: { supersededAt: now },
+          });
+        await tx.creditCharge.updateMany({
+          where: { creditId: id, archivedAt: null },
+          data: { archivedAt: now },
+        });
+        const terms = await tx.creditTerms.create({
+          data: termsCreateData(id, (max._max.version ?? 0) + 1, data),
+        });
+        if (charges.length)
+          await tx.creditCharge.createMany({
+            data: charges.map((c) => chargeCreateData(id, c)),
+          });
+        await tx.creditInstallment.createMany({
+          data: drafts.map((d) => installmentCreateData(id, terms.id, d)),
+        });
+        await tx.credit.update({
+          where: { id },
+          data: {
+            ...generalInfoData(dto),
+            mode: CreditMode.FINANCIAL,
+            financialSince: credit.financialSince ?? now,
+            legacyTotalMeaning: dto.legacyTotalMeaning,
+            installmentAmount: typicalAmount(drafts, schedule),
+            datesCheckedAt: now,
+            originalPrincipal:
+              original === null ? undefined : roundMoney(original),
+          },
+        });
+        await this.credits.refresh(tx, id);
+      });
+    } catch (e) {
+      if (
+        e instanceof Prisma.PrismaClientKnownRequestError &&
+        e.code === 'P2002'
+      )
+        throw new ConflictException(VERSION_CHANGED);
+      throw e;
+    }
+    return this.credits.getOne(userId, id);
+  }
+
+  private financialParts(credit: CreditRow) {
+    const termsRow = credit.terms[0];
+    if (credit.mode !== CreditMode.FINANCIAL || !termsRow)
+      throw new BadRequestException(NOT_FINANCIAL);
+    const terms = termsDataFromRow(termsRow);
+    const charges = credit.charges.map(chargeDataFromRow);
+    const original =
+      credit.originalPrincipal === null
+        ? null
+        : moneyStr(credit.originalPrincipal.toString());
+    return {
+      termsRow,
+      terms,
+      charges,
+      spec: termsToSpec(terms, charges, original),
+    };
+  }
+
+  /** La tabla: el contrato vigente, lo pagado de verdad y, si pagas más de la cuota, tu plan. */
+  async creditSchedule(userId: string, id: string) {
+    const credit = await this.load(userId, id);
+    const { termsRow, terms, spec } = this.financialParts(credit);
+    const today = localTodayKey();
+    const contract = runEngine(() => buildSchedule(spec));
+    const installments = credit.installments
+      .filter((i) => i.status !== InstallmentStatus.SKIPPED)
+      .map(serializeInstallment);
+    const current = installments.filter((i) => i.termsId === termsRow.id);
+    const pending = installments.filter(
+      (i) => i.status === InstallmentStatus.PENDING,
+    );
+    const paid = installments.filter(
+      (i) => i.status === InstallmentStatus.PAID,
+    );
+    const sum = (
+      list: typeof installments,
+      pick: (i: (typeof installments)[number]) => number | null,
+    ) => roundMoney(list.reduce((s, i) => s + (pick(i) ?? 0), 0));
+    const stats = {
+      principalOutstanding: pending[0]?.openingBalance ?? 0,
+      paidInterest: sum(paid, (i) => i.interestPart),
+      paidPrincipal: sum(paid, (i) => i.principalPart),
+      pendingInterest: sum(pending, (i) => i.interestPart),
+      pendingCharges: roundMoney(
+        sum(pending, (i) => i.insurancePart) + sum(pending, (i) => i.feesPart),
+      ),
+      pendingTotal: sum(pending, (i) => i.amount),
+      pendingCount: pending.length,
+      overdueCount: pending.filter((i) => i.dueDate < today).length,
+      endDate: pending.length ? pending[pending.length - 1].dueDate : null,
+      /** Cuotas de estas condiciones anteriores a hoy que no se anotaron (se tomaron como pagadas). */
+      pastNotRecorded: contract.rows.filter(
+        (r) =>
+          r.kind === 'INSTALLMENT' && r.date < (current[0]?.dueDate ?? today),
+      ).length,
+    };
+    return {
+      creditId: credit.id,
+      terms: serializeTerms(termsRow),
+      charges: credit.charges.map(serializeCharge),
+      contract: {
+        rows: contract.rows,
+        summary: contract.summary,
+        rate: contract.rate,
+        messages: contract.messages,
+        assumptions: contract.assumptions,
+      },
+      installments,
+      stats,
+      plan: this.plannedPayment(credit, terms, spec, contract, today),
+    };
+  }
+
+  /**
+   * «Tu plan»: lo que pasa si pagas lo que planeas cada periodo (más que la cuota). Lo anterior a hoy y lo ya pagado
+   * queda como dice la tabla; desde ahí cada pago es el planeado y lo que sobra va a capital (baja el plazo).
+   */
+  private plannedPayment(
+    credit: CreditRow,
+    terms: TermsData,
+    spec: LoanSpec,
+    contract: ScheduleResult,
+    todayKey: string,
+  ) {
+    const planned = numOrNull(credit.plannedPayment);
+    if (planned === null) return null;
+    if (terms.system !== 'FRENCH' && terms.system !== 'ZERO_INTEREST')
+      return {
+        plannedPayment: planned,
+        available: false as const,
+        message:
+          'El plan de pago se calcula para créditos de cuota fija (sistema francés o sin intereses).',
+      };
+    const regular = dec(contract.summary.typicalPayment);
+    if (dec(planned).lte(regular))
+      return {
+        plannedPayment: planned,
+        available: false as const,
+        message: `Tu pago planeado (${fmtMoney(planned)}) no supera la cuota (${fmtMoney(regular)}): tu plan es el mismo del contrato.`,
+      };
+    const paidSeqs = new Set(
+      credit.installments
+        .filter(
+          (i) =>
+            i.status === InstallmentStatus.PAID &&
+            i.seq !== null &&
+            i.termsId === credit.terms[0]?.id,
+        )
+        .map((i) => i.seq),
+    );
+    const asContract = contract.rows.filter(
+      (r) =>
+        r.kind === 'INSTALLMENT' &&
+        (r.date < todayKey || (r.seq !== null && paidSeqs.has(r.seq))),
+    );
+    const planSpec: LoanSpec = {
+      ...spec,
+      system: 'CUSTOM',
+      periods: null,
+      installment: null,
+      customPayments: asContract.map((r) => ({
+        dueDate: r.date,
+        amount: r.payment,
+      })),
+      customDefault: moneyStr(planned),
+    };
+    const plan = runEngine(() => buildSchedule(planSpec));
+    const interestSaved = dec(contract.summary.totalInterest)
+      .plus(contract.summary.totalInsurance)
+      .plus(contract.summary.totalFees)
+      .minus(plan.summary.totalInterest)
+      .minus(plan.summary.totalInsurance)
+      .minus(plan.summary.totalFees);
+    return {
+      plannedPayment: planned,
+      available: true as const,
+      rows: plan.rows,
+      summary: plan.summary,
+      saved: {
+        interest: moneyStr(interestSaved.gt(0) ? interestSaved : 0),
+        installments: Math.max(
+          0,
+          contract.summary.periods - plan.summary.periods,
+        ),
+        endDate: plan.summary.endDate,
+      },
+      messages: plan.messages.filter((m) => m.code !== 'CUSTOM_SHORT'),
+    };
+  }
+
+  /** Simular un abono: antes, reducir plazo, reducir cuota y cancelar todo. No guarda nada. */
+  async simulateExtra(userId: string, id: string, dto: SimulateExtraDto) {
+    const credit = await this.load(userId, id);
+    const { spec } = this.financialParts(credit);
+    const today = localTodayKey();
+    if (dto.date < today)
+      throw new BadRequestException(
+        'La fecha del abono no puede ser anterior a hoy.',
+      );
+    const comparison = runEngine(() =>
+      compareExtraPayment(spec, dto.date, dto.amount),
+    );
+    const overdue = credit.installments.filter(
+      (i) =>
+        i.status === InstallmentStatus.PENDING && toDateKey(i.dueDate) < today,
+    ).length;
+    const assumptions = [
+      ...comparison.assumptions,
+      'Supuse que las cuotas hasta la fecha del abono se pagan como dice la tabla.',
+    ];
+    const messages = [...comparison.messages];
+    if (overdue)
+      messages.push(
+        info(
+          'DERIVED_VALUE',
+          `Tienes ${plural(overdue, '1 cuota vencida', `${overdue} cuotas vencidas`)} sin marcar: la simulación supone que ya están al día.`,
+        ),
+      );
+    return { ...comparison, assumptions, messages };
+  }
+
+  /** Indicadores de todos tus créditos y «Tu camino hacia una vida sin deudas». */
+  async overview(userId: string) {
+    const today = localTodayKey();
+    const [rows, cards] = await Promise.all([
+      this.prisma.credit.findMany({
+        where: { userId, account: { archivedAt: null } },
+        orderBy: { createdAt: 'asc' },
+        include: CREDIT_INCLUDE,
+      }),
+      this.prisma.financeAccount.findMany({
+        where: {
+          userId,
+          archivedAt: null,
+          kind: FinanceAccountKind.CREDIT_CARD,
+        },
+        select: { id: true, name: true },
+      }),
+    ]);
+    const balances = cards.length
+      ? await this.ledger.balances(
+          userId,
+          today,
+          cards.map((c) => c.id),
+        )
+      : new Map<string, number>();
+    return buildCreditsOverview(
+      rows.map((r) => serializeCredit(r, today)),
+      today,
+      cards.map((c) => ({
+        id: c.id,
+        name: c.name,
+        balance: balances.get(c.id) ?? 0,
+      })),
+    );
+  }
+}

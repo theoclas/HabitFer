@@ -67,3 +67,85 @@ export function IsMoney(
     options,
   );
 }
+
+const hasCents = (v: number) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-6;
+
+/** Un valor en pesos que puede ser cero, con centavos como mucho (intereses causados, un pago de cero…). */
+export function IsMoneyOrZero(
+  label = 'El monto',
+  options?: ValidationOptions,
+): PropertyDecorator {
+  return ValidateBy(
+    {
+      name: 'isMoneyOrZero',
+      validator: {
+        validate: (value: unknown) =>
+          typeof value === 'number' &&
+          Number.isFinite(value) &&
+          value >= 0 &&
+          value <= MAX_AMOUNT &&
+          hasCents(value),
+        defaultMessage: (args) => {
+          const v: unknown = args?.value;
+          if (typeof v !== 'number' || !Number.isFinite(v))
+            return `${label} debe ser un número.`;
+          if (v < 0) return `${label} no puede ser negativo.`;
+          if (v > MAX_AMOUNT) return `${label} es demasiado grande.`;
+          return `${label} tiene más de dos decimales.`;
+        },
+      },
+    },
+    options,
+  );
+}
+
+/** Una tasa en porcentaje (29.25 = 29,25 %): de 0 a 1.000, con hasta seis decimales. */
+export function IsRatePercent(
+  label = 'La tasa',
+  options?: ValidationOptions,
+): PropertyDecorator {
+  return ValidateBy(
+    {
+      name: 'isRatePercent',
+      validator: {
+        validate: (value: unknown) =>
+          typeof value === 'number' &&
+          Number.isFinite(value) &&
+          value >= 0 &&
+          value <= 1000 &&
+          Math.abs(value * 1e6 - Math.round(value * 1e6)) < 1e-3,
+        defaultMessage: (args) => {
+          const v: unknown = args?.value;
+          if (typeof v !== 'number' || !Number.isFinite(v))
+            return `${label} debe ser un número.`;
+          if (v < 0) return `${label} no puede ser negativa.`;
+          if (v > 1000) return `${label} es demasiado alta: revisa el valor.`;
+          return `${label} tiene demasiados decimales.`;
+        },
+      },
+    },
+    options,
+  );
+}
+
+/** 13 a 19 dígitos seguidos (aunque tengan espacios o guiones) parecen el número de una tarjeta: no se guardan. */
+export function looksLikeCardNumber(value: string): boolean {
+  return /\d{13,19}/.test(value.replace(/[\s-]/g, ''));
+}
+
+export function IsNotCardNumber(
+  options?: ValidationOptions,
+): PropertyDecorator {
+  return ValidateBy(
+    {
+      name: 'isNotCardNumber',
+      validator: {
+        validate: (value: unknown) =>
+          typeof value !== 'string' || !looksLikeCardNumber(value),
+        defaultMessage: () =>
+          'Eso parece el número completo de una tarjeta: por seguridad no se guarda. Escribe solo los últimos 4 dígitos o el número de la obligación.',
+      },
+    },
+    options,
+  );
+}

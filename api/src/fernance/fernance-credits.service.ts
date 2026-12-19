@@ -4,6 +4,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  CreditMode,
+  CreditOwnership,
   CreditStatus,
   InstallmentStatus,
   type FinanceAccountType,
@@ -18,6 +20,8 @@ import {
   UpdateCreditDto,
   UpdateInstallmentDto,
 } from './dto/credit.dto';
+import type { GeneralInfoDto } from './dto/credit-finance.dto';
+import { capitalProgress, dec, fmtEA, fmtEM } from './engine';
 import {
   daysBetween,
   decimalToNumber,
@@ -31,6 +35,8 @@ import { FernanceAccountsService } from './fernance-accounts.service';
 
 type Tx = Prisma.TransactionClient;
 
+type Num = { toString(): string } | null | undefined;
+
 type InstallmentRow = {
   id: string;
   creditId: string;
@@ -41,16 +47,55 @@ type InstallmentRow = {
   paidDate: Date | null;
   paidAmount: { toString(): string } | null;
   paidAccountId: string | null;
+  seq?: number | null;
+  termsId?: string | null;
+  principalPart?: Num;
+  interestPart?: Num;
+  insurancePart?: Num;
+  feesPart?: Num;
+  lateInterestPart?: Num;
+  openingBalance?: Num;
+  closingBalance?: Num;
+  supersededAt?: Date | null;
+  supersededReason?: string | null;
 };
 
-const CREDIT_INCLUDE = {
+export const CREDIT_INCLUDE = {
   account: { select: { id: true, name: true, color: true, archivedAt: true } },
-  installments: { orderBy: { dueDate: 'asc' } },
+  installments: { orderBy: [{ dueDate: 'asc' }, { seq: 'asc' }] },
+  terms: {
+    where: { supersededAt: null },
+    orderBy: { version: 'desc' },
+    take: 1,
+  },
+  charges: { where: { archivedAt: null }, orderBy: { createdAt: 'asc' } },
 } satisfies Prisma.CreditInclude;
 
 type CreditRow = Prisma.CreditGetPayload<{ include: typeof CREDIT_INCLUDE }>;
+type TermsRow = CreditRow['terms'][number];
+type ChargeRow = CreditRow['charges'][number];
+
+export function serializeCharge(c: ChargeRow) {
+  return {
+    id: c.id,
+    name: c.name,
+    type: c.type,
+    calc: c.calc,
+    value: c.value.toString(),
+    frequency: c.frequency,
+    startDate: c.startDate ? toDateKey(c.startDate) : null,
+    endDate: c.endDate ? toDateKey(c.endDate) : null,
+    included: c.includedInInstallment,
+    accrued:
+      c.accruedAtBalance === null ? null : decimalToNumber(c.accruedAtBalance),
+  };
+}
 
 export { paidKeyOf };
+
+const num = (v: Num): number | null =>
+  v === null || v === undefined ? null : decimalToNumber(v);
+const dateKeyOrNull = (d: Date | null | undefined) => (d ? toDateKey(d) : null);
 
 export function serializeInstallment(row: InstallmentRow) {
   return {
@@ -64,6 +109,59 @@ export function serializeInstallment(row: InstallmentRow) {
     paidAmount:
       row.paidAmount === null ? null : decimalToNumber(row.paidAmount),
     paidAccountId: row.paidAccountId,
+    seq: row.seq ?? null,
+    termsId: row.termsId ?? null,
+    principalPart: num(row.principalPart),
+    interestPart: num(row.interestPart),
+    insurancePart: num(row.insurancePart),
+    feesPart: num(row.feesPart),
+    lateInterestPart: num(row.lateInterestPart),
+    openingBalance: num(row.openingBalance),
+    closingBalance: num(row.closingBalance),
+    supersededAt: row.supersededAt?.toISOString() ?? null,
+    supersededReason: row.supersededReason ?? null,
+  };
+}
+
+/** Las condiciones vigentes, listas para la pantalla (las tasas en texto exacto y con su etiqueta colombiana). */
+export function serializeTerms(t: TermsRow) {
+  const ea = t.eaRate === null ? null : t.eaRate.toString();
+  return {
+    id: t.id,
+    version: t.version,
+    effectiveFrom: toDateKey(t.effectiveFrom),
+    system: t.system,
+    periodMonths: t.periodMonths,
+    dayCount: t.dayCount,
+    hasInterest: t.hasInterest,
+    rateType: t.rateType,
+    rateInput: num(t.rateInput),
+    rateKind: t.rateKind,
+    compoundingPerYear: t.compoundingPerYear,
+    rateTiming: t.rateTiming,
+    eaRate: ea,
+    periodicRate: t.periodicRate === null ? null : t.periodicRate.toString(),
+    rateSource: t.rateSource,
+    rateLabels:
+      ea === null
+        ? null
+        : {
+            ea: fmtEA(dec(ea)),
+            em: fmtEM(dec(1).plus(ea).pow(dec(1).div(12)).minus(1)),
+          },
+    startDate: dateKeyOrNull(t.startDate),
+    principal: decimalToNumber(t.principal),
+    accruedInterest: decimalToNumber(t.accruedInterest),
+    lateInterest: decimalToNumber(t.lateInterest),
+    otherAccrued: decimalToNumber(t.otherAccrued),
+    declaredDebt: num(t.declaredDebt),
+    periods: t.periods,
+    installment: num(t.installment),
+    firstDueDate: toDateKey(t.firstDueDate),
+    customPlan: t.customPlan ?? null,
+    manualRows: t.manualRows ?? null,
+    note: t.note,
+    createdAt: t.createdAt.toISOString(),
   };
 }
 
@@ -118,8 +216,33 @@ export function creditStats(
   };
 }
 
-function serializeCredit(row: CreditRow, todayKey: string) {
-  const installments = row.installments.map(serializeInstallment);
+/** Capital que falta según la tabla: el saldo antes de la primera cuota pendiente (0 si ya no hay). */
+export function principalOutstanding(
+  installments: SerializedInstallment[],
+): number | null {
+  const pending = installments.find(
+    (i) => i.status === InstallmentStatus.PENDING && i.openingBalance !== null,
+  );
+  if (pending) return pending.openingBalance;
+  const anyFinancial = installments.some((i) => i.openingBalance !== null);
+  return anyFinancial ? 0 : null;
+}
+
+export function serializeCredit(row: CreditRow, todayKey: string) {
+  const all = row.installments.map(serializeInstallment);
+  // Las cuotas reemplazadas (SKIPPED) se guardan, pero van aparte: ya no son parte del plan.
+  const installments = all.filter(
+    (i) => i.status !== InstallmentStatus.SKIPPED,
+  );
+  const replacedInstallments = all.filter(
+    (i) => i.status === InstallmentStatus.SKIPPED,
+  );
+  const terms = row.terms[0] ? serializeTerms(row.terms[0]) : null;
+  const outstanding =
+    row.mode === CreditMode.FINANCIAL
+      ? principalOutstanding(installments)
+      : null;
+  const original = num(row.originalPrincipal) ?? terms?.principal ?? null;
   return {
     id: row.id,
     userId: row.userId,
@@ -136,9 +259,109 @@ function serializeCredit(row: CreditRow, todayKey: string) {
       color: row.account.color,
       archived: row.account.archivedAt !== null,
     },
+    mode: row.mode,
+    kind: row.kind,
+    lenderType: row.lenderType,
+    ownership: row.ownership,
+    ownSharePct: num(row.ownSharePct),
+    institution: row.institution,
+    reference: row.reference,
+    description: row.description,
+    holderName: row.holderName,
+    currency: row.currency,
+    originalPrincipal: num(row.originalPrincipal),
+    disbursementDate: dateKeyOrNull(row.disbursementDate),
+    originalTermPeriods: row.originalTermPeriods,
+    installmentsPaidDeclared: row.installmentsPaidDeclared,
+    minimumPayment: num(row.minimumPayment),
+    plannedPayment: num(row.plannedPayment),
+    paymentDay: row.paymentDay,
+    legacyTotalMeaning: row.legacyTotalMeaning,
+    financialSince: row.financialSince?.toISOString() ?? null,
+    terms,
+    charges: row.charges.map(serializeCharge),
+    principalOutstanding: outstanding,
+    capitalProgress:
+      outstanding === null || original === null
+        ? null
+        : capitalProgress(original, outstanding),
     installments,
+    replacedInstallments,
     ...creditStats(installments, todayKey),
   };
+}
+
+/** Las cuotas de un crédito con tasa salen de su tabla: no se editan ni se borran una por una. */
+function assertSimple(mode: CreditMode) {
+  if (mode === CreditMode.FINANCIAL)
+    throw new BadRequestException(
+      'Las cuotas de este crédito salen de su tabla de amortización: cambia sus condiciones en «Condiciones».',
+    );
+}
+
+function assertNotReplaced(status: InstallmentStatus) {
+  if (status === InstallmentStatus.SKIPPED)
+    throw new BadRequestException(
+      'Esa cuota fue reemplazada por las condiciones nuevas del crédito: ya no se paga.',
+    );
+}
+
+/** Los datos generales que se pueden agregar o cambiar sin recalcular nada. `null` borra el dato. */
+export function generalInfoData(dto: GeneralInfoDto) {
+  const nullable = <T>(v: T | null | undefined) =>
+    v === undefined ? undefined : v;
+  // Solo una deuda compartida tiene «tu parte».
+  const sharePct =
+    dto.ownership && dto.ownership !== CreditOwnership.SHARED
+      ? null
+      : nullable(dto.ownSharePct);
+  return {
+    kind: nullable(dto.kind),
+    lenderType: nullable(dto.lenderType),
+    ownership: dto.ownership ?? undefined,
+    ownSharePct: sharePct,
+    institution: nullable(cleanOptional(dto.institution)),
+    reference: nullable(cleanOptional(dto.reference)),
+    description: nullable(cleanOptional(dto.description)),
+    holderName: nullable(cleanOptional(dto.holderName)),
+    minimumPayment:
+      dto.minimumPayment === undefined
+        ? undefined
+        : dto.minimumPayment === null
+          ? null
+          : roundMoney(dto.minimumPayment),
+    plannedPayment:
+      dto.plannedPayment === undefined
+        ? undefined
+        : dto.plannedPayment === null
+          ? null
+          : roundMoney(dto.plannedPayment),
+    paymentDay: nullable(dto.paymentDay),
+    originalPrincipal:
+      dto.originalPrincipal === undefined
+        ? undefined
+        : dto.originalPrincipal === null
+          ? null
+          : roundMoney(dto.originalPrincipal),
+    disbursementDate:
+      dto.disbursementDate === undefined
+        ? undefined
+        : dto.disbursementDate === null
+          ? null
+          : parseDateKey(dto.disbursementDate),
+    originalTermPeriods: nullable(dto.originalTermPeriods),
+    installmentsPaidDeclared: nullable(dto.installmentsPaidDeclared),
+  };
+}
+
+/** Texto opcional: vacío = borrar (null); undefined = no cambiar. */
+function cleanOptional(
+  v: string | null | undefined,
+): string | null | undefined {
+  if (v === undefined) return undefined;
+  if (v === null) return null;
+  const t = v.trim();
+  return t ? t : null;
 }
 
 @Injectable()
@@ -228,17 +451,35 @@ export class FernanceCreditsService {
       } else status = CreditStatus.PAID_OFF;
     }
 
-    await this.prisma.credit.update({
-      where: { id },
-      data: {
-        name: dto.name?.trim(),
-        accountId: dto.accountId,
-        status,
-        installmentAmount:
-          dto.installmentAmount !== undefined
-            ? roundPesos(dto.installmentAmount)
-            : undefined,
-      },
+    const moving = !!dto.accountId && dto.accountId !== existing.accountId;
+    const financial = existing.mode === CreditMode.FINANCIAL;
+    await this.prisma.$transaction(async (tx) => {
+      // Los pagos que ya se hicieron salieron de la cuenta de antes: se deja anotada esa cuenta para que mover el
+      // crédito no cambie saldos pasados.
+      if (moving)
+        await tx.creditInstallment.updateMany({
+          where: {
+            creditId: id,
+            status: InstallmentStatus.PAID,
+            paidAccountId: null,
+          },
+          data: { paidAccountId: existing.accountId },
+        });
+      await tx.credit.update({
+        where: { id },
+        data: {
+          name: dto.name?.trim(),
+          accountId: dto.accountId,
+          status,
+          installmentAmount:
+            dto.installmentAmount !== undefined
+              ? financial
+                ? roundMoney(dto.installmentAmount)
+                : roundPesos(dto.installmentAmount)
+              : undefined,
+          ...generalInfoData(dto),
+        },
+      });
     });
     return this.getOne(userId, id);
   }
@@ -249,6 +490,10 @@ export class FernanceCreditsService {
       where: { id, userId },
     });
     if (!existing) throw new NotFoundException('No encontré ese crédito.');
+    if (existing.mode === CreditMode.FINANCIAL)
+      throw new BadRequestException(
+        'Este crédito tiene tasa y tabla de amortización: cambia sus condiciones en «Condiciones».',
+      );
     const drafts = planDrafts(
       dto.count,
       dto.amount,
@@ -257,7 +502,7 @@ export class FernanceCreditsService {
     );
     await this.prisma.$transaction(async (tx) => {
       await tx.creditInstallment.deleteMany({
-        where: { creditId: id, status: { not: InstallmentStatus.PAID } },
+        where: { creditId: id, status: InstallmentStatus.PENDING },
       });
       await tx.creditInstallment.createMany({
         data: drafts.map((d) => ({
@@ -297,12 +542,15 @@ export class FernanceCreditsService {
     return inst;
   }
 
-  /** Total = suma de las cuotas; estado según lo que falte (un crédito cancelado sigue cancelado). */
-  private async refresh(tx: Tx, creditId: string) {
+  /**
+   * Total = suma de las cuotas vigentes (las reemplazadas no cuentan); estado según lo que falte (un crédito cancelado
+   * sigue cancelado).
+   */
+  async refresh(tx: Tx, creditId: string) {
     const [credit, installments] = await Promise.all([
       tx.credit.findUniqueOrThrow({ where: { id: creditId } }),
       tx.creditInstallment.findMany({
-        where: { creditId },
+        where: { creditId, status: { not: InstallmentStatus.SKIPPED } },
         select: { amount: true, status: true },
       }),
     ]);
@@ -336,6 +584,7 @@ export class FernanceCreditsService {
         'Solo se cambian las cuotas pendientes. Para una pagada, cambia los datos del pago.',
       );
     }
+    assertSimple(inst.credit.mode);
     await this.prisma.$transaction(async (tx) => {
       await tx.creditInstallment.update({
         where: { id: installmentId },
@@ -353,8 +602,12 @@ export class FernanceCreditsService {
     const inst = await this.assertInstallment(userId, installmentId);
     if (inst.status !== InstallmentStatus.PENDING)
       throw new BadRequestException('Solo se borran cuotas pendientes.');
+    assertSimple(inst.credit.mode);
     const count = await this.prisma.creditInstallment.count({
-      where: { creditId: inst.creditId },
+      where: {
+        creditId: inst.creditId,
+        status: { not: InstallmentStatus.SKIPPED },
+      },
     });
     if (count <= 1)
       throw new BadRequestException(
@@ -374,6 +627,7 @@ export class FernanceCreditsService {
     dto: PayInstallmentDto = {},
   ) {
     const inst = await this.assertInstallment(userId, installmentId);
+    assertNotReplaced(inst.status);
     const today = localTodayKey();
     const paidKey =
       dto.paidDate ??
@@ -388,9 +642,11 @@ export class FernanceCreditsService {
     const accountId =
       dto.accountId !== undefined ? dto.accountId : inst.paidAccountId;
     const amount = decimalToNumber(inst.amount);
+    const round =
+      inst.credit.mode === CreditMode.FINANCIAL ? roundMoney : roundPesos;
     const paidAmount =
       dto.paidAmount !== undefined
-        ? roundPesos(dto.paidAmount)
+        ? round(dto.paidAmount)
         : inst.paidAmount === null
           ? null
           : decimalToNumber(inst.paidAmount);
@@ -415,6 +671,7 @@ export class FernanceCreditsService {
 
   async unpayInstallment(userId: string, installmentId: string) {
     const inst = await this.assertInstallment(userId, installmentId);
+    assertNotReplaced(inst.status);
     await this.prisma.$transaction(async (tx) => {
       await tx.creditInstallment.update({
         where: { id: installmentId },

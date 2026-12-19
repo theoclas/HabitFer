@@ -811,6 +811,132 @@ enum InstallmentStatus {
   SKIPPED
 }
 
+/// SIMPLE = como siempre (total ÷ cuota, sin intereses aparte). FINANCIAL = con tasa, intereses y tabla de amortización.
+enum CreditMode {
+  SIMPLE
+  FINANCIAL
+}
+
+/// Tipo de obligación.
+enum CreditKind {
+  /// Libre inversión.
+  PERSONAL_LOAN
+  CONSUMER
+  MORTGAGE
+  VEHICLE
+  MOTORCYCLE
+  EDUCATION
+  CREDIT_CARD
+  FINANCED_PURCHASE
+  /// Crédito de almacén.
+  STORE_CREDIT
+  /// Préstamo de una persona.
+  PRIVATE_LOAN
+  FAMILY_LOAN
+  NO_INTEREST
+  FOREIGN_CURRENCY
+  INFORMAL
+  OTHER
+}
+
+/// Quién presta.
+enum CreditLenderType {
+  FINANCIAL_ENTITY
+  PERSON
+  FAMILY
+  MERCHANT
+  PLATFORM
+  OTHER
+}
+
+/// De quién es la deuda: tuya, de alguien a quien ayudas a pagar, o compartida.
+enum CreditOwnership {
+  OWN
+  THIRD_PARTY
+  SHARED
+}
+
+/// Qué era el «total» de un crédito de antes, al completar su información financiera.
+enum CreditLegacyTotalMeaning {
+  /// Lo que me prestaron.
+  PRINCIPAL
+  /// Todo lo que iba a pagar, con intereses.
+  TOTAL_TO_PAY
+  /// Lo que debía cuando lo anoté.
+  CURRENT_BALANCE
+  UNKNOWN
+}
+
+enum CreditAmortizationSystem {
+  FRENCH
+  GERMAN
+  AMERICAN
+  ZERO_INTEREST
+  CUSTOM
+  MANUAL
+}
+
+/// Cómo se cuentan los días para los intereses.
+enum CreditDayCount {
+  MONTHLY_UNIFORM
+  ACT_365
+  ACT_360
+  D30_360
+}
+
+enum CreditRateKind {
+  EA
+  EM
+  NOMINAL
+}
+
+enum CreditRateTiming {
+  VENCIDA
+  ANTICIPADA
+}
+
+enum CreditRateType {
+  FIXED
+  VARIABLE
+}
+
+/// De dónde sale la tasa: el contrato, estimada con los datos (implícita), supuesta por la persona, o sin tasa.
+enum CreditRateSource {
+  CONTRACT
+  IMPLIED
+  USER_ESTIMATE
+  NONE
+}
+
+enum CreditChargeType {
+  LIFE_INSURANCE
+  UNEMPLOYMENT_INSURANCE
+  VEHICLE_INSURANCE
+  HANDLING_FEE
+  ADMIN_FEE
+  OTHER
+}
+
+enum CreditChargeCalc {
+  FIXED
+  PCT_BALANCE
+  PCT_ORIGINAL
+}
+
+enum CreditChargeFrequency {
+  EVERY_PERIOD
+  ANNUAL
+  ONCE
+}
+
+/// Por qué una cuota quedó reemplazada (SKIPPED). Nunca se borra.
+enum InstallmentSupersededReason {
+  /// Las condiciones nuevas trajeron otra tabla.
+  REPLACED_BY_TERMS
+  /// Vencida sin marcar, pero el saldo de hoy ya la incluye.
+  INCLUDED_IN_BALANCE
+}
+
 /// Qué es la cuenta de verdad. Las cuentas de antes de la fase 1 quedan como «General» (OTHER).
 enum FinanceAccountKind {
   SAVINGS
@@ -1022,7 +1148,113 @@ model Credit {
   /// el 29, 30 o 31). null = falta revisar; los créditos nuevos nacen revisados.
   datesCheckedAt    DateTime?
 
+  /// SIMPLE = como siempre. FINANCIAL = con condiciones (CreditTerms), cargos y tabla. Los de antes quedan SIMPLE.
+  mode                     CreditMode                @default(SIMPLE)
+  kind                     CreditKind?
+  lenderType               CreditLenderType?
+  ownership                CreditOwnership           @default(OWN)
+  /// Tu parte cuando es compartida (50 = la mitad).
+  ownSharePct              Decimal?                  @db.Decimal(5, 2)
+  institution              String?                   @db.VarChar(80)
+  /// Número de la obligación. Nunca el de una tarjeta: la API rechaza 13 a 19 dígitos seguidos.
+  reference                String?                   @db.VarChar(40)
+  description              String?                   @db.VarChar(300)
+  /// A nombre de quién está, si no es tuyo.
+  holderName               String?                   @db.VarChar(120)
+  currency                 String                    @default("COP") @db.VarChar(3)
+  /// Lo que prestaron al principio (informativo y para cargos que son % del capital original).
+  originalPrincipal        Decimal?                  @db.Decimal(14, 2)
+  disbursementDate         DateTime?                 @db.Date
+  originalTermPeriods      Int?
+  /// Cuotas pagadas según la persona (informativo: no crea historia).
+  installmentsPaidDeclared Int?
+  minimumPayment           Decimal?                  @db.Decimal(14, 2)
+  /// Lo que piensas pagar cada mes (puede ser más que la cuota).
+  plannedPayment           Decimal?                  @db.Decimal(14, 2)
+  /// Día del mes en que pagas (1 a 31).
+  paymentDay               Int?
+  legacyTotalMeaning       CreditLegacyTotalMeaning?
+  /// Desde cuándo lleva información financiera.
+  financialSince           DateTime?
+  terms                    CreditTerms[]
+  charges                  CreditCharge[]
+
   @@index([userId, accountId])
+}
+
+/// Condiciones financieras de un crédito, por versiones: completar la información, una tasa nueva o una
+/// refinanciación crean una versión nueva y la anterior queda con `supersededAt`. También es el historial de tasas.
+model CreditTerms {
+  id                 String                   @id @default(cuid())
+  creditId           String
+  credit             Credit                   @relation(fields: [creditId], references: [id], onDelete: Cascade)
+  version            Int
+  /// Desde qué día rigen.
+  effectiveFrom      DateTime                 @db.Date
+  system             CreditAmortizationSystem @default(FRENCH)
+  /// Meses entre cuotas (1 = mensual).
+  periodMonths       Int                      @default(1)
+  dayCount           CreditDayCount           @default(MONTHLY_UNIFORM)
+  hasInterest        Boolean                  @default(true)
+  rateType           CreditRateType           @default(FIXED)
+  /// La tasa como la escribió la persona (29.25 = 29,25 %), con su forma.
+  rateInput          Decimal?                 @db.Decimal(12, 6)
+  rateKind           CreditRateKind?
+  compoundingPerYear Int?
+  rateTiming         CreditRateTiming?
+  /// Normalizadas, en fracciones: la efectiva anual y la del periodo de las cuotas.
+  eaRate             Decimal?                 @db.Decimal(20, 16)
+  periodicRate       Decimal?                 @db.Decimal(20, 16)
+  rateSource         CreditRateSource         @default(NONE)
+  /// Punto de partida: el desembolso o la fecha del saldo (crédito en curso).
+  startDate          DateTime?                @db.Date
+  /// Capital a esa fecha.
+  principal          Decimal                  @db.Decimal(14, 2)
+  accruedInterest    Decimal                  @default(0) @db.Decimal(14, 2)
+  lateInterest       Decimal                  @default(0) @db.Decimal(14, 2)
+  otherAccrued       Decimal                  @default(0) @db.Decimal(14, 2)
+  /// Deuda total a esa fecha según el banco, para cuadrar.
+  declaredDebt       Decimal?                 @db.Decimal(14, 2)
+  periods            Int?
+  /// La cuota que conoce la persona, con los cargos incluidos.
+  installment        Decimal?                 @db.Decimal(14, 2)
+  firstDueDate       DateTime                 @db.Date
+  /// Pagos personalizados: { payments: [{ dueDate, amount }], default }.
+  customPlan         Json?
+  /// Cronograma del banco: [{ dueDate, amount, principal?, interest?, insurance?, fees? }].
+  manualRows         Json?
+  note               String?                  @db.VarChar(300)
+  createdAt          DateTime                 @default(now())
+  /// Cuándo la reemplazó una versión nueva. null = la vigente.
+  supersededAt       DateTime?
+  installments       CreditInstallment[]
+
+  @@unique([creditId, version])
+}
+
+/// Seguros y cargos de un crédito: fijo, % del saldo o % del capital original; en cada cuota, una vez al año o una vez.
+model CreditCharge {
+  id                    String                @id @default(cuid())
+  creditId              String
+  credit                Credit                @relation(fields: [creditId], references: [id], onDelete: Cascade)
+  name                  String                @db.VarChar(80)
+  type                  CreditChargeType      @default(OTHER)
+  calc                  CreditChargeCalc      @default(FIXED)
+  /// Pesos (FIXED) o porcentaje (0.05 = 0,05 %).
+  value                 Decimal               @db.Decimal(16, 6)
+  frequency             CreditChargeFrequency @default(EVERY_PERIOD)
+  startDate             DateTime?             @db.Date
+  endDate               DateTime?             @db.Date
+  /// true = ya viene dentro de la cuota que conoces.
+  includedInInstallment Boolean               @default(true)
+  /// Lo causado a la fecha del saldo (crédito en curso): va en la próxima cuota, no se suma otra vez.
+  accruedAtBalance      Decimal?              @db.Decimal(14, 2)
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
+  /// Quitado: ya no se cobra en lo que viene.
+  archivedAt            DateTime?
+
+  @@index([creditId])
 }
 
 model CreditInstallment {
@@ -1042,8 +1274,27 @@ model CreditInstallment {
   paidAccountId String?
   paidAccount   FinanceAccount?   @relation("InstallmentPaidFrom", fields: [paidAccountId], references: [id], onDelete: SetNull)
 
+  /// Número de la cuota en su tabla (créditos con información financiera).
+  seq              Int?
+  /// Las condiciones que la generaron.
+  termsId          String?
+  terms            CreditTerms?                 @relation(fields: [termsId], references: [id], onDelete: SetNull)
+  /// Partes de la cuota. La suma es `amount`.
+  principalPart    Decimal?                     @db.Decimal(14, 2)
+  interestPart     Decimal?                     @db.Decimal(14, 2)
+  insurancePart    Decimal?                     @db.Decimal(14, 2)
+  feesPart         Decimal?                     @db.Decimal(14, 2)
+  lateInterestPart Decimal?                     @db.Decimal(14, 2)
+  /// Capital antes y después de esta cuota.
+  openingBalance   Decimal?                     @db.Decimal(14, 2)
+  closingBalance   Decimal?                     @db.Decimal(14, 2)
+  /// Cuándo y por qué se reemplazó (queda como SKIPPED; nunca se borra).
+  supersededAt     DateTime?
+  supersededReason InstallmentSupersededReason?
+
   @@index([creditId, dueDate])
   @@index([paidAccountId])
+  @@index([termsId])
 }
 
 /**

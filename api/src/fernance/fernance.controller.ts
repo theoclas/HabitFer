@@ -11,6 +11,7 @@ import {
   Query,
   Res,
   UseGuards,
+  ValidationPipe,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
@@ -41,6 +42,14 @@ import {
   UpdateInstallmentDto,
 } from './dto/credit.dto';
 import {
+  CompleteFinancialDto,
+  CreateFinancialCreditDto,
+  EngineRatesDto,
+  EngineScheduleDto,
+  LoanTermsDto,
+  SimulateExtraDto,
+} from './dto/credit-finance.dto';
+import {
   CreateIncomeDto,
   ListIncomesQuery,
   UpdateIncomeDto,
@@ -59,6 +68,7 @@ import {
 } from './dto/transaction.dto';
 import { FernanceAccountsService } from './fernance-accounts.service';
 import { FernanceCategoriesService } from './fernance-categories.service';
+import { FernanceCreditFinanceService } from './fernance-credit-finance.service';
 import { FernanceCreditsService } from './fernance-credits.service';
 import { FernanceIncomesService } from './fernance-incomes.service';
 import { FernanceQuickService } from './fernance-quick.service';
@@ -164,10 +174,29 @@ export class FernanceIncomesController {
   }
 }
 
+/** La misma validación global, para los cuerpos que pueden tener dos formas. */
+const BODY_PIPE = new ValidationPipe({
+  whitelist: true,
+  forbidNonWhitelisted: true,
+  transform: true,
+});
+
+async function validateBody<T>(cls: new () => T, body: unknown): Promise<T> {
+  return (await BODY_PIPE.transform(body, {
+    type: 'body',
+    metatype: cls,
+  })) as T;
+}
+
+const ENGINE_LIMIT = { default: { limit: 300, ttl: 60000 } };
+
 @Controller('fernance/credits')
 @UseGuards(JwtAuthGuard)
 export class FernanceCreditsController {
-  constructor(private credits: FernanceCreditsService) {}
+  constructor(
+    private credits: FernanceCreditsService,
+    private finance: FernanceCreditFinanceService,
+  ) {}
 
   @Get()
   list(@CurrentUser() user: AuthUserPayload, @Query() query: ListCreditsQuery) {
@@ -179,14 +208,76 @@ export class FernanceCreditsController {
     );
   }
 
+  /** Indicadores de todos los créditos y «Tu camino hacia una vida sin deudas». (Antes de `:id`.) */
+  @Get('overview')
+  overview(@CurrentUser() user: AuthUserPayload) {
+    return this.finance.overview(user.userId);
+  }
+
   @Get(':id')
   getOne(@CurrentUser() user: AuthUserPayload, @Param('id') id: string) {
     return this.credits.getOne(user.userId, id);
   }
 
+  /**
+   * Crear: el cuerpo de siempre (cuotas sin tasa, modo SIMPLE) o `mode: 'FINANCIAL'` con tasa y condiciones. Cada
+   * forma se valida con sus propias reglas.
+   */
   @Post()
-  create(@CurrentUser() user: AuthUserPayload, @Body() dto: CreateCreditDto) {
-    return this.credits.create(user.userId, dto);
+  async create(@CurrentUser() user: AuthUserPayload, @Body() body: unknown) {
+    const raw =
+      typeof body === 'object' && body !== null && !Array.isArray(body)
+        ? (body as Record<string, unknown>)
+        : {};
+    if (raw.mode === 'FINANCIAL')
+      return this.finance.createFinancial(
+        user.userId,
+        await validateBody(CreateFinancialCreditDto, raw),
+      );
+    const { mode: _mode, ...simple } = raw;
+    void _mode;
+    return this.credits.create(
+      user.userId,
+      await validateBody(CreateCreditDto, simple),
+    );
+  }
+
+  /** La tabla de amortización: el contrato, lo pagado y tu plan. */
+  @Get(':id/schedule')
+  schedule(@CurrentUser() user: AuthUserPayload, @Param('id') id: string) {
+    return this.finance.creditSchedule(user.userId, id);
+  }
+
+  /** Antes y después de completar la información financiera (o de cambiar las condiciones). No guarda. */
+  @Post(':id/financial/preview')
+  @Throttle(ENGINE_LIMIT)
+  previewFinancial(
+    @CurrentUser() user: AuthUserPayload,
+    @Param('id') id: string,
+    @Body() dto: CompleteFinancialDto,
+  ) {
+    return this.finance.preview(user.userId, id, dto);
+  }
+
+  /** Aplica la información financiera. 409 si las condiciones cambiaron desde que las viste. */
+  @Put(':id/financial')
+  applyFinancial(
+    @CurrentUser() user: AuthUserPayload,
+    @Param('id') id: string,
+    @Body() dto: CompleteFinancialDto,
+  ) {
+    return this.finance.apply(user.userId, id, dto);
+  }
+
+  /** ¿Qué pasa si abonas? Reducir plazo, reducir cuota o cancelar. No guarda. */
+  @Post(':id/simulate/extra-payment')
+  @Throttle(ENGINE_LIMIT)
+  simulateExtra(
+    @CurrentUser() user: AuthUserPayload,
+    @Param('id') id: string,
+    @Body() dto: SimulateExtraDto,
+  ) {
+    return this.finance.simulateExtra(user.userId, id, dto);
   }
 
   @Patch(':id')
@@ -211,6 +302,31 @@ export class FernanceCreditsController {
   @Delete(':id')
   remove(@CurrentUser() user: AuthUserPayload, @Param('id') id: string) {
     return this.credits.remove(user.userId, id);
+  }
+}
+
+/** El motor financiero sin guardar nada: equivalencias de tasas, lo que falta y la tabla. */
+@Controller('fernance/engine')
+@UseGuards(JwtAuthGuard)
+export class FernanceEngineController {
+  constructor(private finance: FernanceCreditFinanceService) {}
+
+  @Post('rates')
+  @Throttle(ENGINE_LIMIT)
+  rates(@Body() dto: EngineRatesDto) {
+    return this.finance.rates(dto);
+  }
+
+  @Post('solve')
+  @Throttle(ENGINE_LIMIT)
+  solve(@Body() dto: LoanTermsDto) {
+    return this.finance.solve(dto);
+  }
+
+  @Post('schedule')
+  @Throttle(ENGINE_LIMIT)
+  schedule(@Body() dto: EngineScheduleDto) {
+    return this.finance.schedule(dto);
   }
 }
 
