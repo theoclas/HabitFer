@@ -1,4 +1,4 @@
-import { formatCop, formatCopSigned } from "../money";
+import { formatCop, formatCopSigned, formatMoney } from "../money";
 
 type Props = {
   value: number;
@@ -7,11 +7,14 @@ type Props = {
   /** in = esmeralda (entra), out = cobre (sale), auto = según el signo. */
   tone?: "in" | "out" | "muted" | "auto";
   className?: string;
+  /** Con centavos cuando los hay (créditos con tasa): «$ 6.426.566,62». */
+  cents?: boolean;
 };
 
 /** Un valor en pesos, con cifras alineadas. */
-export function Money({ value, signed = false, tone, className }: Props) {
+export function Money({ value, signed = false, tone, className, cents = false }: Props) {
   const resolved = tone === "auto" ? (value > 0 ? "in" : value < 0 ? "out" : undefined) : tone;
   const classes = ["ff-amount", resolved ? `ff-amount--${resolved}` : "", className ?? ""].filter(Boolean).join(" ");
-  return <span className={classes}>{signed ? formatCopSigned(value) : formatCop(value)}</span>;
+  const text = cents ? (signed && Math.round(value * 100) > 0 ? "+" : "") + formatMoney(value) : signed ? formatCopSigned(value) : formatCop(value);
+  return <span className={classes}>{text}</span>;
 }

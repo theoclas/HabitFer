@@ -1,34 +1,51 @@
-import { ArrowLeftOutlined, CheckOutlined, DeleteOutlined, EditOutlined, RedoOutlined, StopOutlined, UndoOutlined } from "@ant-design/icons";
-import { App, Button, Skeleton } from "antd";
+import { ArrowLeftOutlined, CheckOutlined, DeleteOutlined, EditOutlined, FileDoneOutlined, RedoOutlined, StopOutlined, SwapOutlined, UndoOutlined } from "@ant-design/icons";
+import { App, Button, Segmented, Skeleton } from "antd";
 import { useCallback, useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { todayKey } from "../../../utils/dates";
 import { apiErrorMessage } from "../../habitfer/format";
-import { deleteCredit, deleteInstallment, fetchCredit, unpayInstallment, updateCredit } from "../api";
+import { deleteCredit, deleteInstallment, fetchCredit, fetchCreditSchedule, unpayInstallment, updateCredit } from "../api";
 import { CreditStatusChip, EmptyState, longDate } from "../components/bits";
+import { AmortizationTable } from "../components/credit/AmortizationTable";
+import { CompleteFinancialInfo } from "../components/credit/CompleteFinancialInfo";
+import { CreditConditions } from "../components/credit/CreditConditions";
+import { ExtraPaymentSimulator } from "../components/credit/ExtraPaymentSimulator";
 import { CreditFormModal } from "../components/CreditFormModal";
+import { FfHelp } from "../components/FfHelp";
 import { InstallmentEditModal } from "../components/InstallmentEditModal";
 import { Money } from "../components/Money";
 import { PayInstallmentModal, type PayTarget } from "../components/PayInstallmentModal";
 import { ReplanModal } from "../components/ReplanModal";
 import { useFinanceContext } from "../context/FinanceContext";
-import { dueLabel, formatCop } from "../money";
-import type { Credit, CreditInstallment } from "../types";
+import { CREDIT_KIND_ICONS, capitalProgressSince, creditTags } from "../credit-form";
+import { dueLabel, formatMoney, shortDate } from "../money";
+import type { Credit, CreditInstallment, CreditScheduleResponse } from "../types";
 
 const BASE = "/app/fernance";
+
+type Tab = "resumen" | "amortizacion" | "condiciones" | "abono";
+
+const REPLACED_LABELS = {
+  REPLACED_BY_TERMS: "Reemplazada por condiciones nuevas",
+  INCLUDED_IN_BALANCE: "Incluida en el saldo de ese día",
+} as const;
 
 export function CreditDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
   const { message, modal } = App.useApp();
-  const { accounts } = useFinanceContext();
+  const { accounts, bumpData } = useFinanceContext();
   const [credit, setCredit] = useState<Credit | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [payTarget, setPayTarget] = useState<PayTarget | null>(null);
   const [editInst, setEditInst] = useState<CreditInstallment | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [replanOpen, setReplanOpen] = useState(false);
+  const [financialOpen, setFinancialOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const [schedule, setSchedule] = useState<CreditScheduleResponse | null>(null);
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
   const today = todayKey();
 
   const load = useCallback(async () => {
@@ -45,13 +62,57 @@ export function CreditDetailPage() {
     void load();
   }, [load]);
 
-  const accountName = (accId: string | null) => (accId ? accounts.find((a) => a.id === accId)?.name ?? "otra cuenta" : credit?.account.name ?? "");
+  const financial = credit?.mode === "FINANCIAL";
+  const changeable = Boolean(credit && credit.status === "ACTIVE" && credit.pendingCount > 0);
+  const tabs: { value: Tab; label: string }[] = financial
+    ? [
+        { value: "resumen", label: "Resumen" },
+        { value: "amortizacion", label: "Amortización" },
+        { value: "condiciones", label: "Condiciones" },
+        ...(changeable ? [{ value: "abono" as const, label: "Simular abono" }] : []),
+      ]
+    : [
+        { value: "resumen", label: "Resumen" },
+        { value: "condiciones", label: "Condiciones" },
+      ];
+  const asked = params.get("tab") as Tab | null;
+  const tab: Tab = asked && tabs.some((t) => t.value === asked) ? asked : "resumen";
+  const setTab = (t: Tab) =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (t === "resumen") next.delete("tab");
+        else next.set("tab", t);
+        return next;
+      },
+      { replace: true },
+    );
+
+  // La tabla se pide al abrir su pestaña y otra vez cuando el crédito cambia (un pago, condiciones nuevas…).
+  useEffect(() => {
+    if (!credit || credit.mode !== "FINANCIAL" || tab !== "amortizacion") return undefined;
+    let alive = true;
+    setScheduleError(null);
+    fetchCreditSchedule(credit.id)
+      .then((s) => alive && setSchedule(s))
+      .catch((err: unknown) => alive && setScheduleError(apiErrorMessage(err, "No se pudo armar la tabla.")));
+    return () => {
+      alive = false;
+    };
+  }, [credit, tab]);
+
+  const accountName = (accId: string | null) => (accId ? (accounts.find((a) => a.id === accId)?.name ?? "otra cuenta") : (credit?.account.name ?? ""));
+
+  const updated = (c: Credit) => {
+    setCredit(c);
+    bumpData();
+  };
 
   const run = async (key: string, action: () => Promise<Credit | void>, ok: string) => {
     setBusy(key);
     try {
-      const updated = await action();
-      if (updated) setCredit(updated);
+      const result = await action();
+      if (result) updated(result);
       message.success(ok);
     } catch (err) {
       message.error(apiErrorMessage(err, "No se pudo hacer el cambio"));
@@ -73,8 +134,13 @@ export function CreditDetailPage() {
   if (!credit) return <Skeleton active paragraph={{ rows: 8 }} />;
 
   const count = credit.installments.length;
-  const pct = count ? Math.round((credit.paidCount / count) * 100) : 0;
+  const capitalPct = credit.capitalProgress?.percent ? Number(credit.capitalProgress.percent) : null;
+  const pct = capitalPct ?? (count ? Math.round((credit.paidCount / count) * 100) : 0);
+  const since = capitalProgressSince(credit);
+  const capitalText = capitalPct !== null ? `Capital pagado${since ? ` desde el ${shortDate(since)}` : ""}: ${String(capitalPct).replace(".", ",")} %` : null;
   const cancelled = credit.status === "CANCELLED";
+  const tags = creditTags(credit);
+  const openFinancial = changeable ? () => setFinancialOpen(true) : null;
 
   const toggleCancel = () => {
     if (cancelled) {
@@ -101,6 +167,7 @@ export function CreditDetailPage() {
         try {
           await deleteCredit(credit.id);
           message.success("Crédito borrado");
+          bumpData();
           navigate(`${BASE}/credits`);
         } catch (err) {
           message.error(apiErrorMessage(err, "No se pudo borrar"));
@@ -112,7 +179,7 @@ export function CreditDetailPage() {
   const removeInstallment = (inst: CreditInstallment, k: number) => {
     modal.confirm({
       title: `¿Borrar la cuota ${k} de ${count}?`,
-      content: `Vence el ${longDate(inst.dueDate)} por ${formatCop(inst.amount)}. El total del crédito baja en ese valor.`,
+      content: `Vence el ${longDate(inst.dueDate)} por ${formatMoney(inst.amount)}. El total del crédito baja en ese valor.`,
       okText: "Borrar cuota",
       okType: "danger",
       cancelText: "Volver",
@@ -129,10 +196,11 @@ export function CreditDetailPage() {
     paidDate: inst.paidDate,
     paidAmount: inst.paidAmount,
     paidAccountId: inst.paidAccountId,
+    cents: financial,
   });
 
   return (
-    <div className="ff-page" style={{ maxWidth: 920 }}>
+    <div className="ff-page" style={{ maxWidth: 1200 }}>
       <Link to={`${BASE}/credits`} style={{ justifySelf: "start" }}>
         <Button icon={<ArrowLeftOutlined />}>Créditos</Button>
       </Link>
@@ -141,49 +209,104 @@ export function CreditDetailPage() {
         <div className="ff-card__head">
           <div style={{ display: "grid", gap: 4, minWidth: 0 }}>
             <h1 id="ff-credit-title" className="ff-title" style={{ fontSize: "1.6rem" }}>
+              {credit.kind ? (
+                <span className="ff-credit__icon" aria-hidden="true">
+                  {CREDIT_KIND_ICONS[credit.kind]}
+                </span>
+              ) : null}
               {credit.name}
             </h1>
             <span className="ff-row__meta">
               <span className="ff-dot" style={{ background: credit.account.color ?? undefined }} />
               {credit.account.name}
               {credit.account.archived ? " (archivada)" : ""}
+              {credit.institution ? ` · ${credit.institution}` : ""}
             </span>
           </div>
           <CreditStatusChip status={credit.status} />
         </div>
+        {tags.length > 0 && (
+          <div className="ff-tags">
+            {tags.map((t) => (
+              <span key={t} className={`ff-chip${t === "Falta información" ? " ff-chip--late" : t === "Tasa estimada" ? " ff-chip--gold" : ""}`}>
+                {t}
+              </span>
+            ))}
+          </div>
+        )}
 
         <div className="ff-kv">
-          <div>
-            <span>Total</span>
-            <b>{formatCop(credit.totalAmount)}</b>
-          </div>
-          <div>
-            <span>Pagado</span>
-            <b>{formatCop(credit.paidTotal)}</b>
-          </div>
-          <div>
-            <span>Falta</span>
-            <b>{formatCop(credit.pendingTotal)}</b>
-          </div>
+          {financial ? (
+            <>
+              <div>
+                <span className="ff-help-label">
+                  Capital pendiente <FfHelp term="capital" />
+                </span>
+                <b>{credit.principalOutstanding !== null ? formatMoney(credit.principalOutstanding) : "—"}</b>
+              </div>
+              <div>
+                <span>Falta con intereses</span>
+                <b>{formatMoney(credit.pendingTotal)}</b>
+              </div>
+              <div>
+                <span>Tasa</span>
+                <b>{credit.terms?.hasInterest === false ? "Sin intereses" : (credit.terms?.rateLabels?.ea ?? "—")}</b>
+              </div>
+            </>
+          ) : (
+            <>
+              <div>
+                <span>Total</span>
+                <b>{formatMoney(credit.totalAmount)}</b>
+              </div>
+              <div>
+                <span>Pagado</span>
+                <b>{formatMoney(credit.paidTotal)}</b>
+              </div>
+              <div>
+                <span>Falta</span>
+                <b>{formatMoney(credit.pendingTotal)}</b>
+              </div>
+            </>
+          )}
           <div>
             <span>{credit.nextDue && credit.nextDue.dueDate < today ? "Vencida" : "Próxima cuota"}</span>
             <b>{credit.nextDue && !cancelled ? `${longDate(credit.nextDue.dueDate, today)}` : "—"}</b>
           </div>
         </div>
-        <span className="ff-progress" role="img" aria-label={`${credit.paidCount} de ${count} cuotas pagadas`}>
+        <span className="ff-progress" role="img" aria-label={capitalText ?? `${credit.paidCount} de ${count} cuotas pagadas`}>
           <i style={{ width: `${pct}%` }} />
         </span>
         <p className="ff-hint">
-          {credit.paidCount} de {count} cuotas pagadas{credit.overdueCount ? ` · ${credit.overdueCount} vencidas por ${formatCop(credit.overdueTotal)}` : ""}.
+          {capitalText ? `${capitalText} · ` : ""}
+          {credit.paidCount} de {count} cuotas pagadas{credit.overdueCount ? ` · ${credit.overdueCount} vencidas por ${formatMoney(credit.overdueTotal)}` : ""}.
         </p>
+
+        {!financial && changeable && (
+          <div className="ff-cta">
+            <p>
+              <strong>¿Sabes la tasa?</strong> Con la tasa y el saldo de hoy verás los intereses, la tabla de amortización y cuánto ahorras con un abono.
+            </p>
+            <Button type="primary" icon={<FileDoneOutlined />} onClick={() => setFinancialOpen(true)}>
+              Completar información financiera
+            </Button>
+          </div>
+        )}
 
         <div className="ff-actions">
           <Button icon={<EditOutlined />} onClick={() => setEditOpen(true)}>
             Editar
           </Button>
-          <Button icon={<RedoOutlined />} onClick={() => setReplanOpen(true)}>
-            Rehacer cuotas
-          </Button>
+          {financial && changeable && (
+            <Button icon={<SwapOutlined />} onClick={() => setFinancialOpen(true)}>
+              Cambiar condiciones
+            </Button>
+          )}
+          {!financial && (
+            <Button icon={<RedoOutlined />} onClick={() => setReplanOpen(true)}>
+              Rehacer cuotas
+            </Button>
+          )}
           <Button icon={cancelled ? <UndoOutlined /> : <StopOutlined />} loading={busy === "status"} onClick={toggleCancel}>
             {cancelled ? "Reactivar" : "Cancelar crédito"}
           </Button>
@@ -193,85 +316,161 @@ export function CreditDetailPage() {
         </div>
       </section>
 
-      <section className="ff-card" aria-labelledby="ff-inst-title">
-        <h2 id="ff-inst-title" className="ff-section-title">
-          Cuotas
-        </h2>
-        <div>
-          {credit.installments.map((inst, idx) => {
-            const k = idx + 1;
-            const paid = inst.status === "PAID";
-            const late = !paid && !cancelled && inst.dueDate < today;
-            return (
-              <div key={inst.id} className={`ff-inst${paid ? " ff-inst--paid" : late ? " ff-inst--late" : ""}`}>
-                <span className="ff-inst__n" aria-hidden="true">
-                  {paid ? <CheckOutlined /> : k}
-                </span>
-                <span className="ff-inst__main">
-                  <span className="ff-row__title">
-                    Cuota {k} de {count} · <Money value={inst.amount} />
+      <Segmented aria-label="Secciones del crédito" className="ff-tabs" value={tab} onChange={(v) => setTab(v as Tab)} options={tabs} block />
+
+      {tab === "resumen" && (
+        <section className="ff-card" aria-labelledby="ff-inst-title">
+          <h2 id="ff-inst-title" className="ff-section-title">
+            Cuotas
+          </h2>
+          <div>
+            {credit.installments.map((inst, idx) => {
+              const k = idx + 1;
+              const paid = inst.status === "PAID";
+              const late = !paid && !cancelled && inst.dueDate < today;
+              const parts = inst.principalPart !== null || inst.interestPart !== null;
+              return (
+                <div key={inst.id} className={`ff-inst${paid ? " ff-inst--paid" : late ? " ff-inst--late" : ""}`}>
+                  <span className="ff-inst__n" aria-hidden="true">
+                    {paid ? <CheckOutlined /> : k}
                   </span>
-                  <span className="ff-row__meta">
+                  <span className="ff-inst__main">
+                    <span className="ff-row__title">
+                      Cuota {k} de {count} · <Money value={inst.amount} cents={financial} />
+                    </span>
+                    <span className="ff-row__meta">
+                      {paid ? (
+                        <>
+                          <span className="ff-chip ff-chip--ok">Pagada</span>
+                          el {longDate(inst.paidDate ?? inst.dueDate, today)}
+                          {inst.paidAmount !== null && inst.paidAmount !== inst.amount ? <> · pagaste {formatMoney(inst.paidAmount)}</> : null}
+                          {inst.paidAccountId ? <> · desde {accountName(inst.paidAccountId)}</> : null}
+                        </>
+                      ) : (
+                        <>
+                          <span className={`ff-chip ${late ? "ff-chip--late" : cancelled ? "" : "ff-chip--gold"}`}>{cancelled ? "No cuenta" : dueLabel(inst.dueDate, today)}</span>
+                          vence el {longDate(inst.dueDate, today)}
+                        </>
+                      )}
+                    </span>
+                    {parts && (
+                      <span className="ff-row__meta ff-inst__parts">
+                        <span>
+                          <i className="ff-swatch ff-swatch--capital" aria-hidden="true" /> Capital {formatMoney(inst.principalPart)}
+                        </span>
+                        <span>
+                          <i className="ff-swatch ff-swatch--interest" aria-hidden="true" /> Intereses {formatMoney(inst.interestPart)}
+                        </span>
+                        {(inst.insurancePart ?? 0) + (inst.feesPart ?? 0) > 0 && (
+                          <span>
+                            <i className="ff-swatch ff-swatch--insurance" aria-hidden="true" /> Seguros {formatMoney((inst.insurancePart ?? 0) + (inst.feesPart ?? 0))}
+                          </span>
+                        )}
+                      </span>
+                    )}
+                  </span>
+                  <span className="ff-inst__end">
                     {paid ? (
                       <>
-                        <span className="ff-chip ff-chip--ok">Pagada</span>
-                        el {longDate(inst.paidDate ?? inst.dueDate, today)}
-                        {inst.paidAmount !== null && inst.paidAmount !== inst.amount ? <> · pagaste {formatCop(inst.paidAmount)}</> : null}
-                        {inst.paidAccountId ? <> · desde {accountName(inst.paidAccountId)}</> : null}
+                        <Button size="small" onClick={() => setPayTarget(payTargetOf(inst))}>
+                          Cambiar pago
+                        </Button>
+                        <Button
+                          size="small"
+                          icon={<UndoOutlined />}
+                          loading={busy === `unpay-${inst.id}`}
+                          onClick={() => void run(`unpay-${inst.id}`, () => unpayInstallment(inst.id), "Pago revertido")}
+                        >
+                          Revertir
+                        </Button>
                       </>
                     ) : (
                       <>
-                        <span className={`ff-chip ${late ? "ff-chip--late" : cancelled ? "" : "ff-chip--gold"}`}>
-                          {cancelled ? "No cuenta" : dueLabel(inst.dueDate, today)}
-                        </span>
-                        vence el {longDate(inst.dueDate, today)}
+                        <Button size="small" type={late ? "primary" : "default"} onClick={() => setPayTarget(payTargetOf(inst))}>
+                          Pagar
+                        </Button>
+                        {!financial && (
+                          <>
+                            <Button size="small" type="text" icon={<EditOutlined />} aria-label={`Cambiar la cuota ${k}`} onClick={() => setEditInst(inst)} />
+                            <Button
+                              size="small"
+                              type="text"
+                              danger
+                              icon={<DeleteOutlined />}
+                              aria-label={`Borrar la cuota ${k}`}
+                              loading={busy === `del-${inst.id}`}
+                              onClick={() => removeInstallment(inst, k)}
+                            />
+                          </>
+                        )}
                       </>
                     )}
                   </span>
-                </span>
-                <span className="ff-inst__end">
-                  {paid ? (
-                    <>
-                      <Button size="small" onClick={() => setPayTarget(payTargetOf(inst))}>
-                        Cambiar pago
-                      </Button>
-                      <Button
-                        size="small"
-                        icon={<UndoOutlined />}
-                        loading={busy === `unpay-${inst.id}`}
-                        onClick={() => void run(`unpay-${inst.id}`, () => unpayInstallment(inst.id), "Pago revertido")}
-                      >
-                        Revertir
-                      </Button>
-                    </>
-                  ) : (
-                    <>
-                      <Button size="small" type={late ? "primary" : "default"} onClick={() => setPayTarget(payTargetOf(inst))}>
-                        Pagar
-                      </Button>
-                      <Button size="small" type="text" icon={<EditOutlined />} aria-label={`Cambiar la cuota ${k}`} onClick={() => setEditInst(inst)} />
-                      <Button
-                        size="small"
-                        type="text"
-                        danger
-                        icon={<DeleteOutlined />}
-                        aria-label={`Borrar la cuota ${k}`}
-                        loading={busy === `del-${inst.id}`}
-                        onClick={() => removeInstallment(inst, k)}
-                      />
-                    </>
-                  )}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      </section>
+                </div>
+              );
+            })}
+          </div>
+          {credit.replacedInstallments.length > 0 && (
+            <details className="ff-replaced">
+              <summary>
+                {credit.replacedInstallments.length === 1 ? "1 cuota reemplazada" : `${credit.replacedInstallments.length} cuotas reemplazadas`} (historial)
+              </summary>
+              <p className="ff-hint">Ya no se pagan ni cuentan como deuda: se guardan para que la historia no se pierda.</p>
+              <ul>
+                {credit.replacedInstallments.map((i) => (
+                  <li key={i.id}>
+                    {longDate(i.dueDate, today)} · {formatMoney(i.amount)} · {i.supersededReason ? REPLACED_LABELS[i.supersededReason] : "Reemplazada"}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </section>
+      )}
 
-      <PayInstallmentModal target={payTarget} onClose={() => setPayTarget(null)} onDone={setCredit} />
-      <InstallmentEditModal installment={editInst} onClose={() => setEditInst(null)} onDone={setCredit} />
-      <CreditFormModal open={editOpen} credit={credit} onClose={() => setEditOpen(false)} onDone={setCredit} />
-      <ReplanModal open={replanOpen} credit={credit} onClose={() => setReplanOpen(false)} onDone={setCredit} />
+      {tab === "amortizacion" && financial && (
+        <section className="ff-card" aria-labelledby="ff-amort-title">
+          <h2 id="ff-amort-title" className="ff-section-title">
+            Tabla de amortización
+          </h2>
+          {scheduleError ? (
+            <p className="ff-note ff-note--error" role="alert">
+              {scheduleError}
+            </p>
+          ) : schedule && schedule.creditId === credit.id ? (
+            <AmortizationTable data={schedule} today={today} />
+          ) : (
+            <Skeleton active paragraph={{ rows: 6 }} />
+          )}
+        </section>
+      )}
+
+      {tab === "condiciones" && <CreditConditions credit={credit} onFinancial={openFinancial} onEdit={() => setEditOpen(true)} />}
+
+      {tab === "abono" && financial && changeable && (
+        <section className="ff-card" aria-labelledby="ff-sim-title">
+          <h2 id="ff-sim-title" className="ff-section-title ff-help-label">
+            Simular un abono <FfHelp term="abono" />
+          </h2>
+          <ExtraPaymentSimulator creditId={credit.id} today={today} from={credit.terms?.effectiveFrom ?? null} />
+        </section>
+      )}
+
+      <PayInstallmentModal target={payTarget} onClose={() => setPayTarget(null)} onDone={updated} />
+      <InstallmentEditModal installment={editInst} onClose={() => setEditInst(null)} onDone={updated} />
+      <CreditFormModal open={editOpen} credit={credit} onClose={() => setEditOpen(false)} onDone={updated} />
+      <ReplanModal open={replanOpen} credit={credit} onClose={() => setReplanOpen(false)} onDone={updated} />
+      <CompleteFinancialInfo
+        open={financialOpen}
+        credit={credit}
+        mode={financial ? "change" : "complete"}
+        onClose={() => setFinancialOpen(false)}
+        onDone={(c) => {
+          setCredit(c);
+          setTab(c.mode === "FINANCIAL" && !financial ? "amortizacion" : tab);
+        }}
+        onStale={load}
+      />
     </div>
   );
 }

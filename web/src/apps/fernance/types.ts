@@ -122,6 +122,104 @@ export type CreditInstallment = {
   paidAmount: number | null;
   /** Cuenta de donde salió; null = la del crédito. */
   paidAccountId: string | null;
+  /** Número de la cuota en la tabla (créditos con tasa). */
+  seq: number | null;
+  termsId: string | null;
+  /** Partes de la cuota (créditos con tasa; null en los de antes). */
+  principalPart: number | null;
+  interestPart: number | null;
+  insurancePart: number | null;
+  feesPart: number | null;
+  lateInterestPart: number | null;
+  openingBalance: number | null;
+  closingBalance: number | null;
+  /** Cuota reemplazada por condiciones nuevas (se guarda, ya no se paga). */
+  supersededAt: string | null;
+  supersededReason: SupersededReason | null;
+};
+
+/* ---------- Créditos con tasa (fase 1) ---------- */
+
+export type CreditMode = "SIMPLE" | "FINANCIAL";
+export type CreditKind =
+  | "PERSONAL_LOAN"
+  | "CONSUMER"
+  | "MORTGAGE"
+  | "VEHICLE"
+  | "MOTORCYCLE"
+  | "EDUCATION"
+  | "CREDIT_CARD"
+  | "FINANCED_PURCHASE"
+  | "STORE_CREDIT"
+  | "PRIVATE_LOAN"
+  | "FAMILY_LOAN"
+  | "NO_INTEREST"
+  | "FOREIGN_CURRENCY"
+  | "INFORMAL"
+  | "OTHER";
+export type CreditLenderType = "FINANCIAL_ENTITY" | "PERSON" | "FAMILY" | "MERCHANT" | "PLATFORM" | "OTHER";
+export type CreditOwnership = "OWN" | "THIRD_PARTY" | "SHARED";
+export type LegacyTotalMeaning = "PRINCIPAL" | "TOTAL_TO_PAY" | "CURRENT_BALANCE" | "UNKNOWN";
+export type AmortizationSystem = "FRENCH" | "GERMAN" | "AMERICAN" | "ZERO_INTEREST" | "CUSTOM" | "MANUAL";
+export type DayCount = "MONTHLY_UNIFORM" | "ACT_365" | "ACT_360" | "D30_360";
+export type RateKind = "EA" | "EM" | "NOMINAL";
+export type RateTiming = "VENCIDA" | "ANTICIPADA";
+export type RateType = "FIXED" | "VARIABLE";
+export type RateSource = "CONTRACT" | "IMPLIED" | "USER_ESTIMATE" | "NONE";
+export type ChargeType = "LIFE_INSURANCE" | "UNEMPLOYMENT_INSURANCE" | "VEHICLE_INSURANCE" | "HANDLING_FEE" | "ADMIN_FEE" | "OTHER";
+export type ChargeCalc = "FIXED" | "PCT_BALANCE" | "PCT_ORIGINAL";
+export type ChargeFrequency = "EVERY_PERIOD" | "ANNUAL" | "ONCE";
+export type SupersededReason = "REPLACED_BY_TERMS" | "INCLUDED_IN_BALANCE";
+export type OverdueAction = "PAID" | "INCLUDED_IN_BALANCE";
+export type SolveField = "principal" | "rate" | "periods" | "installment" | "firstDueDate";
+
+/** Condiciones vigentes de un crédito con tasa (con su versión: también es el historial de tasas). */
+export type CreditTerms = {
+  id: string;
+  version: number;
+  effectiveFrom: string;
+  system: AmortizationSystem;
+  periodMonths: number;
+  dayCount: DayCount;
+  hasInterest: boolean;
+  rateType: RateType;
+  /** La tasa como se escribió (29.25) y su forma. */
+  rateInput: number | null;
+  rateKind: RateKind | null;
+  compoundingPerYear: number | null;
+  rateTiming: RateTiming | null;
+  /** Normalizadas, en texto decimal (0.2925). */
+  eaRate: string | null;
+  periodicRate: string | null;
+  rateSource: RateSource;
+  rateLabels: { ea: string; em: string } | null;
+  startDate: string | null;
+  principal: number;
+  accruedInterest: number;
+  lateInterest: number;
+  otherAccrued: number;
+  declaredDebt: number | null;
+  periods: number | null;
+  installment: number | null;
+  firstDueDate: string;
+  customPlan: unknown;
+  manualRows: unknown;
+  note: string | null;
+  createdAt: string;
+};
+
+export type CreditCharge = {
+  id: string;
+  name: string;
+  type: ChargeType;
+  calc: ChargeCalc;
+  /** Pesos (FIXED) o porcentaje (0.05 = 0,05 %), en texto decimal. */
+  value: string;
+  frequency: ChargeFrequency;
+  startDate: string | null;
+  endDate: string | null;
+  included: boolean;
+  accrued: number | null;
 };
 
 export type Credit = {
@@ -135,7 +233,33 @@ export type Credit = {
   createdAt: string;
   updatedAt: string;
   account: { id: string; name: string; color: string | null; archived: boolean };
+  mode: CreditMode;
+  kind: CreditKind | null;
+  lenderType: CreditLenderType | null;
+  ownership: CreditOwnership;
+  ownSharePct: number | null;
+  institution: string | null;
+  reference: string | null;
+  description: string | null;
+  holderName: string | null;
+  currency: string;
+  originalPrincipal: number | null;
+  disbursementDate: string | null;
+  originalTermPeriods: number | null;
+  installmentsPaidDeclared: number | null;
+  minimumPayment: number | null;
+  plannedPayment: number | null;
+  paymentDay: number | null;
+  legacyTotalMeaning: LegacyTotalMeaning | null;
+  financialSince: string | null;
+  terms: CreditTerms | null;
+  charges: CreditCharge[];
+  /** Capital que falta (solo créditos con tasa). */
+  principalOutstanding: number | null;
+  capitalProgress: { amortized: string | null; percent: string | null } | null;
   installments: CreditInstallment[];
+  /** Cuotas reemplazadas por condiciones nuevas: historia, ya no se pagan. */
+  replacedInstallments: CreditInstallment[];
   paidCount: number;
   paidTotal: number;
   pendingCount: number;
@@ -143,6 +267,284 @@ export type Credit = {
   overdueCount: number;
   overdueTotal: number;
   nextDue: { id: string; dueDate: string; amount: number; daysLate: number } | null;
+};
+
+/** Un aviso del motor, en español claro. `field` dice qué dato revisar. */
+export type EngineMessage = { level: "error" | "warning" | "info"; code: string; text: string; field?: string };
+
+export type RateOut = {
+  ea: string;
+  em: string;
+  periodic: string;
+  nominalMonthly: string;
+  daily365: string;
+  daily360: string;
+  input: { percent: string; kind: RateKind; compoundingPerYear: number | null; timing: RateTiming | null };
+  labels: { ea: string; em: string; emPrecise: string; nominalMonthly: string; daily: string };
+};
+
+export type RateEquivalence = RateOut & { messages: EngineMessage[] };
+
+/** Una fila de la tabla de amortización (dinero en texto con dos decimales). */
+export type ScheduleRow = {
+  kind: "INSTALLMENT" | "EXTRA";
+  seq: number | null;
+  date: string;
+  openingBalance: string;
+  interest: string;
+  principal: string;
+  insurance: string;
+  fees: string;
+  lateInterest: string;
+  payment: string;
+  closingBalance: string;
+  unpaidInterest: string;
+  cumulativePrincipal: string;
+  cumulativeInterest: string;
+  cumulativePaid: string;
+  charges: { name: string; amount: string; included: boolean; bucket: "insurance" | "fees" }[];
+};
+
+export type ScheduleSummary = {
+  principal: string;
+  periods: number;
+  firstDueDate: string | null;
+  endDate: string | null;
+  levelInstallment: string | null;
+  typicalPayment: string;
+  firstPayment: string;
+  lastPayment: string;
+  maxPayment: string;
+  totalPrincipal: string;
+  totalInterest: string;
+  totalInsurance: string;
+  totalFees: string;
+  totalLateInterest: string;
+  totalExtra: string;
+  totalPaid: string;
+  totalCost: string;
+  paidOff: boolean;
+  remainingBalance: string;
+};
+
+export type DebtCheck = {
+  expected: string;
+  declared: string | null;
+  difference: string | null;
+  matches: boolean | null;
+  message: EngineMessage | null;
+};
+
+/** Lo que el motor resolvió con lo que sabes (vista previa: 4 filas; tabla completa: todas). */
+export type SolveResponse = {
+  status: "OK" | "MISSING" | "INCONSISTENT";
+  solvedFor: "INSTALLMENT" | "PERIODS" | "PRINCIPAL" | "RATE" | "NOTHING" | null;
+  rateSource: RateSource;
+  values: {
+    principal: string | null;
+    periods: number | null;
+    installment: string | null;
+    typicalPayment: string | null;
+    lastPayment: string | null;
+    rate: RateOut | null;
+    noInterest: boolean;
+  };
+  missing: SolveField[];
+  messages: EngineMessage[];
+  assumptions: string[];
+  alternatives: { label: string; text: string }[];
+  schedule: {
+    summary: ScheduleSummary;
+    rate: RateOut | null;
+    periodicRate: string;
+    rows: ScheduleRow[];
+    rowsTotal: number;
+  } | null;
+  /** Avisos que dependen de hoy (cuotas anteriores a hoy) o de la deuda que escribiste. */
+  notices: EngineMessage[];
+  pastInstallments: number;
+  debt: DebtCheck | null;
+};
+
+export type ScenarioMetrics = {
+  principalOutstanding: string;
+  nextInstallment: string;
+  futureInterest: string;
+  futureCharges: string;
+  remainingInstallments: number;
+  endDate: string | null;
+  futureTotal: string;
+};
+
+export type ExtraScenario = ScenarioMetrics & {
+  interestSaved: string;
+  installmentsSaved: number;
+  monthlyRelief: string;
+  freeFrom: string | null;
+  balances: { date: string; balance: string }[];
+};
+
+/** Simular un abono: antes, reducir plazo, reducir cuota y cancelar todo. */
+export type ExtraComparison = {
+  date: string;
+  amount: string;
+  payoffAmount: string;
+  coversPayoff: boolean;
+  before: ScenarioMetrics & { balances: { date: string; balance: string }[] };
+  reduceTerm: ExtraScenario | null;
+  reduceInstallment: ExtraScenario | null;
+  payoff: { amount: string; interestSaved: string; installmentsSaved: number };
+  messages: EngineMessage[];
+  assumptions: string[];
+};
+
+/** «Tu plan»: lo que pasa si pagas lo que planeas cada periodo. */
+export type PlannedPaymentPlan =
+  | { plannedPayment: number; available: false; message: string }
+  | {
+      plannedPayment: number;
+      available: true;
+      rows: ScheduleRow[];
+      summary: ScheduleSummary;
+      saved: { interest: string; installments: number; endDate: string | null };
+      messages: EngineMessage[];
+    };
+
+export type CreditScheduleResponse = {
+  creditId: string;
+  terms: CreditTerms;
+  charges: CreditCharge[];
+  contract: { rows: ScheduleRow[]; summary: ScheduleSummary; rate: RateOut | null; messages: EngineMessage[]; assumptions: string[] };
+  installments: CreditInstallment[];
+  stats: {
+    principalOutstanding: number;
+    paidInterest: number;
+    paidPrincipal: number;
+    pendingInterest: number;
+    pendingCharges: number;
+    pendingTotal: number;
+    pendingCount: number;
+    overdueCount: number;
+    endDate: string | null;
+    pastNotRecorded: number;
+  };
+  plan: PlannedPaymentPlan | null;
+};
+
+/** Antes y después de completar la información financiera (o de cambiar condiciones). */
+export type FinancialPreview = SolveResponse & {
+  currentVersion: number;
+  versionMatches: boolean;
+  before: {
+    mode: CreditMode;
+    paidCount: number;
+    pendingCount: number;
+    pendingTotal: number;
+    installmentAmount: number;
+    endDate: string | null;
+    totalAmount: number;
+    legacyTotalMeaning: LegacyTotalMeaning | null;
+    principalOutstanding: number | null;
+    pendingInterest: number | null;
+    /** Seguros y cargos de las cuotas pendientes (solo créditos con tabla). */
+    pendingCharges: number | null;
+    nextDueDate: string | null;
+  };
+  after: { count: number; total: string; interest: string; charges: string; endDate: string | null; typicalPayment: string; firstDueDate: string } | null;
+  overdue: { id: string; dueDate: string; amount: number }[];
+  needsOverdueAction: boolean;
+  replacedCount: number;
+};
+
+/** Indicadores de todos tus créditos y «Tu camino hacia una vida sin deudas». */
+export type CreditsOverview = {
+  today: string;
+  counts: { active: number; finished: number; financial: number; withoutInfo: number };
+  pendingTotal: number;
+  ownPending: number;
+  othersPending: number;
+  principalOutstanding: number;
+  month: { key: string; total: number; paid: number; pending: number; interest: number };
+  overdue: { count: number; total: number };
+  nextDue: { creditId: string; name: string; dueDate: string; amount: number; daysLate: number } | null;
+  path: {
+    currentDebt: number;
+    monthlyCommitted: number;
+    nextToFinish: { creditId: string; name: string; endDate: string | null; freedMonthly: number } | null;
+    scheduledEndDate: string | null;
+    debtFreeDate: string | null;
+    pendingReasons: string[];
+    timeline: { creditId: string; name: string; endDate: string | null; freedMonthly: number }[];
+    cards: { id: string; name: string; balance: number }[];
+  };
+};
+
+export type RatePayload = { percent: number; kind: RateKind; compoundingPerYear?: number; timing?: RateTiming };
+
+export type ChargePayload = {
+  name: string;
+  type: ChargeType;
+  calc: ChargeCalc;
+  /** Pesos (FIXED) o porcentaje (0.05 = 0,05 %). */
+  value: number;
+  frequency: ChargeFrequency;
+  startDate?: string;
+  endDate?: string;
+  included: boolean;
+  accrued?: number;
+};
+
+/** Lo que sabes de tu crédito. Lo que no sabes, se deja vacío y el motor lo calcula si se puede. */
+export type LoanTermsPayload = {
+  system: AmortizationSystem;
+  principal?: number;
+  rate?: RatePayload;
+  noInterest?: boolean;
+  rateIsEstimate?: boolean;
+  rateType?: RateType;
+  periods?: number;
+  installment?: number;
+  periodMonths?: number;
+  dayCount?: DayCount;
+  startDate?: string;
+  firstDueDate?: string;
+  originalPrincipal?: number;
+  charges?: ChargePayload[];
+  accrued?: { interest?: number; late?: number; other?: number };
+  declaredDebt?: number;
+  customPayments?: { dueDate: string; amount: number }[];
+  customDefault?: number;
+  manualRows?: { dueDate: string; amount: number; principal?: number; interest?: number; insurance?: number; fees?: number }[];
+  note?: string;
+};
+
+/** Datos generales: se agregan o cambian sin recalcular nada. `null` borra el dato. */
+export type GeneralInfoPayload = {
+  kind?: CreditKind | null;
+  lenderType?: CreditLenderType | null;
+  ownership?: CreditOwnership;
+  ownSharePct?: number | null;
+  institution?: string | null;
+  reference?: string | null;
+  description?: string | null;
+  holderName?: string | null;
+  minimumPayment?: number | null;
+  plannedPayment?: number | null;
+  paymentDay?: number | null;
+  originalPrincipal?: number | null;
+  disbursementDate?: string | null;
+  originalTermPeriods?: number | null;
+  installmentsPaidDeclared?: number | null;
+};
+
+export type CreateFinancialPayload = GeneralInfoPayload & { mode: "FINANCIAL"; accountId: string; name: string; terms: LoanTermsPayload };
+
+export type CompleteFinancialPayload = GeneralInfoPayload & {
+  /** La versión de condiciones que viste (0 si no tenía): si cambió mientras tanto, la API responde 409. */
+  expectedVersion: number;
+  legacyTotalMeaning?: LegacyTotalMeaning;
+  overdueAction?: OverdueAction;
+  terms: LoanTermsPayload;
 };
 
 export type DueItem = {
@@ -293,7 +695,7 @@ export type ShortcutPayload = {
   merchant?: string;
 };
 export type CreditPayload = { accountId: string; name: string; totalAmount: number; installmentAmount: number; firstDueDate: string };
-export type CreditUpdate = { name?: string; accountId?: string; status?: CreditStatus; installmentAmount?: number };
+export type CreditUpdate = GeneralInfoPayload & { name?: string; accountId?: string; status?: CreditStatus; installmentAmount?: number };
 export type ReplanPayload = { count: number; amount: number; firstDueDate: string; lastAmount?: number };
 export type PayPayload = { paidDate?: string; paidAmount?: number; accountId?: string };
 export type InstallmentUpdate = { dueDate?: string; amount?: number };

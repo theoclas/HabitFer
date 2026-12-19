@@ -79,3 +79,132 @@ export function previewInstallments(total: number, cuota: number, firstKey: stri
   const count = Math.ceil(t / c);
   return { count, last: t - c * (count - 1), lastKey: addMonthsKey(firstKey, count - 1) };
 }
+
+/* ---------- Créditos con tasa: centavos, tasas y fechas largas ---------- */
+
+const MONTHS_LONG = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+const MONTHS_SHORT = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+
+function groupThousands(digits: string): string {
+  return digits.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+}
+
+/** Un valor de la API (texto decimal como «6426566.62») o un número; null si no es un número. */
+export function toAmount(value: string | number | null | undefined): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** «$ 1.500.000» o «$ 6.426.566,62»: los centavos solo salen si los hay (igual que la API). */
+export function formatMoney(amount: string | number | null | undefined, alwaysCents = false): string {
+  const n = toAmount(amount) ?? 0;
+  const cents = Math.round(Math.abs(n) * 100);
+  const int = Math.floor(cents / 100);
+  const dec = cents % 100;
+  const body = groupThousands(String(int)) + (dec || alwaysCents ? `,${String(dec).padStart(2, "0")}` : "");
+  return `${n < 0 && cents > 0 ? "−" : ""}$ ${body}`;
+}
+
+/** Para el eje de una gráfica: «$ 6,4 M», «$ 850 mil», «$ 0». */
+export function formatMoneyShort(amount: number): string {
+  const a = Math.abs(amount);
+  const sign = amount < 0 ? "−" : "";
+  if (a >= 1_000_000) {
+    const m = a / 1_000_000;
+    return `${sign}$ ${(m >= 100 ? Math.round(m).toString() : m.toFixed(1).replace(/\.0$/, "")).replace(".", ",")} M`;
+  }
+  if (a >= 1_000) return `${sign}$ ${Math.round(a / 1_000)} mil`;
+  return `${sign}$ ${Math.round(a)}`;
+}
+
+/** Una tasa (fracción) como porcentaje: 0.2925 → «29,25%». */
+export function formatPercent(fraction: string | number | null | undefined, decimals = 2): string {
+  const n = toAmount(fraction) ?? 0;
+  return `${(n * 100).toFixed(decimals).replace(".", ",")}%`;
+}
+
+/** Un porcentaje como se escribió (29.25 → «29,25%»), sin ceros de más y con hasta 4 decimales. */
+export function formatPercentInput(percent: number): string {
+  const fixed = (Math.round(percent * 10_000) / 10_000).toFixed(4).replace(/\.?0+$/, "");
+  return `${fixed.replace(".", ",")}%`;
+}
+
+const NOMINAL_SUFFIX: Record<number, string> = { 12: "M", 6: "B", 4: "T", 2: "S", 1: "A" };
+
+/** La tasa como la escribiste: «29,25% E.A.», «2,16% M.V.», «24% N.M.V.» (o N.T.A. si es anticipada). */
+export function formatRateInput(percent: number, kind: "EA" | "EM" | "NOMINAL", compoundingPerYear?: number | null, timing?: "VENCIDA" | "ANTICIPADA" | null): string {
+  const p = formatPercentInput(percent);
+  if (kind === "EA") return `${p} E.A.`;
+  if (kind === "EM") return `${p} M.V.`;
+  const per = NOMINAL_SUFFIX[compoundingPerYear ?? 12] ?? "M";
+  return `${p} N.${per}.${timing === "ANTICIPADA" ? "A" : "V"}.`;
+}
+
+/** «13 de enero de 2027»: siempre con el año (las fechas de un crédito suelen ser de otros años). */
+export function fullDate(key: string): string {
+  const [y, m, d] = key.split("-").map(Number);
+  if (!y || !m || !d) return key;
+  return `${d} de ${MONTHS_LONG[m - 1]} de ${y}`;
+}
+
+/** «13 ene 2027», para tablas angostas. */
+export function shortDate(key: string): string {
+  const [y, m, d] = key.split("-").map(Number);
+  if (!y || !m || !d) return key;
+  return `${d} ${MONTHS_SHORT[m - 1]} ${y}`;
+}
+
+/** «ene 2027», para ejes y listas cortas. */
+export function monthYear(key: string): string {
+  const [y, m] = key.split("-").map(Number);
+  if (!y || !m) return key;
+  return `${MONTHS_SHORT[m - 1]} ${y}`;
+}
+
+/**
+ * Lee un campo de plata con centavos (formato de Colombia): «1.500.000,50» → 1500000.5. Los puntos son de miles;
+ * la coma separa los centavos (o el punto, si los miles van con comas: «1,500,000.50»).
+ */
+export function parseMoneyCents(raw: string | number | undefined | null): number | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw === "number") return Number.isFinite(raw) ? Math.round(raw * 100) / 100 : null;
+  let s = raw.trim().replace(/[^\d.,]/g, "");
+  if (!s) return null;
+  let cents = "";
+  const last = Math.max(s.lastIndexOf("."), s.lastIndexOf(","));
+  if (last >= 0) {
+    const sep = s[last];
+    const tail = s.slice(last + 1);
+    const before = s.slice(0, last);
+    const other = sep === "," ? "." : ",";
+    if (tail.length <= 2 && (sep === "," || before.includes(other))) {
+      cents = tail;
+      s = before;
+    }
+  }
+  const digits = s.replace(/\D/g, "");
+  if (!digits && !cents) return null;
+  const n = Number(digits || "0") + (cents ? Number(cents.padEnd(2, "0")) / 100 : 0);
+  return Number.isFinite(n) && n <= 999_999_999_999.99 ? Math.round(n * 100) / 100 : null;
+}
+
+/** Lo que se ve en un campo de plata con centavos: 1500000.5 → «1.500.000,50». */
+export function formatThousandsCents(value: string | number | undefined | null): string {
+  if (value === undefined || value === null || value === "") return "";
+  const n = typeof value === "number" ? value : Number(String(value).replace(",", "."));
+  if (!Number.isFinite(n)) return "";
+  const cents = Math.round(Math.abs(n) * 100);
+  const dec = cents % 100;
+  return `${n < 0 ? "-" : ""}${groupThousands(String(Math.floor(cents / 100)))}${dec ? `,${String(dec).padStart(2, "0")}` : ""}`;
+}
+
+/** Lee un porcentaje: «29,25» o «29.25» → 29.25 (aquí el punto y la coma son decimales). */
+export function parsePercentInput(raw: string | number | undefined | null): number | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : null;
+  const s = raw.trim().replace(/\s|%/g, "").replace(",", ".");
+  if (!/^\d*\.?\d*$/.test(s) || s === "" || s === ".") return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+}

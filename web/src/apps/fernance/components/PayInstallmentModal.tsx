@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { apiErrorMessage } from "../../habitfer/format";
 import { payInstallment } from "../api";
 import { useFinanceContext } from "../context/FinanceContext";
-import { formatCop } from "../money";
+import { formatMoney } from "../money";
 import type { Credit } from "../types";
 import { longDate } from "./bits";
 import { MoneyInput } from "./MoneyInput";
@@ -20,6 +20,8 @@ export type PayTarget = {
   paidDate?: string | null;
   paidAmount?: number | null;
   paidAccountId?: string | null;
+  /** Crédito con tasa: sus cuotas tienen centavos. */
+  cents?: boolean;
 };
 
 type Props = {
@@ -84,7 +86,7 @@ export function PayInstallmentModal({ target, onClose, onDone }: Props) {
     >
       {target && (
         <p className="ff-hint" style={{ marginBottom: 14 }}>
-          {target.creditName}: cuota de {formatCop(target.amount)} que vence el {longDate(target.dueDate)}.
+          {target.creditName}: cuota de {formatMoney(target.amount)} que vence el {longDate(target.dueDate)}.
         </p>
       )}
       <Form form={form} layout="vertical" requiredMark={false}>
@@ -102,7 +104,7 @@ export function PayInstallmentModal({ target, onClose, onDone }: Props) {
           extra="Si pagaste más o menos que la cuota, pon el valor real."
           rules={[{ required: true, message: "Escribe el valor" }]}
         >
-          <MoneyInput />
+          <MoneyInput cents={target?.cents} />
         </Form.Item>
         <Form.Item name="accountId" label="Salió de la cuenta" rules={[{ required: true, message: "Elige la cuenta" }]}>
           <Select options={options} />

@@ -4,9 +4,19 @@ import type {
   BulkPayload,
   CategoryPayload,
   CategoryUpdate,
+  CompleteFinancialPayload,
+  CreateFinancialPayload,
   Credit,
   CreditPayload,
+  CreditScheduleResponse,
+  CreditsOverview,
   CreditUpdate,
+  ExtraComparison,
+  FinancialPreview,
+  LoanTermsPayload,
+  RateEquivalence,
+  RatePayload,
+  SolveResponse,
   FinanceAccount,
   FinanceAccountType,
   FinanceCategory,
@@ -209,6 +219,59 @@ export async function updateInstallment(id: string, payload: InstallmentUpdate) 
 
 export async function deleteInstallment(id: string) {
   const { data } = await api.delete<Credit>("/fernance/installments/" + id);
+  return data;
+}
+
+/* ---------- Créditos con tasa: motor (sin guardar) y crédito ---------- */
+
+/** Equivalencias de una tasa: E.A., E.M., nominal y diaria. */
+export async function engineRates(payload: RatePayload & { periodMonths?: number }, signal?: AbortSignal) {
+  const { data } = await api.post<RateEquivalence>("/fernance/engine/rates", payload, { signal });
+  return data;
+}
+
+/** Lo que sabes → lo que falta (cuota, plazo, capital o tasa implícita), con supuestos y avisos. */
+export async function engineSolve(terms: LoanTermsPayload, signal?: AbortSignal) {
+  const { data } = await api.post<SolveResponse>("/fernance/engine/solve", terms, { signal });
+  return data;
+}
+
+/** La tabla completa sin guardar. */
+export async function engineSchedule(terms: LoanTermsPayload, signal?: AbortSignal) {
+  const { data } = await api.post<SolveResponse>("/fernance/engine/schedule", terms, { signal });
+  return data;
+}
+
+export async function createFinancialCredit(payload: CreateFinancialPayload) {
+  const { data } = await api.post<Credit>("/fernance/credits", payload);
+  return data;
+}
+
+export async function fetchCreditsOverview() {
+  const { data } = await api.get<CreditsOverview>("/fernance/credits/overview");
+  return data;
+}
+
+export async function fetchCreditSchedule(id: string) {
+  const { data } = await api.get<CreditScheduleResponse>("/fernance/credits/" + id + "/schedule");
+  return data;
+}
+
+/** Antes y después de completar la información financiera o cambiar las condiciones. No guarda nada. */
+export async function previewFinancial(id: string, payload: CompleteFinancialPayload, signal?: AbortSignal) {
+  const { data } = await api.post<FinancialPreview>("/fernance/credits/" + id + "/financial/preview", payload, { signal });
+  return data;
+}
+
+/** Aplica la información financiera (o las condiciones nuevas). 409 si la versión cambió mientras tanto. */
+export async function applyFinancial(id: string, payload: CompleteFinancialPayload) {
+  const { data } = await api.put<Credit>("/fernance/credits/" + id + "/financial", payload);
+  return data;
+}
+
+/** ¿Qué pasa si abono? Antes, reducir plazo, reducir cuota y cancelar todo. No guarda nada. */
+export async function simulateExtraPayment(id: string, payload: { date: string; amount: number }, signal?: AbortSignal) {
+  const { data } = await api.post<ExtraComparison>("/fernance/credits/" + id + "/simulate/extra-payment", payload, { signal });
   return data;
 }
 

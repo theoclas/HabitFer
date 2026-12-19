@@ -44,6 +44,18 @@ const light: ThemeConfig = {
     InputNumber: { colorBgContainer: "#FFFFFF", activeBorderColor: "#B8901C", hoverBorderColor: "#8A978E" },
     Select: { colorBgContainer: "#FFFFFF", optionSelectedBg: "#F2E8C6" },
     DatePicker: { colorBgContainer: "#FFFFFF", activeBorderColor: "#B8901C", hoverBorderColor: "#8A978E" },
+    Table: {
+      colorBgContainer: "#FAFCF8",
+      headerBg: "#EEF2EB",
+      headerColor: "#2B3932",
+      headerSplitColor: "transparent",
+      rowHoverBg: "#F1F4EE",
+      borderColor: "#DDE5D9",
+      footerBg: "#EEF2EB",
+    },
+    Tooltip: { colorBgSpotlight: "#12201A", colorTextLightSolid: "#F1F5EF" },
+    Popover: { colorBgElevated: "#FFFFFF" },
+    Collapse: { headerBg: "#EEF2EB", contentBg: "#FAFCF8" },
   },
 };
 
@@ -77,6 +89,18 @@ const dark: ThemeConfig = {
     InputNumber: { colorBgContainer: "#0E1512", activeBorderColor: "#D4AF37", hoverBorderColor: "#5E6D64" },
     Select: { colorBgContainer: "#0E1512", optionSelectedBg: "#2B2613" },
     DatePicker: { colorBgContainer: "#0E1512", activeBorderColor: "#D4AF37", hoverBorderColor: "#5E6D64" },
+    Table: {
+      colorBgContainer: "#111915",
+      headerBg: "#17211C",
+      headerColor: "#CAD5CE",
+      headerSplitColor: "transparent",
+      rowHoverBg: "#17211C",
+      borderColor: "#23302A",
+      footerBg: "#17211C",
+    },
+    Tooltip: { colorBgSpotlight: "#22302A", colorTextLightSolid: "#EEF3EE" },
+    Popover: { colorBgElevated: "#17211C" },
+    Collapse: { headerBg: "#17211C", contentBg: "#111915" },
   },
 };
 

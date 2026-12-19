@@ -780,3 +780,444 @@ button.ff-row:focus-visible { outline: 2px solid var(--ff-oro-fill); outline-off
 .ff-row--compact { grid-template-columns: minmax(0, 1fr) auto; padding: 8px 2px; }
 .ff-teach { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .ff-teach > .ant-input { flex: 1 1 180px; width: auto; }
+
+/* =========================================================================
+   Créditos con tasa (fase 1): asistente, tabla de amortización, simulador y «Tu camino».
+   ========================================================================= */
+
+/* Colores de la gráfica del simulador, comprobados para daltonismo y contraste en los dos temas. */
+:root[data-ff-theme="light"] {
+  --ff-chart-term: #0f8a5f;
+  --ff-chart-cuota: #c9a227;
+  --ff-chart-base: #8a978e;
+}
+:root[data-ff-theme="dark"] {
+  --ff-chart-term: #2fae78;
+  --ff-chart-cuota: #c4961a;
+  --ff-chart-base: #5e6d64;
+}
+
+/* Ayudas */
+.ff-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.ff-block { display: block; }
+.ff-nowrap { white-space: nowrap; }
+.ff-grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+@media (max-width: 560px) { .ff-grid2 { grid-template-columns: minmax(0, 1fr); } }
+.ff-form,
+.ff-general { display: grid; gap: 14px; }
+
+/* Campos con etiqueta, ayuda y error */
+.ff-field__head { display: flex; align-items: center; gap: 4px; min-height: 24px; }
+.ff-field__label { font-size: 0.8rem; font-weight: 700; color: var(--ff-muted); }
+.ff-field__extra { margin: 0; font-size: 0.8rem; line-height: 1.4; color: var(--ff-muted); }
+.ff-field__error { margin: 0; font-size: 0.8rem; line-height: 1.4; font-weight: 600; color: var(--ff-cobre); }
+
+/* El «?» del glosario */
+.ff-help {
+  border: 0;
+  background: transparent;
+  color: var(--ff-muted);
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  cursor: pointer;
+  font-size: 14px;
+  vertical-align: middle;
+  flex: none;
+}
+.ff-help:hover { color: var(--ff-oro); }
+.ff-help:focus-visible { outline: 2px solid var(--ff-oro-fill); outline-offset: 1px; }
+.ff-help-label { display: inline-flex; align-items: center; gap: 2px; flex-wrap: wrap; }
+.ff-help__text { margin: 0; max-width: 300px; line-height: 1.45; }
+.ff-check-help { display: inline-flex; align-items: center; gap: 2px; flex-wrap: wrap; }
+
+/* Avisos del motor */
+.ff-note {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  background: var(--ff-sunk);
+  color: var(--ff-body);
+  border-left: 3px solid var(--ff-faint);
+}
+.ff-note--info { background: var(--ff-esmeralda-soft); border-left-color: var(--ff-esmeralda); color: var(--ff-ink); }
+.ff-note--warning { background: var(--ff-oro-soft); border-left-color: var(--ff-oro-fill); color: var(--ff-ink); }
+.ff-note--error { background: var(--ff-cobre-soft); border-left-color: var(--ff-cobre); color: var(--ff-ink); }
+.ff-note .ff-chip { margin-right: 4px; }
+
+/* Tasa */
+.ff-rate { display: grid; gap: 8px; }
+.ff-rate__row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 8px; }
+.ff-rate__eq { margin: 0; font-size: 0.84rem; line-height: 1.4; color: var(--ff-muted); }
+.ff-rate__eq.is-loading { opacity: 0.6; }
+
+/* «Lo que sabes» */
+.ff-terms { display: grid; gap: 14px; }
+.ff-terms__more { display: grid; gap: 16px; }
+.ff-terms__group {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--ff-line);
+  border-radius: 14px;
+  background: var(--ff-surface);
+  min-width: 0;
+}
+.ff-terms__title { margin: 0; font: 700 0.95rem/1.25 var(--ff-display); color: var(--ff-ink); }
+
+/* Seguros y cargos */
+.ff-charges { display: grid; gap: 12px; }
+.ff-charge { margin: 0; border: 1px solid var(--ff-line); border-radius: 12px; padding: 8px 12px 12px; display: grid; gap: 10px; min-width: 0; }
+.ff-charge__legend { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 0; font-weight: 700; font-size: 0.9rem; color: var(--ff-ink); }
+
+/* Cronograma escrito o pegado */
+.ff-manual { display: grid; gap: 10px; }
+.ff-manual__paste { display: grid; gap: 8px; }
+.ff-manual__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.ff-manual__row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ff-manual__row > .ant-picker,
+.ff-manual__row > .ant-input-number,
+.ff-manual__row > .ant-input-number-affix-wrapper { flex: 1 1 140px; min-width: 0; }
+.ff-manual__n {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex: none;
+  font: 700 0.72rem/1 var(--ff-display);
+  background: var(--ff-sunk);
+  color: var(--ff-muted);
+}
+
+/* La hoja del asistente */
+.ff-wizard__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: grid;
+  gap: 16px;
+  align-content: start;
+  padding: 14px max(16px, env(safe-area-inset-right, 0px)) 18px max(16px, env(safe-area-inset-left, 0px));
+}
+.ff-wizard__form { display: grid; gap: 14px; min-width: 0; }
+.ff-wizard__review { display: grid; gap: 12px; min-width: 0; }
+.ff-wizard__review > .ff-hint { margin-top: -8px; }
+.ff-wizard__foot {
+  flex: none;
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px max(16px, env(safe-area-inset-right, 0px)) max(14px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+  border-top: 1px solid var(--ff-line);
+  background: var(--ff-surface);
+}
+.ff-wizard__foot .ant-btn { flex: 1 1 0; max-width: 240px; }
+
+.ff-steps { list-style: none; margin: 0; padding: 0; display: flex; gap: 6px; }
+.ff-steps li {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 3px solid var(--ff-sunk);
+  font-size: 0.8rem;
+  color: var(--ff-muted);
+}
+.ff-steps li.is-current { color: var(--ff-ink); font-weight: 700; border-bottom-color: var(--ff-oro-fill); }
+.ff-steps li.is-done { border-bottom-color: var(--ff-esmeralda); }
+.ff-steps__n {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex: none;
+  font: 700 0.7rem/1 var(--ff-display);
+  background: var(--ff-sunk);
+}
+.ff-steps li.is-current .ff-steps__n { background: var(--ff-oro-fill); color: #1b1505; }
+.ff-steps__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.ff-kinds { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 8px; }
+.ff-kind {
+  width: 100%;
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--ff-line);
+  background: var(--ff-surface);
+  color: var(--ff-ink);
+  font: 600 0.92rem/1.2 var(--ff-text);
+  text-align: left;
+  cursor: pointer;
+}
+.ff-kind:hover { border-color: var(--ff-oro-fill); }
+.ff-kind.is-active { border-color: var(--ff-oro-fill); background: var(--ff-oro-soft); }
+.ff-kind:focus-visible { outline: 2px solid var(--ff-oro-fill); outline-offset: 2px; }
+.ff-kind__icon { font-size: 1.3rem; line-height: 1; }
+
+.ff-quick { margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--ff-oro-soft); color: var(--ff-ink); font-size: 0.92rem; font-variant-numeric: tabular-nums; }
+.ff-quick.is-loading { opacity: 0.65; }
+
+/* Lo que resolvió el motor */
+.ff-solve { display: grid; gap: 12px; min-width: 0; }
+.ff-solve.is-loading { opacity: 0.7; }
+.ff-solve__hero { display: grid; gap: 12px; }
+.ff-solve__label { display: block; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ff-muted); }
+.ff-solve__big { display: block; margin: 2px 0 6px; font: 800 clamp(1.7rem, 5vw, 2.2rem)/1.1 var(--ff-display); color: var(--ff-ink); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+dl.ff-kv { margin: 0; }
+.ff-kv dt { margin: 0; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ff-muted); font-weight: 700; }
+.ff-kv dd { margin: 0; font: 700 1.05rem/1.2 var(--ff-display); color: var(--ff-ink); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
+.ff-sums { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.ff-sums > div { padding: 10px 12px; border-radius: 12px; border: 1px solid var(--ff-line); display: grid; gap: 2px; min-width: 0; }
+.ff-sums dt { margin: 0; font-size: 0.78rem; font-weight: 600; color: var(--ff-muted); }
+.ff-sums dd { margin: 0; font: 700 1.02rem/1.2 var(--ff-display); color: var(--ff-ink); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.ff-sums > .ff-sums__total { background: var(--ff-sunk); border-color: transparent; }
+
+/* Capital, intereses y seguros: el color va en la marca, el número en tinta */
+.ff-parthead { display: inline-flex; align-items: center; gap: 6px; }
+.ff-swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex: none; }
+.ff-swatch--capital { background: var(--ff-esmeralda); }
+.ff-swatch--interest { background: var(--ff-cobre); }
+.ff-swatch--insurance { background: var(--ff-oro-fill); }
+.ff-parts { display: flex; gap: 2px; height: 6px; width: 100%; min-width: 60px; border-radius: 99px; overflow: hidden; }
+.ff-parts > i { display: block; height: 100%; }
+.ff-parts__capital { background: var(--ff-esmeralda); }
+.ff-parts__interest { background: var(--ff-cobre); }
+.ff-parts__insurance { background: var(--ff-oro-fill); }
+
+/* Tablas pequeñas (vista previa, comparación, saldo por fecha) */
+.ff-mini { overflow-x: auto; }
+.ff-mini__table { width: 100%; border-collapse: collapse; font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+.ff-mini__table th { text-align: left; font-weight: 700; font-size: 0.72rem; color: var(--ff-muted); padding: 6px; border-bottom: 1px solid var(--ff-line); white-space: nowrap; }
+.ff-mini__table td { padding: 6px; border-bottom: 1px solid var(--ff-line); color: var(--ff-body); }
+.ff-mini__table .is-num { text-align: right; white-space: nowrap; }
+.ff-mini__gap td { text-align: center; color: var(--ff-faint); padding: 2px; }
+/* En el teléfono la vista previa muestra cuota y saldo; las partes de cada cuota quedan en la tabla completa. */
+@media (max-width: 440px) {
+  .ff-mini__part { display: none; }
+}
+
+.ff-assume { display: grid; gap: 6px; padding: 10px 12px; border-radius: 12px; border: 1px dashed var(--ff-line); }
+.ff-assume__title { margin: 0; font: 700 0.76rem/1.2 var(--ff-text); text-transform: uppercase; letter-spacing: 0.06em; color: var(--ff-muted); }
+.ff-assume ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 0.86rem; color: var(--ff-body); }
+
+.ff-compare { display: grid; gap: 8px; overflow-x: auto; min-width: 0; }
+.ff-compare__table { width: 100%; border-collapse: collapse; font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+.ff-compare__table th,
+.ff-compare__table td { padding: 8px 10px; border-bottom: 1px solid var(--ff-line); text-align: right; }
+.ff-compare__table thead th { font-size: 0.78rem; font-weight: 700; color: var(--ff-muted); white-space: nowrap; }
+.ff-compare__table th[scope="row"] { text-align: left; font-weight: 600; color: var(--ff-body); position: sticky; left: 0; background: var(--ff-surface); }
+.ff-compare__table td { color: var(--ff-ink); }
+.ff-compare__table tr.is-strong td { font-weight: 700; color: var(--ff-esmeralda); }
+.ff-compare__table--3 { min-width: 540px; }
+.ff-compare__swipe { display: none; }
+@media (max-width: 600px) { .ff-compare__swipe { display: block; margin: 0; } }
+.ff-compare__notes { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 0.86rem; color: var(--ff-body); }
+
+/* Escoger una opción con explicación */
+.ff-choices { display: grid !important; gap: 8px; width: 100%; }
+.ff-choice {
+  display: flex !important;
+  align-items: flex-start;
+  margin: 0 !important;
+  padding: 12px;
+  border: 1px solid var(--ff-line);
+  border-radius: 14px;
+  background: var(--ff-surface);
+}
+.ff-choice.ant-radio-wrapper-checked { border-color: var(--ff-oro-fill); background: var(--ff-oro-soft); }
+.ff-choice > span:last-child { display: grid; gap: 2px; }
+.ff-choice strong { color: var(--ff-ink); }
+.ff-choice strong + span { color: var(--ff-muted); font-size: 0.86rem; line-height: 1.4; }
+
+.ff-overdue { display: grid; gap: 10px; padding: 12px; border-radius: 14px; border: 1px solid var(--ff-cobre); background: var(--ff-cobre-soft); }
+.ff-overdue__list { margin: 0; padding-left: 18px; font-size: 0.88rem; color: var(--ff-ink); }
+
+/* Tabla de amortización */
+.ff-amort { display: grid; gap: 12px; min-width: 0; }
+/* Que una tabla ancha se desplace dentro de su tarjeta en vez de estirarla. */
+.ff-amort > *,
+.ff-sim > *,
+.ff-solve > *,
+.ff-terms > *,
+.ff-conditions > *,
+.ff-wizard__form > *,
+.ff-card > .ff-amort,
+.ff-card > .ff-sim { min-width: 0; }
+.ff-amort__head { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+.ff-amort__filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.ff-amort__filters > * { flex: 1 1 150px; min-width: 0; }
+.ff-sums--row { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+/* En el teléfono, cada total en su renglón (nombre a la izquierda, cifra a la derecha): las cifras no se parten. */
+@media (max-width: 440px) {
+  .ff-sums,
+  .ff-sums--row { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .ff-sums > div { grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; column-gap: 10px; }
+  .ff-sums dd { white-space: nowrap; overflow-wrap: normal; text-align: right; }
+}
+.ff-cell-pay { display: grid; gap: 4px; justify-items: end; }
+.ff-cell-pay .ff-parts { width: 90px; }
+.ff-cell-status { display: grid; gap: 2px; justify-items: start; }
+.ff-table .ant-table { font-variant-numeric: tabular-nums; }
+.ff-table .ant-table-tbody > tr > td { white-space: nowrap; }
+.ff-table .ant-table-tbody > tr.is-late > td { background: var(--ff-cobre-soft); }
+.ff-table .ant-table-tbody > tr.is-done > td { color: var(--ff-muted); }
+.ff-amort__cards { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.ff-amort__card { border: 1px solid var(--ff-line); border-radius: 14px; background: var(--ff-surface); }
+.ff-amort__card > summary {
+  list-style: none;
+  cursor: pointer;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 6px 10px;
+  align-items: center;
+  padding: 10px 12px;
+  border-radius: 14px;
+}
+.ff-amort__card > summary::-webkit-details-marker { display: none; }
+.ff-amort__card > summary:focus-visible { outline: 2px solid var(--ff-oro-fill); outline-offset: 2px; }
+.ff-amort__card > summary .ff-chip { grid-column: 1 / 3; justify-self: start; }
+.ff-amort__card > summary .ff-parts { width: 90px; justify-self: end; }
+.ff-amort__card[open] > summary { border-bottom: 1px solid var(--ff-line); border-radius: 14px 14px 0 0; }
+.ff-amort__card .ff-kv { padding: 10px 12px 12px; }
+/* El detalle de una cuota abierta: renglones compactos (nombre y cifra), como un extracto. */
+.ff-amort__card .ff-kv { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.ff-amort__card .ff-kv > div {
+  background: none;
+  border-radius: 0;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--ff-line);
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 10px;
+}
+.ff-amort__card .ff-kv > div:last-child { border-bottom: 0; }
+.ff-amort__card .ff-kv dt { font-size: 0.78rem; letter-spacing: 0.02em; text-transform: none; }
+.ff-amort__card .ff-kv dt span { font: inherit; letter-spacing: inherit; text-transform: none; color: inherit; }
+.ff-amort__card .ff-kv dd { font-size: 0.95rem; white-space: nowrap; overflow-wrap: normal; text-align: right; }
+.ff-amort__n { font: 700 0.78rem/1 var(--ff-display); color: var(--ff-muted); white-space: nowrap; }
+.ff-amort__date { font-size: 0.86rem; color: var(--ff-body); min-width: 0; }
+.ff-amort__pay { color: var(--ff-ink); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+
+/* Simulador de abonos y su gráfica */
+.ff-sim { display: grid; gap: 12px; min-width: 0; }
+.ff-sim .is-loading { opacity: 0.7; }
+.ff-sim > div { display: grid; gap: 12px; min-width: 0; }
+.ff-chart { margin: 0; display: grid; gap: 8px; min-width: 0; }
+.ff-chart__head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.ff-chart__title { font: 700 0.95rem/1.2 var(--ff-display); color: var(--ff-ink); }
+.ff-chart__plot { width: 100%; height: 260px; }
+.ff-chart__table { max-height: 320px; overflow: auto; border: 1px solid var(--ff-line); border-radius: 12px; }
+.ff-chart__table:focus-visible { outline: 2px solid var(--ff-oro-fill); outline-offset: 2px; }
+.ff-linkbtn {
+  border: 0;
+  background: transparent;
+  color: var(--ff-oro);
+  font: 600 0.88rem/1 var(--ff-text);
+  cursor: pointer;
+  padding: 6px 4px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ff-linkbtn:focus-visible { outline: 2px solid var(--ff-oro-fill); outline-offset: 2px; border-radius: 6px; }
+.ff-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.84rem; color: var(--ff-body); }
+.ff-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.ff-legend__line { width: 18px; height: 0; border-top: 2px solid var(--ff-chart-base); display: inline-block; flex: none; }
+.ff-legend__line.is-term { border-top-color: var(--ff-chart-term); }
+.ff-legend__line.is-cuota { border-top-color: var(--ff-chart-cuota); }
+.ff-tip {
+  background: var(--ff-surface);
+  border: 1px solid var(--ff-line);
+  border-radius: 10px;
+  padding: 8px 10px;
+  box-shadow: var(--ff-shadow);
+  display: grid;
+  gap: 4px;
+  font-size: 0.82rem;
+  color: var(--ff-body);
+}
+.ff-tip b { color: var(--ff-ink); }
+.ff-tip__row { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+
+/* «Tu camino hacia una vida sin deudas» (dentro del billete) */
+.ff-path { margin: 8px 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+.ff-path > div { display: grid; gap: 2px; padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.05); border: 1px solid var(--ff-bill-line); min-width: 0; }
+.ff-path dt { margin: 0; font-size: 0.7rem; letter-spacing: 0.08em; text-transform: uppercase; font-weight: 700; color: var(--ff-bill-oro); }
+.ff-path dd { margin: 0; font: 700 1rem/1.25 var(--ff-display); color: var(--ff-bill-ink); overflow-wrap: anywhere; }
+.ff-path dd a { color: var(--ff-bill-ink); text-decoration: underline; text-underline-offset: 3px; }
+.ff-path dd a:focus-visible { outline: 2px solid var(--ff-bill-oro); outline-offset: 2px; border-radius: 4px; }
+.ff-path__reasons { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; font-size: 0.86rem; color: var(--ff-bill-muted); }
+.ff-path__timeline { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; font-size: 0.84rem; color: var(--ff-bill-muted); font-variant-numeric: tabular-nums; }
+.ff-path__timeline li { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; gap: 8px; }
+.ff-path__name { color: var(--ff-bill-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Página de créditos y detalle */
+.ff-credits-top { display: grid; gap: 12px; }
+/* Indicadores de créditos: las cifras con centavos nunca se parten por la mitad; en el teléfono las dos grandes van a lo ancho. */
+.ff-tiles--kpi .ff-tile__value { overflow-wrap: normal; }
+@media (max-width: 560px) {
+  .ff-tiles--kpi > .ff-tile:nth-child(-n + 2) { grid-column: 1 / -1; }
+  .ff-tiles--kpi .ff-tile__value { font-size: 1.08rem; }
+}
+.ff-tile__sub { font-size: 0.78rem; line-height: 1.35; color: var(--ff-muted); overflow-wrap: anywhere; }
+.ff-tile--late .ff-tile__sub { color: var(--ff-cobre); }
+.ff-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.ff-credit__icon { margin-right: 6px; }
+.ff-cta { display: grid; gap: 10px; padding: 12px 14px; border-radius: 14px; background: var(--ff-oro-soft); border: 1px solid var(--ff-oro-fill); }
+.ff-cta p { margin: 0; color: var(--ff-ink); font-size: 0.92rem; line-height: 1.45; }
+.ff-cta .ant-btn { justify-self: start; }
+.ff-tabs { max-width: 100%; }
+@media (max-width: 560px) {
+  .ff-tabs .ant-segmented-item-label {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    font-size: 0.8rem;
+    line-height: 1.15;
+    min-height: 40px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4px 6px;
+  }
+}
+.ff-inst__parts { gap: 4px 12px; }
+.ff-inst__parts > span { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
+.ff-replaced { border-top: 1px solid var(--ff-line); padding-top: 10px; }
+.ff-replaced summary { cursor: pointer; color: var(--ff-muted); font-weight: 600; font-size: 0.9rem; }
+.ff-replaced summary:focus-visible { outline: 2px solid var(--ff-oro-fill); outline-offset: 2px; border-radius: 6px; }
+.ff-replaced ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; font-size: 0.86rem; color: var(--ff-muted); }
+.ff-conditions { display: grid; gap: 16px; }
+.ff-deflist { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px 16px; }
+.ff-deflist dt { margin: 0 0 2px; font-size: 0.76rem; font-weight: 700; color: var(--ff-muted); }
+.ff-deflist dd { margin: 0; color: var(--ff-ink); overflow-wrap: anywhere; }
+.ff-charges-list { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 0.9rem; color: var(--ff-body); }
+@media (prefers-reduced-motion: reduce) {
+  .ff-solve,
+  .ff-quick,
+  .ff-sim .is-loading { transition: none; }
+}
