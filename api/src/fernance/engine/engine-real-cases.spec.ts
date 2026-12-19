@@ -1,6 +1,12 @@
 import { existsSync, readFileSync } from 'node:fs';
 import {
   buildSchedule,
+  fxScenarios,
+  monthBudget,
+  projectDebt,
+  projectPlans,
+  type BudgetLine,
+  type DebtSpec,
   checkDeclaredDebt,
   compareExtraPayment,
   dec,
@@ -34,7 +40,16 @@ interface Expectation {
 interface RealCase {
   id: string;
   tipo:
-    'debtCheck' | 'remaining' | 'solve' | 'schedule' | 'extra' | 'pendiente';
+    | 'debtCheck'
+    | 'remaining'
+    | 'solve'
+    | 'schedule'
+    | 'extra'
+    | 'plan'
+    | 'plans'
+    | 'fx'
+    | 'budget'
+    | 'pendiente';
   entrada?: Record<string, unknown>;
   espera?: Expectation[];
 }
@@ -70,6 +85,14 @@ function run(c: RealCase): unknown {
         input.date as DateKey,
         input.amount as string,
       );
+    case 'plan':
+      return projectDebt(input as unknown as DebtSpec);
+    case 'plans':
+      return projectPlans(input.debts as DebtSpec[]);
+    case 'fx':
+      return fxScenarios(input as unknown as Parameters<typeof fxScenarios>[0]);
+    case 'budget':
+      return monthBudget(input.lines as BudgetLine[], input.month as string);
     default:
       return undefined;
   }

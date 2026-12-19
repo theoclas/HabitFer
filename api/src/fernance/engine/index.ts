@@ -4,6 +4,10 @@
  */
 export * from './allocation';
 export * from './annuity';
+export * from './budget';
+export * from './card-cycle';
+export * from './card-purchase';
+export * from './cashflow';
 export * from './charges';
 export * from './dates';
 export * from './decimal';
@@ -11,9 +15,12 @@ export * from './errors';
 export * from './existing-loan';
 export * from './extra-payment';
 export * from './format';
+export * from './fx';
 export * from './implied-rate';
 export * from './payment-plan';
+export * from './plan-projection';
 export * from './rates';
+export * from './recurrence';
 export * from './schedule';
 export * from './solve';
 export * from './types';

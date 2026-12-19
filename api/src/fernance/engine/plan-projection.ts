@@ -1,0 +1,688 @@
+import {
+  addDaysKey,
+  addMonthsKey,
+  isDateKey,
+  longDateEs,
+  type DateKey,
+} from './dates';
+import {
+  cents,
+  dec,
+  decOrNull,
+  maxDec,
+  minDec,
+  moneyStr,
+  ZERO,
+  type Dec,
+  type DecLike,
+} from './decimal';
+import { EngineError, info, warning, type EngineMessage } from './errors';
+import { fmtEM, fmtMoney } from './format';
+import { dayInMonth } from './recurrence';
+import { MAX_PERIODS } from './types';
+
+/**
+ * Planes de pago: cómo quedaría una deuda (un crédito o una tarjeta) si se paga como dice el plan. Solo proyecta:
+ * nunca mueve plata. Mes a mes: intereses sobre lo que se debe, los cargos, lo que pide el contrato (la cuota o el
+ * mínimo) y lo que el plan presupuesta. Se paga lo mayor de los dos; lo que se pague de más baja la deuda.
+ *
+ * Un abono es plata aparte: en un mes sin pago mensual del plan, en un crédito (o en una deuda con pago planeado) se
+ * suma a la cuota o a ese pago. En una tarjeta sin pago planeado, el abono es el pago de ese mes (si es menos que el
+ * mínimo, se paga el mínimo).
+ *
+ * Mientras se paga justo lo del contrato, se usan los intereses y cargos de cada cuota guardada (así, sin plan, la
+ * proyección es la tabla del crédito). Desde el primer pago de más, los intereses salen del saldo: saldo × tasa.
+ *
+ * Con varias deudas, una regla «al terminar X, pasar $300.000 a Y» se activa en el primer pago de Y después del día
+ * en que la proyección termina X.
+ */
+
+export const PLAN_STEP_KINDS = [
+  'RECURRING',
+  'ONE_TIME',
+  'PAYOFF',
+  'ROLLOVER',
+] as const;
+export type PlanStepKind = (typeof PLAN_STEP_KINDS)[number];
+
+export interface PlanStepSpec {
+  kind: PlanStepKind;
+  /** El valor. En PAYOFF no se usa (lo que falte); en ROLLOVER, null = lo que pagaba la otra deuda. */
+  amount?: DecLike | null;
+  /** Desde (RECURRING y ROLLOVER) o la fecha (ONE_TIME y PAYOFF). */
+  startDate?: DateKey | null;
+  /** Hasta (RECURRING), incluida. */
+  endDate?: DateKey | null;
+  /** O cuántas veces (RECURRING): un pago por mes desde `startDate`. */
+  repetitions?: number | null;
+  /** ROLLOVER: la otra deuda (su `key`). */
+  afterDebt?: string | null;
+  label?: string | null;
+}
+
+/** Lo que el contrato pide en una fecha (una cuota pendiente o un extracto). */
+export interface DebtDue {
+  date: DateKey;
+  amount: DecLike;
+  /** Intereses de esa cuota según su tabla. */
+  interest?: DecLike | null;
+  /** Seguros y cargos de esa cuota. */
+  charges?: DecLike | null;
+}
+
+export interface DebtSpec {
+  /** «credit:<id>» o «card:<id>». */
+  key: string;
+  name: string;
+  /** Lo que se debe hoy: el capital (crédito) o el saldo (tarjeta), en la moneda de la deuda. */
+  balance: DecLike;
+  /** Tasa mensual en fracción. null = no se sabe (se proyecta sin intereses y se avisa). */
+  monthlyRate: DecLike | null;
+  /** La deuda no lleva tasa a propósito (un crédito sin información financiera): no se avisa que falta. */
+  noRateInfo?: boolean;
+  /** La tasa la supuso la persona (simulación estimada). */
+  rateEstimated?: boolean;
+  /** Cargo fijo de cada pago cuando ya no hay cuotas del contrato (la cuota de manejo). */
+  monthlyFee?: DecLike | null;
+  /** Lo que pide el contrato en cada fecha, en orden. */
+  dues: DebtDue[];
+  /** Las cuotas del contrato terminan la deuda (un crédito): la última cierra lo que falte. */
+  duesCloseDebt?: boolean;
+  /** Primera fecha de pago (la próxima cuota o la próxima fecha límite). */
+  firstPaymentDate: DateKey;
+  /** El día de pago de cada mes, después de las fechas del contrato. */
+  paymentDay: number;
+  /** Sin plan: lo que se paga cada mes (el pago mensual deseado). Si no hay, lo que pide el contrato. */
+  defaultPayment?: DecLike | null;
+  steps: PlanStepSpec[];
+  /** Hoy: los abonos y las liquidaciones con fecha anterior ya pasaron y no se cuentan. */
+  today?: DateKey | null;
+}
+
+export interface ProjectionRow {
+  date: DateKey;
+  opening: string;
+  interest: string;
+  charges: string;
+  /** Lo que pide el contrato ese mes. */
+  required: string;
+  /** Lo que presupuesta el plan ese mes. */
+  planned: string;
+  /** Lo que se paga (lo mayor de los dos, sin pasarse de lo que se debe). */
+  payment: string;
+  principal: string;
+  closing: string;
+  /** Lo presupuestado que no hizo falta (el último mes). */
+  leftover: string;
+  /** «Abono de la prima», «Liquidar», «Llega lo de X»… */
+  notes: string[];
+}
+
+export interface DebtProjection {
+  key: string;
+  name: string;
+  rows: ProjectionRow[];
+  /** El día del último pago, o null si no termina en el horizonte. */
+  payoffDate: DateKey | null;
+  lastPayment: string | null;
+  totalInterest: string;
+  totalCharges: string;
+  totalPaid: string;
+  leftoverTotal: string;
+  /** Lo que queda libre cada mes después de terminar (lo que el plan o la cuota pagaban). */
+  freed: { from: DateKey; monthly: string } | null;
+  rateUnknown: boolean;
+  rateEstimated: boolean;
+  hasPlan: boolean;
+  messages: EngineMessage[];
+  assumptions: string[];
+}
+
+export interface PlansProjection {
+  debts: DebtProjection[];
+  /** El día en que termina la última deuda (solo si todas terminan). */
+  debtFreeDate: DateKey | null;
+  /** Las deudas en el orden en que terminan. */
+  timeline: {
+    key: string;
+    name: string;
+    payoffDate: DateKey;
+    freedMonthly: string;
+  }[];
+}
+
+const HALF_CENT = dec('0.005');
+/** Más que lo que acepta un crédito (1.000 % E.A. ≈ 22,1 % M.V.): una deuda guardada siempre se puede proyectar. */
+const MAX_MONTHLY = dec('0.25');
+
+interface Rollover {
+  after: DateKey;
+  amount: Dec;
+  fromName: string;
+}
+
+function checkStep(s: PlanStepSpec, i: number) {
+  const field = `steps.${i}`;
+  if (!PLAN_STEP_KINDS.includes(s.kind))
+    throw new EngineError(
+      'INVALID_INPUT',
+      'Un paso del plan no es válido.',
+      field,
+    );
+  for (const [v, f] of [
+    [s.startDate, 'startDate'],
+    [s.endDate, 'endDate'],
+  ] as const)
+    if (v && !isDateKey(v))
+      throw new EngineError(
+        'INVALID_DATE',
+        'Una fecha del plan no es válida.',
+        `${field}.${f}`,
+      );
+  if (s.kind !== 'ROLLOVER' && !s.startDate)
+    throw new EngineError(
+      'MISSING_DATA',
+      'Falta la fecha de un paso del plan.',
+      `${field}.startDate`,
+    );
+  const a = decOrNull(s.amount ?? null);
+  if (
+    (s.kind === 'RECURRING' || s.kind === 'ONE_TIME') &&
+    (a === null || a.lte(0))
+  )
+    throw new EngineError(
+      'INVALID_INPUT',
+      'El valor de cada paso debe ser mayor que cero.',
+      `${field}.amount`,
+    );
+  if (s.kind === 'ROLLOVER') {
+    if (!s.afterDebt)
+      throw new EngineError(
+        'MISSING_DATA',
+        'Falta de cuál deuda llega la plata.',
+        `${field}.afterDebt`,
+      );
+    if (a !== null && a.lte(0))
+      throw new EngineError(
+        'INVALID_INPUT',
+        'El valor de cada paso debe ser mayor que cero.',
+        `${field}.amount`,
+      );
+  }
+  if (s.endDate && s.startDate && s.endDate < s.startDate)
+    throw new EngineError(
+      'DATE_ORDER',
+      'En un paso del plan, «hasta» es antes de «desde».',
+      `${field}.endDate`,
+    );
+  if (
+    s.repetitions !== null &&
+    s.repetitions !== undefined &&
+    (!Number.isInteger(s.repetitions) ||
+      s.repetitions < 1 ||
+      s.repetitions > MAX_PERIODS)
+  )
+    throw new EngineError(
+      'INVALID_INPUT',
+      'Las veces van de 1 a 600.',
+      `${field}.repetitions`,
+    );
+}
+
+function checkDebt(d: DebtSpec) {
+  if (dec(d.balance).lt(0))
+    throw new EngineError(
+      'INVALID_INPUT',
+      'Lo que se debe no puede ser negativo.',
+      'balance',
+    );
+  if (!isDateKey(d.firstPaymentDate))
+    throw new EngineError(
+      'INVALID_DATE',
+      'La primera fecha de pago no es válida.',
+      'firstPaymentDate',
+    );
+  if (!Number.isInteger(d.paymentDay) || d.paymentDay < 1 || d.paymentDay > 31)
+    throw new EngineError(
+      'INVALID_INPUT',
+      'El día de pago va de 1 a 31.',
+      'paymentDay',
+    );
+  const r = decOrNull(d.monthlyRate);
+  if (r !== null && (r.lt(0) || r.gt(MAX_MONTHLY)))
+    throw new EngineError(
+      'RATE_OUT_OF_RANGE',
+      'La tasa mensual debe estar entre 0 % y 25 %.',
+      'monthlyRate',
+    );
+  d.steps.forEach(checkStep);
+}
+
+/** Un pago por mes: `repetitions` veces desde `startDate` es lo mismo que «hasta un día antes de N meses después». */
+export function stepEnd(s: PlanStepSpec): DateKey | null {
+  const byCount =
+    s.repetitions && s.startDate
+      ? addDaysKey(addMonthsKey(s.startDate, s.repetitions), -1)
+      : null;
+  if (byCount && s.endDate) return byCount < s.endDate ? byCount : s.endDate;
+  return byCount ?? s.endDate ?? null;
+}
+
+/** La fecha de pago número k: primero las del contrato; después, mes a mes con el día de pago. */
+function paymentDate(d: DebtSpec, dues: DebtDue[], k: number): DateKey {
+  if (k < dues.length) return dues[k].date;
+  if (!dues.length && k === 0) return d.firstPaymentDate;
+  const anchor = dues.length ? dues[dues.length - 1].date : d.firstPaymentDate;
+  const offset = dues.length ? k - dues.length + 1 : k;
+  const shifted = addMonthsKey(anchor, offset);
+  return dayInMonth(
+    Number(shifted.slice(0, 4)),
+    Number(shifted.slice(5, 7)),
+    d.paymentDay,
+  );
+}
+
+function emptyProjection(d: DebtSpec, rateUnknown: boolean): DebtProjection {
+  return {
+    key: d.key,
+    name: d.name,
+    rows: [],
+    payoffDate: null,
+    lastPayment: null,
+    totalInterest: '0.00',
+    totalCharges: '0.00',
+    totalPaid: '0.00',
+    leftoverTotal: '0.00',
+    freed: null,
+    rateUnknown,
+    rateEstimated: Boolean(d.rateEstimated),
+    hasPlan: d.steps.length > 0,
+    messages: [info('NOTHING_OWED', 'Esta deuda está en cero.')],
+    assumptions: [],
+  };
+}
+
+/** Proyecta una deuda. `rollovers`: los pasos «al terminar otra» que ya tienen fecha (índice del paso → desde cuándo). */
+export function projectDebt(
+  d: DebtSpec,
+  rollovers: Map<number, Rollover> = new Map(),
+): DebtProjection {
+  checkDebt(d);
+  const messages: EngineMessage[] = [];
+  const assumptions: string[] = [];
+  const today = d.today && isDateKey(d.today) ? d.today : null;
+  const dues = d.dues
+    .filter((x) => isDateKey(x.date))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const rate = decOrNull(d.monthlyRate);
+  const rateUnknown = rate === null && !d.noRateInfo;
+  const i = rate ?? ZERO;
+  const fee = cents(d.monthlyFee ?? 0);
+  const fallback = decOrNull(d.defaultPayment ?? null);
+  // Abonos y liquidaciones que ya pasaron: no se cuentan (ya están en el saldo, si se hicieron).
+  const steps = d.steps.map((s, idx) => ({ s, idx, end: stepEnd(s) }));
+  const active = steps.filter(
+    ({ s }) =>
+      !(
+        today &&
+        (s.kind === 'ONE_TIME' || s.kind === 'PAYOFF') &&
+        s.startDate &&
+        s.startDate < today
+      ),
+  );
+  const pastCount = steps.length - active.length;
+  const hasPlan = d.steps.length > 0;
+  if (pastCount)
+    messages.push(
+      info(
+        'DERIVED_VALUE',
+        pastCount === 1
+          ? 'Un abono del plan ya pasó: no se cuenta (si lo hiciste, ya está en el saldo).'
+          : `${pastCount} abonos del plan ya pasaron: no se cuentan (si los hiciste, ya están en el saldo).`,
+      ),
+    );
+
+  const rows: ProjectionRow[] = [];
+  let balance = cents(d.balance);
+  if (balance.lte(HALF_CENT)) return emptyProjection(d, rateUnknown);
+  let totalInterest = ZERO;
+  let totalCharges = ZERO;
+  let totalPaid = ZERO;
+  let leftoverTotal = ZERO;
+  let payoffDate: DateKey | null = null;
+  let lastPayment: Dec | null = null;
+  let growing = 0;
+  let warnedBelow = false;
+  let lastRecurring = ZERO;
+  let prevDate: DateKey | null = null;
+  let onContract = true;
+  let rolloverNoted = false;
+
+  for (let k = 0; k < MAX_PERIODS; k++) {
+    const date = paymentDate(d, dues, k);
+    const due = k < dues.length ? dues[k] : null;
+    const opening = balance;
+    const storedInterest =
+      due?.interest !== undefined && due?.interest !== null
+        ? cents(due.interest)
+        : null;
+    const interest =
+      onContract && storedInterest !== null
+        ? storedInterest
+        : cents(opening.times(i));
+    const charges =
+      due?.charges !== undefined && due?.charges !== null
+        ? cents(due.charges)
+        : due
+          ? ZERO
+          : fee;
+    const owed = opening.plus(interest).plus(charges);
+    const lastDue = Boolean(d.duesCloseDebt && due && k === dues.length - 1);
+    const required = due
+      ? lastDue
+        ? owed
+        : minDec(cents(due.amount), owed)
+      : ZERO;
+    const notes: string[] = [];
+
+    // Lo que presupuesta el plan para esta fecha: lo que cae después del pago anterior y hasta este.
+    const inWindow = (on: DateKey | null | undefined) =>
+      !!on && on <= date && (prevDate === null || on > prevDate);
+    let planned = ZERO;
+    let payoff = false;
+    let recurringNow = ZERO;
+    let monthlyNow = ZERO;
+    for (const { s, idx, end } of active) {
+      if (s.kind === 'RECURRING') {
+        if (!s.startDate || s.startDate > date || (end && date > end)) continue;
+        const a = dec(s.amount as DecLike);
+        planned = planned.plus(a);
+        recurringNow = recurringNow.plus(a);
+        monthlyNow = monthlyNow.plus(a);
+      } else if (s.kind === 'ONE_TIME') {
+        if (
+          k === 0 ? !!s.startDate && s.startDate <= date : inWindow(s.startDate)
+        ) {
+          const a = dec(s.amount as DecLike);
+          planned = planned.plus(a);
+          notes.push(s.label?.trim() || `Abono de ${fmtMoney(a)}`);
+        }
+      } else if (s.kind === 'PAYOFF') {
+        if (
+          k === 0 ? !!s.startDate && s.startDate <= date : inWindow(s.startDate)
+        ) {
+          payoff = true;
+          notes.push(s.label?.trim() || 'Liquidar');
+        }
+      } else {
+        const r = rollovers.get(idx);
+        if (!r || date <= r.after || (s.startDate && s.startDate > date))
+          continue;
+        planned = planned.plus(r.amount);
+        recurringNow = recurringNow.plus(r.amount);
+        if (!rolloverNoted) {
+          rolloverNoted = true;
+          notes.push(`Llega lo de «${r.fromName}»: ${fmtMoney(r.amount)}`);
+        }
+      }
+    }
+    let baseAdded = false;
+    if (!hasPlan) planned = fallback ?? required;
+    else if (monthlyNow.lte(0) && (fallback !== null || d.duesCloseDebt)) {
+      // Este mes el plan no dice cuánto pagar: va lo de siempre (el pago planeado o la cuota del crédito) y encima los
+      // abonos y lo que llega de otra deuda. En un crédito el abono es plata aparte de la cuota. En una tarjeta sin pago
+      // planeado no hay «lo de siempre»: lo que dice el plan es el pago del mes (cubre el mínimo, si alcanza).
+      planned = planned.plus(fallback ?? required);
+      recurringNow = recurringNow.plus(
+        fallback ?? (due ? cents(due.amount) : ZERO),
+      );
+      baseAdded = true;
+    }
+    if (recurringNow.gt(0)) lastRecurring = recurringNow;
+
+    let payment = payoff ? owed : maxDec(planned, required);
+    payment = minDec(cents(payment), owed);
+    if (payment.lte(0) && k >= dues.length - 1) {
+      // Nada paga este mes: ¿viene algo después (un paso que empieza más tarde o la plata de otra deuda)?
+      const comesLater = active.some(
+        ({ s, idx, end }) =>
+          (s.kind === 'ROLLOVER' && rollovers.has(idx)) ||
+          (!!s.startDate && s.startDate > date && (!end || end > date)),
+      );
+      if (!comesLater) {
+        messages.push(
+          warning(
+            'PLAN_SHORT',
+            hasPlan
+              ? `Desde el ${longDateEs(date)} el plan ya no paga y todavía se deben ${fmtMoney(balance)}: agrega un paso o alarga el último.`
+              : 'No hay un pago mensual para proyectar esta deuda: escribe cuánto piensas pagar cada mes o arma un plan.',
+            hasPlan ? 'steps' : 'plannedPayment',
+          ),
+        );
+        break;
+      }
+    }
+    // Se avisa cuando lo que dice el plan para este mes no alcanza para lo que pide el contrato (no cuando el plan no
+    // dice nada ese mes: ahí se paga lo de siempre).
+    if (
+      hasPlan &&
+      !payoff &&
+      !baseAdded &&
+      planned.gt(0) &&
+      planned.lt(required) &&
+      !warnedBelow
+    ) {
+      warnedBelow = true;
+      messages.push(
+        warning(
+          'PLAN_BELOW_CONTRACT',
+          `El ${longDateEs(date)} el plan paga ${fmtMoney(planned)} y lo que pide el contrato es ${fmtMoney(required)}: se cuenta lo del contrato.`,
+          'steps',
+        ),
+      );
+    }
+    const principal = payment.minus(interest).minus(charges);
+    const closing = cents(owed.minus(payment));
+    const leftover = hasPlan
+      ? maxDec(cents(planned.minus(payment)), ZERO)
+      : ZERO;
+    if (payment.gt(required)) onContract = false;
+    if (payoff && closing.lte(HALF_CENT)) notes.push('Queda en cero');
+
+    rows.push({
+      date,
+      opening: moneyStr(opening),
+      interest: moneyStr(interest),
+      charges: moneyStr(charges),
+      required: moneyStr(required),
+      planned: moneyStr(planned),
+      payment: moneyStr(payment),
+      principal: moneyStr(principal),
+      closing: moneyStr(maxDec(closing, ZERO)),
+      leftover: moneyStr(leftover),
+      notes,
+    });
+    totalInterest = totalInterest.plus(interest);
+    totalCharges = totalCharges.plus(charges);
+    totalPaid = totalPaid.plus(payment);
+    leftoverTotal = leftoverTotal.plus(leftover);
+    balance = closing;
+    prevDate = date;
+
+    if (balance.lte(HALF_CENT)) {
+      payoffDate = date;
+      lastPayment = payment;
+      break;
+    }
+    // Solo cuenta como «no baja» un mes en que sí se paga (esperar la plata de otra deuda no es eso).
+    if (payment.gt(0)) growing = closing.gt(opening) ? growing + 1 : 0;
+    if (growing >= 12) {
+      messages.push(
+        warning(
+          'NEVER_AMORTIZES',
+          'Con estos pagos la deuda no baja: los intereses y cargos se comen todo lo que pagas.',
+          'steps',
+        ),
+      );
+      break;
+    }
+  }
+
+  if (
+    !payoffDate &&
+    !messages.some(
+      (m) => m.code === 'PLAN_SHORT' || m.code === 'NEVER_AMORTIZES',
+    )
+  )
+    messages.push(
+      warning(
+        'PLAN_SHORT',
+        'Con estos pagos la deuda no termina en 50 años.',
+        'steps',
+      ),
+    );
+  if (rateUnknown) {
+    messages.push(
+      warning(
+        'RATE_UNKNOWN',
+        'No sabemos la tasa de esta deuda: la proyección no cuenta intereses y la fecha real puede ser más tarde.',
+        'monthlyRate',
+      ),
+    );
+  } else if (rate && !rate.isZero()) {
+    assumptions.push(
+      `Cuando pagas de más, los intereses salen del saldo: ${fmtEM(rate)} sobre lo que se debe, un mes completo en cada pago.`,
+    );
+    if (d.rateEstimated)
+      assumptions.push(
+        'La tasa es supuesta por ti: es una simulación estimada.',
+      );
+  } else if (d.noRateInfo) {
+    assumptions.push(
+      'Sin información financiera: pagar de más adelanta cuotas; no se calcula cuánto ahorras en intereses.',
+    );
+  }
+  if (hasPlan)
+    assumptions.push(
+      'Lo que pagas de más que la cuota baja la deuda (en el banco se anota como abono a capital).',
+    );
+  if (active.some(({ s }) => s.kind === 'ONE_TIME' || s.kind === 'PAYOFF'))
+    assumptions.push(
+      'Un abono o una liquidación cuenta en el primer pago desde su fecha.',
+    );
+
+  const freedMonthly = hasPlan
+    ? lastRecurring
+    : (fallback ?? (dues.length ? cents(dues[dues.length - 1].amount) : ZERO));
+  const freed =
+    payoffDate && freedMonthly.gt(0)
+      ? {
+          from: paymentDate(d, dues, rows.length),
+          monthly: moneyStr(freedMonthly),
+        }
+      : null;
+
+  return {
+    key: d.key,
+    name: d.name,
+    rows,
+    payoffDate,
+    lastPayment: lastPayment ? moneyStr(lastPayment) : null,
+    totalInterest: moneyStr(totalInterest),
+    totalCharges: moneyStr(totalCharges),
+    totalPaid: moneyStr(totalPaid),
+    leftoverTotal: moneyStr(leftoverTotal),
+    freed,
+    rateUnknown,
+    rateEstimated: Boolean(d.rateEstimated),
+    hasPlan,
+    messages,
+    assumptions,
+  };
+}
+
+/**
+ * Proyecta varias deudas juntas: primero sin las reglas «al terminar otra»; con las fechas en que termina cada una se
+ * activan esas reglas y se vuelve a proyectar, hasta que nada cambie (una cadena A → B → C se resuelve en pocas
+ * vueltas).
+ */
+export function projectPlans(debts: DebtSpec[]): PlansProjection {
+  const byKey = new Map(debts.map((d) => [d.key, d]));
+  let results = debts.map((d) => projectDebt(d));
+  let signature = '';
+  for (let round = 0; round <= debts.length + 1; round++) {
+    const resultByKey = new Map(results.map((r) => [r.key, r]));
+    const starts = new Map<string, Map<number, Rollover>>();
+    const unresolved = new Map<string, string[]>();
+    for (const d of debts) {
+      d.steps.forEach((s, idx) => {
+        if (s.kind !== 'ROLLOVER' || !s.afterDebt) return;
+        const other = resultByKey.get(s.afterDebt);
+        const otherSpec = byKey.get(s.afterDebt);
+        if (
+          !other ||
+          !otherSpec ||
+          s.afterDebt === d.key ||
+          !other.payoffDate
+        ) {
+          const list = unresolved.get(d.key) ?? [];
+          list.push(otherSpec?.name ?? 'otra deuda');
+          unresolved.set(d.key, list);
+          return;
+        }
+        const amount =
+          decOrNull(s.amount ?? null) ?? dec(other.freed?.monthly ?? 0);
+        if (amount.lte(0)) return;
+        const map = starts.get(d.key) ?? new Map<number, Rollover>();
+        map.set(idx, {
+          after: other.payoffDate,
+          amount: cents(amount),
+          fromName: otherSpec.name,
+        });
+        starts.set(d.key, map);
+      });
+    }
+    const next = JSON.stringify(
+      [...starts.entries()].map(([k, m]) => [
+        k,
+        [...m.entries()].map(([i, r]) => [i, r.after, r.amount.toFixed(2)]),
+      ]),
+    );
+    results = debts.map((d) => {
+      const r = projectDebt(d, starts.get(d.key));
+      for (const name of unresolved.get(d.key) ?? [])
+        r.messages.push(
+          warning(
+            'ROLLOVER_UNRESOLVED',
+            `La plata de «${name}» no llega en esta proyección: esa deuda no termina con lo que hay planeado.`,
+            'steps',
+          ),
+        );
+      return r;
+    });
+    if (next === signature) break;
+    signature = next;
+  }
+
+  const finished = results.filter((r) => r.payoffDate && r.rows.length);
+  const allDone = results.every((r) => r.payoffDate || !r.rows.length);
+  const debtFreeDate =
+    allDone && finished.length
+      ? (finished
+          .map((r) => r.payoffDate as DateKey)
+          .sort()
+          .at(-1) ?? null)
+      : null;
+  return {
+    debts: results,
+    debtFreeDate,
+    timeline: finished
+      .map((r) => ({
+        key: r.key,
+        name: r.name,
+        payoffDate: r.payoffDate as DateKey,
+        freedMonthly: r.freed?.monthly ?? '0.00',
+      }))
+      .sort((a, b) => a.payoffDate.localeCompare(b.payoffDate)),
+  };
+}

@@ -33,7 +33,11 @@ export type EngineCode =
   | 'PAYOFF_SHORT'
   | 'PARTIAL_PAYMENT'
   | 'OVERDUE_FIRST'
-  | 'EXTRA_NOT_SUPPORTED';
+  | 'EXTRA_NOT_SUPPORTED'
+  | 'RATE_UNKNOWN'
+  | 'PLAN_SHORT'
+  | 'ROLLOVER_UNRESOLVED'
+  | 'FX_MISSING';
 
 export type EngineLevel = 'error' | 'warning' | 'info';
 
