@@ -23,6 +23,7 @@ export * from './fx';
 export * from './goals';
 export * from './health';
 export * from './implied-rate';
+export * from './monthly-commitment';
 export * from './payment-plan';
 export * from './plan-projection';
 export * from './projection';

@@ -588,7 +588,12 @@ describe('planes de pago (solo proyección)', () => {
     expect(p.rows).toHaveLength(4);
     expect(p.payoffDate).toBe('2027-04-05');
     expect(p.totalInterest).toBe('0.00');
-    expect(p.freed).toEqual({ from: '2027-05-05', monthly: '250000.00' });
+    expect(p.freed).toEqual({
+      from: '2027-05-05',
+      monthly: '250000.00',
+      kind: 'BUDGET',
+      redirectedTo: null,
+    });
   });
 
   it('con intereses: saldo × tasa cada mes y el último pago es lo que falte', () => {

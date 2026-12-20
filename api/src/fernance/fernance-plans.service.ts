@@ -14,12 +14,20 @@ import { localTodayKey, parseDateKey, toDateKey } from '../common/date.utils';
 import { PrismaService } from '../prisma/prisma.service';
 import { PlanStepDto, PreviewPlanDto, SavePlanDto } from './dto/plan.dto';
 import {
+  addMonthsKey,
   dec,
   EngineError,
   fmtEM,
+  isMonthKey,
+  maxDec,
   moneyStr,
+  monthlyCommitment,
   projectDebt,
   projectPlans,
+  ZERO,
+  type CommitmentDebtInput,
+  type CommitmentInstallment,
+  type MonthlyCommitment,
   type DateKey,
   type DebtProjection,
   type DebtSpec,
@@ -34,9 +42,12 @@ import {
 } from './fernance-credit-payments.utils';
 import { CREDIT_INCLUDE, serializeCredit } from './fernance-credits.service';
 import { FernanceAccountsService } from './fernance-accounts.service';
-import type {
-  OverviewCard,
-  OverviewPlan,
+import {
+  ownShare,
+  type OverviewCard,
+  type OverviewCommitment,
+  type OverviewCredit,
+  type OverviewPlan,
 } from './fernance-credit-overview.utils';
 import { FernanceFxService } from './fernance-fx.service';
 import { roundMoney } from './fernance.utils';
@@ -64,6 +75,14 @@ export type DebtMeta = {
     note: string | null;
     steps: ReturnType<typeof stepOut>[];
   } | null;
+};
+
+/** Un crédito activo con sus cuotas (pagadas y pendientes) y tu parte, para el compromiso del mes. */
+type ContractInfo = {
+  name: string;
+  currency: string;
+  share: number;
+  installments: CommitmentInstallment[];
 };
 
 type PlanRow = Prisma.FinancePaymentPlanGetPayload<{
@@ -192,6 +211,8 @@ export class FernancePlansService {
     const specs: DebtSpec[] = [];
     const meta = new Map<string, DebtMeta>();
     const notes: string[] = [];
+    /** Las cuotas de cada crédito activo (pagadas y pendientes), para el compromiso del mes. */
+    const contract = new Map<string, ContractInfo>();
     const planFor = (key: string) =>
       plans.find((p) =>
         key.startsWith('credit:')
@@ -213,6 +234,22 @@ export class FernancePlansService {
 
     for (const row of credits) {
       const c = serializeCredit(row, today);
+      contract.set(`credit:${c.id}`, {
+        name: c.name,
+        currency: row.account.currency,
+        share: ownShare(c),
+        installments: c.installments
+          .filter((i) => i.status === 'PENDING' || i.status === 'PAID')
+          .map((i) => ({
+            seq: i.seq,
+            dueDate: i.dueDate,
+            amount: moneyStr(dec(i.amount)),
+            covered:
+              i.status === 'PAID'
+                ? moneyStr(dec(i.amount))
+                : moneyStr(maxDec(dec(i.amount).minus(dec(i.remaining)), ZERO)),
+          })),
+      });
       const pending = c.installments.filter(
         (i) => i.status === 'PENDING' && i.remaining > 0,
       );
@@ -236,12 +273,17 @@ export class FernancePlansService {
       // cargos → capital): la mora y los seguros son costos, no capital.
       const cov = financial ? coverageByInstallment(row.payments) : null;
       const dues = pending.map((i) => {
+        // Lo ya pagado de la cuota cuenta dentro de lo que presupuestas ese mes (no se planea dos veces).
+        const paid = moneyStr(
+          maxDec(dec(i.amount).minus(dec(i.remaining)), ZERO),
+        );
         if (!cov)
           return {
             date: i.dueDate,
             amount: i.remaining,
             interest: null,
             charges: null,
+            paid,
           };
         const owed = owedByPart(i, cov.get(i.id));
         return {
@@ -251,6 +293,7 @@ export class FernancePlansService {
           charges: moneyStr(
             owed.LATE_INTEREST.plus(owed.INSURANCE).plus(owed.FEES),
           ),
+          paid,
         };
       });
       const balance = financial
@@ -270,6 +313,17 @@ export class FernancePlansService {
         firstPaymentDate: pending[0].dueDate,
         paymentDay: c.paymentDay ?? dayOf(pending[0].dueDate),
         defaultPayment: c.plannedPayment,
+        // Un préstamo de un solo pago no libera nada al mes; con cuota fija, lo que se libera es la cuota de siempre.
+        singlePayment:
+          c.installments.length === 1 &&
+          !(c.originalTermPeriods && c.originalTermPeriods > 1) &&
+          !c.installmentsPaidDeclared,
+        usualPayment:
+          !terms ||
+          terms.system === 'FRENCH' ||
+          terms.system === 'ZERO_INTEREST'
+            ? c.installmentAmount
+            : null,
         steps: stepsFor(key, plan),
         today,
       });
@@ -392,7 +446,7 @@ export class FernancePlansService {
       }
     }
     // Un «al terminar X» hacia una deuda apartada queda sin resolver: el motor lo avisa, no se rompe.
-    return { specs: valid, meta, notes, cards };
+    return { specs: valid, meta, notes, cards, contract };
   }
 
   /** Todas las deudas proyectadas juntas (los «al terminar X» se resuelven entre ellas). */
@@ -405,13 +459,92 @@ export class FernancePlansService {
     },
   ) {
     const today = localTodayKey();
-    const { specs, meta, notes, cards } = await this.debts(
+    const { specs, meta, notes, cards, contract } = await this.debts(
       userId,
       today,
       override,
     );
     const projection: PlansProjection = runEngine(() => projectPlans(specs));
-    return { today, projection, meta, notes, cards };
+    return { today, projection, meta, notes, cards, specs, contract };
+  }
+
+  /**
+   * El compromiso de un mes con tus deudas (auditoría, secciones 4 y 5): por deuda, el mínimo, lo planeado, lo
+   * adicional, el faltante, los abonos únicos, lo ya pagado y lo que falta, con las cuotas y los pagos de donde sale.
+   * Todo se calcula aquí con la misma proyección de Planear y «Tu camino».
+   */
+  async commitment(userId: string, month: string) {
+    if (!isMonthKey(month))
+      throw new BadRequestException('El mes va como AAAA-MM.');
+    const [all, fx] = await Promise.all([
+      this.projectAll(userId),
+      this.fx.converter(userId),
+    ]);
+    return {
+      today: all.today,
+      ...this.commitmentOf(all, month, fx),
+      notes: all.notes,
+    };
+  }
+
+  /** El compromiso de un mes con una proyección ya hecha (el resumen pide el de este mes y el del siguiente). */
+  private commitmentOf(
+    all: Awaited<ReturnType<FernancePlansService['projectAll']>>,
+    month: string,
+    fx: { reference: (currency: string) => { rate: string } | null },
+  ): MonthlyCommitment {
+    const specOf = new Map(all.specs.map((s) => [s.key, s]));
+    const factorOf = (currency: string) =>
+      currency === 'COP' ? '1' : (fx.reference(currency)?.rate ?? null);
+    const inputs: CommitmentDebtInput[] = [];
+    for (const p of all.projection.debts) {
+      const m = all.meta.get(p.key);
+      const s = specOf.get(p.key);
+      if (!m || !s) continue;
+      const c = all.contract.get(p.key);
+      inputs.push({
+        key: p.key,
+        name: m.name,
+        kind: m.kind,
+        currency: m.currency,
+        factor: factorOf(m.currency),
+        share: c
+          ? c.share
+          : ownShare({
+              ownership: m.ownership as OverviewCredit['ownership'],
+              ownSharePct: m.sharePct,
+            }),
+        singlePayment: !!s.singlePayment,
+        installments: c?.installments ?? [],
+        rows: p.rows,
+        payoffDate: p.payoffDate,
+        budgeted:
+          s.steps.length > 0 ||
+          (s.defaultPayment !== null && s.defaultPayment !== undefined),
+      });
+    }
+    // Los créditos sin cuotas pendientes (pagados este mes) también cuentan en lo «ya pagado» del mes.
+    for (const [key, c] of all.contract) {
+      if (inputs.some((i) => i.key === key) || !c.installments.length) continue;
+      inputs.push({
+        key,
+        name: c.name,
+        kind: 'credit',
+        currency: c.currency,
+        factor: factorOf(c.currency),
+        share: c.share,
+        singlePayment: c.installments.length === 1,
+        installments: c.installments,
+        rows: [],
+        payoffDate:
+          c.installments
+            .map((i) => i.dueDate)
+            .sort()
+            .at(-1) ?? null,
+        budgeted: false,
+      });
+    }
+    return runEngine(() => monthlyCommitment(month, all.today, inputs));
   }
 
   /**
@@ -422,13 +555,21 @@ export class FernancePlansService {
     cards: OverviewCard[];
     plans: OverviewPlan[];
     rateOf: (currency: string) => number | null;
+    commitment: OverviewCommitment | null;
   } | null> {
     try {
-      const [{ projection, cards }, fx] = await Promise.all([
+      const [all, fx] = await Promise.all([
         this.projectAll(userId),
         this.fx.converter(userId),
       ]);
+      const { projection, cards } = all;
+      const month = all.today.slice(0, 7);
+      const next = addMonthsKey(`${month}-01`, 1).slice(0, 7);
       return {
+        commitment: {
+          current: this.commitmentOf(all, month, fx),
+          next: this.commitmentOf(all, next, fx),
+        },
         cards: cards.map((c) => ({
           id: c.id,
           name: c.name,
@@ -441,6 +582,8 @@ export class FernancePlansService {
           key: d.key,
           payoffDate: d.payoffDate,
           freedMonthly: d.freed ? Number(d.freed.monthly) : null,
+          freedKind: d.freed?.kind ?? null,
+          redirectedTo: d.freed?.redirectedTo ?? null,
           hasPlan: d.hasPlan,
         })),
         rateOf: (currency) => {

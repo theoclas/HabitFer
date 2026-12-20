@@ -69,6 +69,11 @@ export interface DebtDue {
   interest?: DecLike | null;
   /** Seguros y cargos de esa cuota. */
   charges?: DecLike | null;
+  /**
+   * Lo que ya pagaste de esta cuota (`amount` es lo que falta): cuenta dentro de lo que presupuestas para esa fecha,
+   * para no planear dos veces el mismo pago.
+   */
+  paid?: DecLike | null;
 }
 
 export interface DebtSpec {
@@ -95,6 +100,10 @@ export interface DebtSpec {
   paymentDay: number;
   /** Sin plan: lo que se paga cada mes (el pago mensual deseado). Si no hay, lo que pide el contrato. */
   defaultPayment?: DecLike | null;
+  /** Una deuda de un solo pago (un préstamo de un amigo, una compra a una cuota): al terminarla no se libera nada al mes. */
+  singlePayment?: boolean;
+  /** La cuota de siempre del contrato (cuota fija): lo que se libera al terminar aunque la última cuota sea menor. */
+  usualPayment?: DecLike | null;
   steps: PlanStepSpec[];
   /** Hoy: los abonos y las liquidaciones con fecha anterior ya pasaron y no se cuentan. */
   today?: DateKey | null;
@@ -128,9 +137,17 @@ export interface ProjectionRow {
   closing: string;
   /** Lo presupuestado que no hizo falta (el último mes). */
   leftover: string;
+  /** Lo de los abonos únicos del plan que entra en este pago (prima, cesantías…): no es un pago de cada mes. */
+  oneTime: string;
   /** «Abono de la prima», «Liquidar», «Llega lo de X»… */
   notes: string[];
 }
+
+/**
+ * De dónde sale lo que se libera al terminar una deuda: la cuota del contrato, lo que presupuestaste (pago planeado o
+ * plan), o nada al mes porque era un pago único.
+ */
+export type FreedKind = 'CONTRACT' | 'BUDGET' | 'ONE_TIME';
 
 export interface DebtProjection {
   key: string;
@@ -143,8 +160,16 @@ export interface DebtProjection {
   totalCharges: string;
   totalPaid: string;
   leftoverTotal: string;
-  /** Lo que queda libre cada mes después de terminar (lo que el plan o la cuota pagaban). */
-  freed: { from: DateKey; monthly: string } | null;
+  /**
+   * Lo que queda libre cada mes después de terminar: lo de siempre (no la última cuota parcial), 0 si era un pago
+   * único. `redirectedTo`: otra deuda que se lo lleva con un paso «al terminar…» (entonces no queda libre).
+   */
+  freed: {
+    from: DateKey;
+    monthly: string;
+    kind: FreedKind;
+    redirectedTo: string | null;
+  } | null;
   rateUnknown: boolean;
   rateEstimated: boolean;
   hasPlan: boolean;
@@ -394,7 +419,8 @@ export function projectDebt(
   let lastPayment: Dec | null = null;
   let growing = 0;
   let warnedBelow = false;
-  let lastRecurring = ZERO;
+  /** Lo de siempre de cada pago (sin abonos únicos) y si sale de lo presupuestado o del contrato. */
+  const regulars: { amount: Dec; budget: boolean }[] = [];
   let prevDate: DateKey | null = null;
   let onContract = true;
   let rolloverNoted = false;
@@ -461,6 +487,8 @@ export function projectDebt(
     let payoff = false;
     let recurringNow = ZERO;
     let monthlyNow = ZERO;
+    let oneTimeNow = ZERO;
+    let rolledNow = false;
     for (const { s, idx, end } of active) {
       if (s.kind === 'RECURRING') {
         if (!s.startDate || s.startDate > date || (end && date > end)) continue;
@@ -474,6 +502,7 @@ export function projectDebt(
         ) {
           const a = dec(s.amount as DecLike);
           planned = planned.plus(a);
+          oneTimeNow = oneTimeNow.plus(a);
           notes.push(s.label?.trim() || `Abono de ${fmtMoney(a)}`);
         }
       } else if (s.kind === 'PAYOFF') {
@@ -489,6 +518,7 @@ export function projectDebt(
           continue;
         planned = planned.plus(r.amount);
         recurringNow = recurringNow.plus(r.amount);
+        rolledNow = true;
         if (!rolloverNoted) {
           rolloverNoted = true;
           notes.push(`Llega lo de «${r.fromName}»: ${fmtMoney(r.amount)}`);
@@ -496,8 +526,12 @@ export function projectDebt(
       }
     }
     let baseAdded = false;
-    if (!hasPlan) planned = fallback ?? required;
-    else if (monthlyNow.lte(0) && (fallback !== null || d.duesCloseDebt)) {
+    // Lo presupuestado de cada mes (pago planeado, pasos mensuales, lo que llega de otra deuda), sin abonos únicos.
+    let budget = hasPlan ? recurringNow : ZERO;
+    if (!hasPlan) {
+      planned = fallback ?? required;
+      if (fallback !== null) budget = fallback;
+    } else if (monthlyNow.lte(0) && (fallback !== null || d.duesCloseDebt)) {
       // Este mes el plan no dice cuánto pagar: va lo de siempre (el pago planeado o la cuota del crédito) y encima los
       // abonos y lo que llega de otra deuda. En un crédito el abono es plata aparte de la cuota. En una tarjeta sin pago
       // planeado no hay «lo de siempre»: lo que dice el plan es el pago del mes (cubre el mínimo, si alcanza).
@@ -511,8 +545,15 @@ export function projectDebt(
               : ZERO),
       );
       baseAdded = true;
+      budget = fallback !== null ? budget.plus(fallback) : budget;
     }
-    if (recurringNow.gt(0)) lastRecurring = recurringNow;
+    // Lo que ya pagaste de esta cuota sale de lo presupuestado para esta fecha: no se paga dos veces.
+    const paidBefore = due?.paid ? maxDec(cents(due.paid), ZERO) : ZERO;
+    if (paidBefore.gt(0) && budget.gt(0)) {
+      const used = minDec(paidBefore, budget);
+      planned = maxDec(planned.minus(used), ZERO);
+      notes.push(`Ya pagaste ${fmtMoney(paidBefore)} de esta cuota`);
+    }
 
     let payment = payoff ? owed : maxDec(planned, required);
     payment = minDec(cents(payment), owed);
@@ -536,12 +577,34 @@ export function projectDebt(
         break;
       }
     }
+    // Sin plan: se avisa una vez si tu pago planeado no alcanza para la cuota (el banco cobra la cuota completa). No en
+    // una cuota pagada en parte ni en la última, que pide todo lo que falta.
+    if (
+      !hasPlan &&
+      fallback !== null &&
+      fallback.gt(0) &&
+      paidBefore.isZero() &&
+      !lastDue &&
+      due &&
+      fallback.lt(required) &&
+      !warnedBelow
+    ) {
+      warnedBelow = true;
+      messages.push(
+        warning(
+          'PLAN_BELOW_CONTRACT',
+          `Tu pago planeado (${fmtMoney(fallback)}) es menor que la cuota del ${longDateEs(date)} (${fmtMoney(required)}): el banco cobra la cuota completa y así se cuenta.`,
+          'plannedPayment',
+        ),
+      );
+    }
     // Se avisa cuando lo que dice el plan para este mes no alcanza para lo que pide el contrato (no cuando el plan no
     // dice nada ese mes: ahí se paga lo de siempre).
     if (
       hasPlan &&
       !payoff &&
       !baseAdded &&
+      paidBefore.isZero() &&
       planned.gt(0) &&
       planned.lt(required) &&
       !warnedBelow
@@ -563,6 +626,12 @@ export function projectDebt(
     if (payment.gt(required)) onContract = false;
     if (payoff && closing.lte(HALF_CENT)) notes.push('Queda en cero');
 
+    regulars.push({
+      amount: hasPlan ? recurringNow : maxDec(fallback ?? ZERO, required),
+      budget: hasPlan
+        ? monthlyNow.gt(0) || rolledNow || (baseAdded && fallback !== null)
+        : fallback !== null && fallback.gte(required),
+    });
     rows.push({
       date,
       opening: moneyStr(opening),
@@ -574,6 +643,7 @@ export function projectDebt(
       principal: moneyStr(principal),
       closing: moneyStr(maxDec(closing, ZERO)),
       leftover: moneyStr(leftover),
+      oneTime: moneyStr(minDec(oneTimeNow, payment)),
       notes,
     });
     totalInterest = totalInterest.plus(interest);
@@ -657,18 +727,29 @@ export function projectDebt(
 
   const newInstallment = (repriced as { installment: Dec | null } | null)
     ?.installment;
-  const freedMonthly = hasPlan
-    ? lastRecurring
-    : (fallback ??
-      newInstallment ??
-      (dues.length ? cents(dues[dues.length - 1].amount) : ZERO));
-  const freed =
-    payoffDate && freedMonthly.gt(0)
+  // Lo que se libera (auditoría, sección 9): lo de siempre de los dos últimos pagos (la última cuota puede ser parcial),
+  // la cuota de siempre del contrato si solo queda un pago, o nada al mes si la deuda era de un solo pago.
+  const tail = regulars.slice(-2);
+  const tailMax = tail.reduce((m, r) => maxDec(m, r.amount), ZERO);
+  const usual = decOrNull(d.usualPayment ?? null);
+  let freedKind: FreedKind = 'CONTRACT';
+  let freedMonthly = tailMax;
+  if (newInstallment) freedMonthly = newInstallment;
+  else if (d.singlePayment && !tail.some((r) => r.budget)) {
+    freedKind = 'ONE_TIME';
+    freedMonthly = ZERO;
+  } else if (tail.length && tail[0].budget) freedKind = 'BUDGET';
+  else if (usual && tail.length < 2) freedMonthly = maxDec(tailMax, usual);
+  const freed = payoffDate
+    ? freedKind === 'ONE_TIME' || freedMonthly.gt(0)
       ? {
           from: paymentDate(d, dues, rows.length),
           monthly: moneyStr(freedMonthly),
+          kind: freedKind,
+          redirectedTo: null,
         }
-      : null;
+      : null
+    : null;
 
   return {
     key: d.key,
@@ -751,6 +832,16 @@ export function projectPlans(debts: DebtSpec[]): PlansProjection {
     if (next === signature) break;
     signature = next;
   }
+
+  // Lo que se libera y otra deuda se lleva con «al terminar…»: no queda libre.
+  const resultOf = new Map(results.map((r) => [r.key, r]));
+  for (const d of debts)
+    for (const s of d.steps) {
+      if (s.kind !== 'ROLLOVER' || !s.afterDebt || s.afterDebt === d.key)
+        continue;
+      const src = resultOf.get(s.afterDebt);
+      if (src?.freed && src.payoffDate) src.freed.redirectedTo = d.name;
+    }
 
   const finished = results.filter((r) => r.payoffDate && r.rows.length);
   const allDone = results.every((r) => r.payoffDate || !r.rows.length);

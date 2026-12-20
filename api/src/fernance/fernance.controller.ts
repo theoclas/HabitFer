@@ -86,6 +86,7 @@ import { FinanceExportService } from './finance-export.service';
 import { FernanceXlsxService, type XlsxFile } from './fernance-xlsx.service';
 import { XLSX_MIME } from '../common/xlsx';
 import { ProjectionQuery } from './dto/forecast.dto';
+import { CommitmentQuery } from './dto/plan.dto';
 
 /** Armar un Excel lee bastante: unos pocos por minuto. */
 const XLSX_LIMIT = { default: { limit: 20, ttl: 60000 } };
@@ -222,6 +223,21 @@ export class FernanceCreditsController {
       query.accountId,
       query.status,
       query.book,
+    );
+  }
+
+  /**
+   * El compromiso de un mes con tus deudas: mínimo, planeado, adicional, faltante, abonos únicos, ya pagado y lo que
+   * falta, por deuda y en total, con las cuotas y los pagos de donde sale cada valor. (Antes de `:id`.)
+   */
+  @Get('commitment')
+  commitment(
+    @CurrentUser() user: AuthUserPayload,
+    @Query() query: CommitmentQuery,
+  ) {
+    return this.plans.commitment(
+      user.userId,
+      query.month ?? localTodayKey().slice(0, 7),
     );
   }
 

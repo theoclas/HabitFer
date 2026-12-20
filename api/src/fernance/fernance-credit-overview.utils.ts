@@ -1,4 +1,10 @@
-import { dec, ZERO, type Dec } from './engine';
+import {
+  dec,
+  ZERO,
+  type Dec,
+  type FreedKind,
+  type MonthlyCommitment,
+} from './engine';
 import type { serializeCredit } from './fernance-credits.service';
 import { roundMoney } from './fernance.utils';
 
@@ -24,7 +30,17 @@ export type OverviewPlan = {
   payoffDate: string | null;
   /** Lo que queda libre cada mes al terminarla (en la moneda de la deuda). */
   freedMonthly: number | null;
+  /** De dónde sale lo que se libera: la cuota del contrato, lo que presupuestas, o nada al mes (pago único). */
+  freedKind?: FreedKind | null;
+  /** Otra deuda que se lleva lo que se libera con un paso «al terminar…» (entonces no queda libre). */
+  redirectedTo?: string | null;
   hasPlan: boolean;
+};
+
+/** El compromiso con las deudas de este mes y del siguiente (motor: monthly-commitment). */
+export type OverviewCommitment = {
+  current: MonthlyCommitment;
+  next: MonthlyCommitment;
 };
 
 /**
@@ -77,6 +93,35 @@ export type DebtTotals = {
 
 const toMoney = (d: Dec) => Number(d.toDecimalPlaces(2).toFixed(2));
 
+/** Los totales del compromiso de un mes (en pesos, con tu parte) y las deudas a las que no les alcanza lo planeado. */
+function commitmentSummary(m: MonthlyCommitment) {
+  const t = m.totals;
+  return {
+    month: m.month,
+    minimum: Number(t.minimum),
+    planned: Number(t.planned),
+    payment: Number(t.payment),
+    alreadyPaid: Number(t.alreadyPaid),
+    pending: Number(t.pending),
+    overdue: Number(t.overdue),
+    additional: Number(t.additional),
+    oneTime: Number(t.oneTime),
+    singlePayments: Number(t.singlePayments),
+    shortfall: Number(t.shortfall),
+    recurring: Number(t.recurring),
+    converted: m.converted,
+    withoutRate: m.withoutRate,
+    shortfalls: m.lines
+      .filter((l) => dec(l.shortfall).gt(0))
+      .map((l) => ({
+        key: l.key,
+        name: l.name,
+        currency: l.currency,
+        amount: Number(l.shortfall),
+      })),
+  };
+}
+
 /** Qué parte de la deuda es tuya: toda (propia), la tuya (compartida) o nada (de alguien a quien ayudas). */
 export function ownShare(c: Pick<OverviewCredit, 'ownership' | 'ownSharePct'>) {
   if (c.ownership === 'THIRD_PARTY') return 0;
@@ -104,6 +149,8 @@ export function buildCreditsOverview(
   rateOf?: (currency: string) => number | null,
   /** La posición de hoy de cada crédito activo (por id), en su moneda. */
   positions?: Map<string, CreditPositionOut>,
+  /** El compromiso de este mes y del siguiente, con la misma proyección de Planear. */
+  commitment?: OverviewCommitment | null,
 ) {
   const planOf = new Map((plans ?? []).map((p) => [p.key, p]));
   const month = todayKey.slice(0, 7);
@@ -251,6 +298,8 @@ export function buildCreditsOverview(
     debtNow: number;
     financial: boolean;
     hasPlan: boolean;
+    freedKind: FreedKind | null;
+    redirectedTo: string | null;
   }[] = active
     .filter((c) => ownShare(c) > 0)
     .map((c) => {
@@ -271,6 +320,8 @@ export function buildCreditsOverview(
           : roundMoney(c.pendingTotal * ownShare(c) * (factorOf(c) ?? 1)),
         financial: c.mode === 'FINANCIAL',
         hasPlan: p?.hasPlan ?? false,
+        freedKind: p?.freedKind ?? null,
+        redirectedTo: p?.redirectedTo ?? null,
       };
     });
   const withoutInfo = own.filter((c) => !c.financial);
@@ -298,6 +349,8 @@ export function buildCreditsOverview(
           debtNow: roundMoney(debt),
           financial: true,
           hasPlan: p.hasPlan,
+          freedKind: p.freedKind ?? null,
+          redirectedTo: p.redirectedTo ?? null,
         });
       }
     }
@@ -388,7 +441,20 @@ export function buildCreditsOverview(
       projectedTotal: toMoney(
         own.reduce((s, c) => s.plus(dec(c.pending)), ZERO),
       ),
-      monthlyCommitted: roundMoney(own.reduce((s, c) => s + c.monthly, 0)),
+      /**
+       * Lo que pagas cada mes en cuotas desde el próximo mes (sin abonos únicos ni deudas de un solo pago). Sin la
+       * proyección, la suma de lo que pagan tus deudas al mes.
+       */
+      monthlyCommitted: commitment
+        ? Number(commitment.next.totals.recurring)
+        : roundMoney(own.reduce((s, c) => s + c.monthly, 0)),
+      /** El compromiso de este mes y del siguiente (el detalle, en GET /credits/commitment). */
+      commitment: commitment
+        ? {
+            current: commitmentSummary(commitment.current),
+            next: commitmentSummary(commitment.next),
+          }
+        : null,
       nextToFinish: next
         ? {
             creditId: next.id,
@@ -396,6 +462,8 @@ export function buildCreditsOverview(
             name: next.name,
             endDate: next.endDate,
             freedMonthly: next.monthly,
+            freedKind: next.freedKind,
+            redirectedTo: next.redirectedTo,
           }
         : null,
       /** El día de la última cuota anotada de tus deudas. */
@@ -411,6 +479,8 @@ export function buildCreditsOverview(
           name: c.name,
           endDate: c.endDate,
           freedMonthly: c.monthly,
+          freedKind: c.freedKind,
+          redirectedTo: c.redirectedTo,
           hasPlan: c.hasPlan,
         })),
       cards: cardsWithDebt.map((c) => ({

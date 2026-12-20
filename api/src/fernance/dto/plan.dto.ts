@@ -134,3 +134,12 @@ export class CalendarQuery {
   @IsString()
   accountId?: string;
 }
+
+/** GET /credits/commitment: el mes, como AAAA-MM (sin él, el mes de hoy). */
+export class CommitmentQuery {
+  @IsOptional()
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, {
+    message: 'El mes no es válido (usa AAAA-MM).',
+  })
+  month?: string;
+}

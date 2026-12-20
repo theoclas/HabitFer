@@ -74,6 +74,7 @@ import {
   buildCreditsOverview,
   type CreditPositionOut,
   type OverviewCard,
+  type OverviewCommitment,
   type OverviewPlan,
 } from './fernance-credit-overview.utils';
 import {
@@ -1430,6 +1431,7 @@ export class FernanceCreditFinanceService {
       cards: OverviewCard[];
       plans: OverviewPlan[];
       rateOf: (currency: string) => number | null;
+      commitment?: OverviewCommitment | null;
     },
   ) {
     const today = localTodayKey();
@@ -1446,6 +1448,7 @@ export class FernanceCreditFinanceService {
         path.plans,
         path.rateOf,
         positionsOf(rows, today),
+        path.commitment ?? null,
       );
     }
     const [rows, cards] = await Promise.all([

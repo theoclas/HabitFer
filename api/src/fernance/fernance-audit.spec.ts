@@ -401,6 +401,8 @@ describe('Planear con cuotas pagadas en parte y con mora', () => {
       amount: 70_000,
       interest: '0.00',
       charges: '0.00',
+      // Lo ya pagado de la cuota cuenta dentro de lo presupuestado ese mes (no se planea dos veces).
+      paid: '50000.00',
     });
     const p = projectDebt(specs[0]);
     // Lo que falta de la cuota de diciembre es capital: el saldo queda en el de la tabla para enero.
@@ -433,6 +435,7 @@ describe('Planear con cuotas pagadas en parte y con mora', () => {
       amount: 125_000,
       interest: '20000.00',
       charges: '5000.00',
+      paid: '0.00',
     });
     const p = projectDebt(specs[0]);
     expect(p.rows[0].closing).toBe('900000.00');
@@ -600,5 +603,165 @@ describe('La deuda de hoy en el resumen de Créditos', () => {
     expect(pos.kind).toBe('SIMPLE');
     expect(pos.notes[0]).toMatch(/No pude calcular la deuda de hoy/);
     expect(pos.currentDebt).toBe(ov.pendingTotal);
+  });
+});
+
+// ---------------------------------------------------------------- 4. el compromiso del mes
+
+/** Planear con tasas de cambio (sin ninguna: todo en pesos). */
+function plansServiceFx(credits: unknown[]) {
+  const prisma = {
+    credit: { findMany: jest.fn(() => Promise.resolve(credits)) },
+    financeAccount: { findMany: jest.fn(() => Promise.resolve([])) },
+    financePaymentPlan: { findMany: jest.fn(() => Promise.resolve([])) },
+  };
+  const cards = { build: jest.fn(() => Promise.resolve([])) };
+  const fx = {
+    converter: jest.fn(() =>
+      Promise.resolve({ reference: () => null, latestToBase: () => null }),
+    ),
+  };
+  return new FernancePlansService(
+    prisma as never,
+    cards as never,
+    {} as never,
+    fx as never,
+  );
+}
+
+describe('El compromiso del mes en la API y en «Tu camino»', () => {
+  // 1.200.000 al 24 % E.A. en 12 cuotas: la de noviembre pagada; a la de diciembre ya le abonaron 50.000.
+  const spec: LoanSpec = {
+    system: 'FRENCH',
+    principal: 1_200_000,
+    rate: { percent: '24', kind: 'EA' },
+    startDate: '2026-10-28',
+    firstDueDate: '2026-11-28',
+    periods: 12,
+  };
+  const s = buildSchedule(spec);
+  const row2 = s.rows.find((r) => r.seq === 2)!;
+  const row3 = s.rows.find((r) => r.seq === 3)!;
+  const interest2 = Number(row2.interest);
+  const loanRow = () =>
+    creditRow({
+      plannedPayment: money(150_000),
+      terms: [
+        terms({
+          effectiveFrom: D('2026-10-28'),
+          startDate: D('2026-10-28'),
+          firstDueDate: D('2026-11-28'),
+          principal: money(1_200_000),
+        }),
+      ],
+      installments: installmentsFrom(s, '2026-12-01').map((i) =>
+        i.seq === 2 ? { ...i, coveredAmount: money(50_000) } : i,
+      ),
+      payments: [
+        payment('p1', '2026-12-15', [
+          { installmentId: 'i2', part: 'INTEREST', amount: interest2 },
+          {
+            installmentId: 'i2',
+            part: 'PRINCIPAL',
+            amount: Number(dec(50_000).minus(interest2).toFixed(2)),
+          },
+        ]),
+      ],
+    });
+  // Un préstamo de un amigo de un solo pago: 700.000 el 20 de diciembre, ya le diste 300.000.
+  const friend = () =>
+    creditRow({
+      id: 'c2',
+      name: 'Préstamo de un amigo',
+      mode: CreditMode.SIMPLE,
+      terms: [],
+      installments: [
+        {
+          ...inst(1, '2026-12-20', InstallmentStatus.PENDING, null),
+          id: 'j1',
+          creditId: 'c2',
+          amount: money(700_000),
+          coveredAmount: money(300_000),
+        },
+      ],
+    });
+
+  it('el mes de hoy: lo ya pagado, lo que falta, lo planeado de más y el pago único van aparte', async () => {
+    const m = await plansServiceFx([loanRow(), friend()]).commitment(
+      'u1',
+      '2026-12',
+    );
+    const loan = m.lines.find((l) => l.key === 'credit:c1')!;
+    expect(loan).toMatchObject({
+      minimum: dec(row2.payment).toFixed(2),
+      alreadyPaid: '50000.00',
+      pending: dec(row2.payment).minus(50_000).toFixed(2),
+      // Planeas 150.000 al mes: ya van 50.000, faltan 100.000 (no otros 150.000).
+      planned: '150000.00',
+      payment: '150000.00',
+      additional: dec(150_000).minus(row2.payment).toFixed(2),
+      shortfall: '0.00',
+    });
+    expect(loan.installments).toEqual([
+      {
+        seq: 2,
+        dueDate: '2026-12-28',
+        amount: dec(row2.payment).toFixed(2),
+        covered: '50000.00',
+      },
+    ]);
+    const amigo = m.lines.find((l) => l.key === 'credit:c2')!;
+    expect(amigo).toMatchObject({
+      minimum: '700000.00',
+      alreadyPaid: '300000.00',
+      pending: '400000.00',
+      payment: '700000.00',
+      frequency: 'ONE_TIME',
+    });
+    expect(m.totals).toMatchObject({
+      singlePayments: '700000.00',
+      // Lo de cada mes: el préstamo (lo planeado), sin el pago único.
+      recurring: '150000.00',
+    });
+  });
+
+  it('el mes que viene: la cuota completa y lo planeado; un mes mal escrito se rechaza', async () => {
+    const service = plansServiceFx([loanRow()]);
+    const jan = await service.commitment('u1', '2027-01');
+    expect(jan.lines[0]).toMatchObject({
+      minimum: dec(row3.payment).toFixed(2),
+      alreadyPaid: '0.00',
+      planned: '150000.00',
+      payment: '150000.00',
+    });
+    await expect(service.commitment('u1', '2027-13')).rejects.toThrow(
+      'AAAA-MM',
+    );
+  });
+
+  it('«Tu camino»: lo que pagas cada mes desde el próximo mes sale del compromiso', async () => {
+    const path = await plansServiceFx([loanRow(), friend()]).pathInputs('u1');
+    expect(path?.commitment?.current.month).toBe('2026-12');
+    expect(path?.commitment?.next.month).toBe('2027-01');
+    const ov = await financeService([loanRow(), friend()]).overview(
+      'u1',
+      path ?? undefined,
+    );
+    expect(ov.path.monthlyCommitted).toBe(150_000);
+    expect(ov.path.commitment?.current).toMatchObject({
+      alreadyPaid: 350_000,
+      singlePayments: 700_000,
+      recurring: 150_000,
+    });
+    // El préstamo de un solo pago no libera nada al mes; el otro libera lo que presupuestas.
+    const byName = new Map(ov.path.timeline.map((t) => [t.name, t]));
+    expect(byName.get('Préstamo de un amigo')).toMatchObject({
+      freedMonthly: 0,
+      freedKind: 'ONE_TIME',
+    });
+    expect(byName.get('Préstamo')).toMatchObject({
+      freedMonthly: 150_000,
+      freedKind: 'BUDGET',
+    });
   });
 });
