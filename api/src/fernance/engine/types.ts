@@ -36,6 +36,11 @@ export interface ExtraPaymentSpec {
   date: DateKey;
   amount: DecLike;
   mode?: ExtraMode;
+  /**
+   * Cancela el crédito: también paga los seguros y cargos ya causados que la próxima cuota iba a cobrar (los que se
+   * anotaron como causados en cada cargo). Solo para cancelar: un abono no los toca y quedan en la cuota.
+   */
+  settlesCharges?: boolean;
 }
 
 export interface CustomPaymentSpec {

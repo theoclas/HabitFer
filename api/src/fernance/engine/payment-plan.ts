@@ -413,7 +413,12 @@ export function planPayment(input: PaymentInput): PaymentPlan {
       ...calcLoan,
       extraPayments: [
         ...existing,
-        { date: extraDate, amount: MAX_MONEY, mode: 'REDUCE_TERM' },
+        {
+          date: extraDate,
+          amount: MAX_MONEY,
+          mode: 'REDUCE_TERM',
+          settlesCharges: true,
+        },
       ],
     });
     const row = lastExtraRowOn(run, extraDate);
@@ -499,6 +504,7 @@ export function planPayment(input: PaymentInput): PaymentPlan {
             date: extraDate,
             amount: paysOff ? MAX_MONEY : extraAmount,
             mode,
+            settlesCharges: paysOff,
           },
         ],
       });
@@ -557,6 +563,20 @@ export function planPayment(input: PaymentInput): PaymentPlan {
         fees: moneyStr(parts.FEES),
         principal: moneyStr(parts.PRINCIPAL),
       };
+      if (paysOff) {
+        // Lo causado de los seguros ya va en lo calculado; el del periodo que va corriendo solo lo sabe el banco.
+        const nextOpen = open.find(
+          (i) => i.dueDate > extraDate && !targets.includes(i),
+        );
+        const nextInsurance = nextOpen ? owedOf(nextOpen).INSURANCE : ZERO;
+        if (nextInsurance.gt(0) && parts.INSURANCE.isZero())
+          messages.push(
+            info(
+              'INSURANCE_IN_PROGRESS',
+              `El banco puede cobrar el seguro del periodo que va corriendo (la próxima cuota trae ${fmtMoney(nextInsurance)}): pregúntale el valor exacto antes de pagar.`,
+            ),
+          );
+      }
       if (extraDate > date) assumptions.push(whyLater(extraDate));
       if (parts.INTEREST.gt(0))
         assumptions.push(

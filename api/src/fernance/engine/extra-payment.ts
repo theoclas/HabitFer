@@ -249,7 +249,7 @@ export function compareExtraPayment(
     ...spec,
     extraPayments: [
       ...existing,
-      { date, amount: MAX_MONEY, mode: 'REDUCE_TERM' },
+      { date, amount: MAX_MONEY, mode: 'REDUCE_TERM', settlesCharges: true },
     ],
   });
   const payoffRow = lastExtraRowOn(payoffRun, date);
@@ -271,7 +271,12 @@ export function compareExtraPayment(
       ...spec,
       extraPayments: [
         ...existing,
-        { date, amount: coversPayoff ? payoffAmount : amount, mode },
+        {
+          date,
+          amount: coversPayoff ? payoffAmount : amount,
+          mode,
+          settlesCharges: coversPayoff,
+        },
       ],
     });
     const m = metrics(s, date, nextIndex);

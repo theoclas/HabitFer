@@ -37,7 +37,10 @@ export type EngineCode =
   | 'RATE_UNKNOWN'
   | 'PLAN_SHORT'
   | 'ROLLOVER_UNRESOLVED'
-  | 'FX_MISSING';
+  | 'FX_MISSING'
+  | 'INSURANCE_IN_PROGRESS'
+  | 'PAYMENT_BELOW_INSTALLMENT'
+  | 'FIRST_ABOVE_INSTALLMENT';
 
 export type EngineLevel = 'error' | 'warning' | 'info';
 

@@ -1,3 +1,4 @@
+import { dec, ZERO, type Dec } from './engine';
 import type { serializeCredit } from './fernance-credits.service';
 import { roundMoney } from './fernance.utils';
 
@@ -26,6 +27,56 @@ export type OverviewPlan = {
   hasPlan: boolean;
 };
 
+/**
+ * La posición de un crédito hoy, en su moneda (auditoría, sección 3). Con tabla: lo que se debe hoy (lo que pide
+ * «Cancelar todo») por concepto y lo que falta según el contrato. Sin tabla (SIMPLE): solo lo que falta de las cuotas.
+ */
+export type CreditPositionOut = {
+  kind: 'FINANCIAL' | 'SIMPLE';
+  /** Desde qué día cuenta «Cancelar todo» (hoy o la fecha de una cuota ya empezada a pagar). */
+  payoffDate: string | null;
+  principal: number | null;
+  /** Intereses corrientes causados sin pagar. */
+  interest: number | null;
+  insurance: number | null;
+  fees: number | null;
+  lateInterest: number | null;
+  /** Lo que se debe hoy. */
+  currentDebt: number;
+  /** Intereses que faltan según el contrato, sin los ya causados. */
+  futureInterest: number | null;
+  /** Seguros, cargos y mora que faltan según el contrato, sin los ya causados. */
+  futureCharges: number | null;
+  /** Intereses + seguros + cargos que faltan: lo que cuesta la deuda de aquí en adelante. */
+  pendingCost: number | null;
+  /** Lo que falta de las cuotas pendientes. */
+  projectedTotal: number;
+  /** Capital de las cuotas guardadas que no cuadra con el cálculo de hoy (0 si coinciden). */
+  principalGap: number;
+  /** Incluye intereses calculados por FerFinance hasta hoy (el banco puede dar otro valor). */
+  estimated: boolean;
+  notes: string[];
+};
+
+/** Totales en pesos de la posición de los créditos (lo de otra moneda, con la tasa de referencia). */
+export type DebtTotals = {
+  currentDebt: number;
+  principal: number;
+  accruedInterest: number;
+  lateInterest: number;
+  /** Seguros y cargos causados sin pagar. */
+  accruedCharges: number;
+  futureInterest: number;
+  futureCharges: number;
+  pendingCost: number;
+  projectedTotal: number;
+  /** Créditos sin tabla: cuentan con lo que falta de sus cuotas y sin separar intereses. */
+  withoutInfo: number;
+  estimated: boolean;
+};
+
+const toMoney = (d: Dec) => Number(d.toDecimalPlaces(2).toFixed(2));
+
 /** Qué parte de la deuda es tuya: toda (propia), la tuya (compartida) o nada (de alguien a quien ayudas). */
 export function ownShare(c: Pick<OverviewCredit, 'ownership' | 'ownSharePct'>) {
   if (c.ownership === 'THIRD_PARTY') return 0;
@@ -51,6 +102,8 @@ export function buildCreditsOverview(
    * otra moneda no se suma con los de pesos (se nombra en `pendingReasons`).
    */
   rateOf?: (currency: string) => number | null,
+  /** La posición de hoy de cada crédito activo (por id), en su moneda. */
+  positions?: Map<string, CreditPositionOut>,
 ) {
   const planOf = new Map((plans ?? []).map((p) => [p.key, p]));
   const month = todayKey.slice(0, 7);
@@ -121,6 +174,70 @@ export function buildCreditsOverview(
       };
   }
 
+  // La posición de hoy en pesos, con decimales. Cada crédito se redondea a centavos antes de sumar: los totales son la
+  // suma de lo que se muestra de cada uno.
+  const inPesos = (c: OverviewCredit, v: Dec | number | null, w: number) =>
+    v === null
+      ? ZERO
+      : dec(v)
+          .times(factorOf(c) ?? 1)
+          .times(w)
+          .toDecimalPlaces(2);
+  const totalsOf = (
+    weight: (c: OverviewCredit) => number,
+  ): DebtTotals | null => {
+    if (!positions) return null;
+    const t = {
+      currentDebt: ZERO,
+      principal: ZERO,
+      accruedInterest: ZERO,
+      lateInterest: ZERO,
+      accruedCharges: ZERO,
+      futureInterest: ZERO,
+      futureCharges: ZERO,
+      pendingCost: ZERO,
+      projectedTotal: ZERO,
+    };
+    let withoutInfo = 0;
+    let estimated = false;
+    for (const c of active) {
+      const p = positions.get(c.id);
+      const w = weight(c);
+      if (!p || w <= 0) continue;
+      const add = (key: keyof typeof t, v: Dec | number | null) => {
+        t[key] = t[key].plus(inPesos(c, v, w));
+      };
+      add('currentDebt', p.currentDebt);
+      add('projectedTotal', p.projectedTotal);
+      if ((c.currency ?? 'COP') !== 'COP') estimated = true;
+      if (p.kind === 'SIMPLE') {
+        withoutInfo++;
+        continue;
+      }
+      add('principal', p.principal);
+      add('accruedInterest', p.interest);
+      add('lateInterest', p.lateInterest);
+      add('accruedCharges', dec(p.insurance ?? 0).plus(p.fees ?? 0));
+      add('futureInterest', p.futureInterest);
+      add('futureCharges', p.futureCharges);
+      add('pendingCost', p.pendingCost);
+      if (p.estimated) estimated = true;
+    }
+    return {
+      currentDebt: toMoney(t.currentDebt),
+      principal: toMoney(t.principal),
+      accruedInterest: toMoney(t.accruedInterest),
+      lateInterest: toMoney(t.lateInterest),
+      accruedCharges: toMoney(t.accruedCharges),
+      futureInterest: toMoney(t.futureInterest),
+      futureCharges: toMoney(t.futureCharges),
+      pendingCost: toMoney(t.pendingCost),
+      projectedTotal: toMoney(t.projectedTotal),
+      withoutInfo,
+      estimated,
+    };
+  };
+
   // «Tu camino»: solo las deudas tuyas (propias y tu parte de las compartidas). Con plan, su fecha y su pago salen
   // de la proyección (que también tiene en cuenta lo que piensas pagar cada mes).
   const own: {
@@ -130,6 +247,8 @@ export function buildCreditsOverview(
     endDate: string | null;
     monthly: number;
     pending: number;
+    /** Lo que se debe hoy (la posición); sin ella, lo que falta de las cuotas. */
+    debtNow: number;
     financial: boolean;
     hasPlan: boolean;
   }[] = active
@@ -147,6 +266,9 @@ export function buildCreditsOverview(
             (factorOf(c) ?? 1),
         ),
         pending: roundMoney(c.pendingTotal * ownShare(c) * (factorOf(c) ?? 1)),
+        debtNow: positions?.has(c.id)
+          ? toMoney(inPesos(c, positions.get(c.id)!.currentDebt, ownShare(c)))
+          : roundMoney(c.pendingTotal * ownShare(c) * (factorOf(c) ?? 1)),
         financial: c.mode === 'FINANCIAL',
         hasPlan: p?.hasPlan ?? false,
       };
@@ -173,6 +295,7 @@ export function buildCreditsOverview(
           endDate: p.payoffDate,
           monthly: roundMoney((p.freedMonthly ?? 0) * toBase),
           pending: roundMoney(debt),
+          debtNow: roundMoney(debt),
           financial: true,
           hasPlan: p.hasPlan,
         });
@@ -242,8 +365,29 @@ export function buildCreditsOverview(
     },
     overdue: { count: overdueCount, total: roundMoney(overdueTotal) },
     nextDue,
+    /** La deuda de hoy y lo que falta según el contrato, por crédito y en total (en pesos). Null sin posiciones. */
+    debt: positions
+      ? {
+          all: totalsOf(() => 1),
+          own: totalsOf(ownShare),
+          credits: active.map((c) => ({
+            creditId: c.id,
+            name: c.name,
+            currency: c.currency ?? 'COP',
+            ownShare: ownShare(c),
+            /** Pesos por unidad de la moneda del crédito (1 en pesos). */
+            factor: factorOf(c) ?? 1,
+            position: positions.get(c.id) ?? null,
+          })),
+        }
+      : null,
     path: {
-      currentDebt: roundMoney(own.reduce((s, c) => s + c.pending, 0)),
+      /** Lo que debes hoy de tus deudas: lo que pide cancelarlas (créditos) y el saldo (tarjetas que cuentan). */
+      currentDebt: toMoney(own.reduce((s, c) => s.plus(dec(c.debtNow)), ZERO)),
+      /** Lo que falta pagar de tus deudas con lo que piden sus cuotas (con intereses futuros). */
+      projectedTotal: toMoney(
+        own.reduce((s, c) => s.plus(dec(c.pending)), ZERO),
+      ),
       monthlyCommitted: roundMoney(own.reduce((s, c) => s + c.monthly, 0)),
       nextToFinish: next
         ? {

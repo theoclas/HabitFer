@@ -6,7 +6,16 @@ import {
   InstallmentStatus,
   Prisma,
 } from '@prisma/client';
-import { dec, projectDebt } from './engine';
+import {
+  buildSchedule,
+  dec,
+  MAX_MONEY,
+  planPayment,
+  projectDebt,
+  type LoanSpec,
+  type ScheduleResult,
+} from './engine';
+import { FernanceCreditFinanceService } from './fernance-credit-finance.service';
 import {
   coverageByInstallment,
   owedByPart,
@@ -428,5 +437,168 @@ describe('Planear con cuotas pagadas en parte y con mora', () => {
     const p = projectDebt(specs[0]);
     expect(p.rows[0].closing).toBe('900000.00');
     expect(p.rows[1].closing).toBe('0.00');
+  });
+});
+
+// ---------------------------------------------------------------- 3. la deuda de hoy en el resumen
+
+/** Las cuotas guardadas de una tabla del motor: las de antes de `paidBefore` pagadas con «Pagar». */
+function installmentsFrom(s: ScheduleResult, paidBefore: string) {
+  return s.rows
+    .filter((r) => r.kind === 'INSTALLMENT')
+    .map((r) =>
+      inst(
+        r.seq!,
+        r.date,
+        r.date < paidBefore
+          ? InstallmentStatus.PAID
+          : InstallmentStatus.PENDING,
+        {
+          principal: Number(r.principal),
+          interest: Number(r.interest),
+          insurance: Number(r.insurance),
+          fees: Number(r.fees),
+          late: Number(r.lateInterest),
+          opening: Number(r.openingBalance),
+        },
+      ),
+    );
+}
+
+function financeService(credits: unknown[]) {
+  const prisma = {
+    credit: { findMany: jest.fn(() => Promise.resolve(credits)) },
+    financeAccount: { findMany: jest.fn(() => Promise.resolve([])) },
+  };
+  return new FernanceCreditFinanceService(
+    prisma as never,
+    {} as never,
+    {} as never,
+    {} as never,
+  );
+}
+
+describe('La deuda de hoy en el resumen de Créditos', () => {
+  // 1.200.000 al 24 % E.A. en 12 cuotas desde el 28 de octubre: la de noviembre pagada, hoy va a mitad de diciembre.
+  const spec: LoanSpec = {
+    system: 'FRENCH',
+    principal: 1_200_000,
+    rate: { percent: '24', kind: 'EA' },
+    startDate: '2026-10-28',
+    firstDueDate: '2026-11-28',
+    periods: 12,
+  };
+  const s = buildSchedule(spec);
+  const loanRow = (over: Record<string, unknown> = {}) =>
+    creditRow({
+      terms: [
+        terms({
+          effectiveFrom: D('2026-10-28'),
+          startDate: D('2026-10-28'),
+          firstDueDate: D('2026-11-28'),
+          principal: money(1_200_000),
+        }),
+      ],
+      installments: installmentsFrom(s, '2026-12-01'),
+      ...over,
+    });
+
+  it('la deuda actual es lo que pide «Cancelar todo» hoy y cuadra con lo que falta de las cuotas', async () => {
+    const ov = await financeService([loanRow()]).overview('u1');
+    const pos = ov.debt!.credits[0].position!;
+    const row2 = s.rows.find((r) => r.seq === 2)!;
+    expect(pos.kind).toBe('FINANCIAL');
+    expect(pos.principal).toBe(Number(row2.openingBalance));
+    // Van 22 de los 30 días de diciembre: menos que los intereses de toda la cuota.
+    expect(pos.interest!).toBeGreaterThan(0);
+    expect(pos.interest!).toBeLessThan(Number(row2.interest));
+    const open = s.rows
+      .filter((r) => r.kind === 'INSTALLMENT' && r.seq! >= 2)
+      .map((r) => ({
+        id: `i${r.seq}`,
+        seq: r.seq,
+        dueDate: r.date,
+        amount: r.payment,
+        owed: { INTEREST: r.interest, PRINCIPAL: r.principal },
+        partial: false,
+      }));
+    const payoff = planPayment({
+      kind: 'PAYOFF',
+      date: TODAY,
+      amount: MAX_MONEY,
+      open,
+      loan: spec,
+      notBefore: '2026-11-28',
+    });
+    expect(pos.currentDebt).toBe(Number(payoff.needed));
+    expect(dec(pos.currentDebt).plus(pos.pendingCost!).toFixed(2)).toBe(
+      dec(pos.projectedTotal).toFixed(2),
+    );
+    // El total del contrato es lo que falta de las cuotas: lo mismo que «Debes» de siempre.
+    expect(pos.projectedTotal).toBe(ov.pendingTotal);
+    expect(pos.estimated).toBe(true);
+    expect(ov.debt!.all!.currentDebt).toBe(pos.currentDebt);
+    expect(ov.debt!.all!.accruedInterest).toBe(pos.interest);
+    expect(ov.debt!.all!.estimated).toBe(true);
+    // «Tu camino»: lo que debes hoy, no la suma de las cuotas con intereses futuros.
+    expect(ov.path.currentDebt).toBe(pos.currentDebt);
+    expect(ov.path.projectedTotal).toBe(ov.pendingTotal);
+  });
+
+  it('una deuda compartida cuenta tu parte; una sin tabla cuenta lo que falta de sus cuotas', async () => {
+    const simple = creditRow({
+      id: 'c2',
+      name: 'Celular',
+      mode: CreditMode.SIMPLE,
+      terms: [],
+      installments: [
+        {
+          ...inst(1, '2026-12-28', InstallmentStatus.PENDING, null),
+          id: 'j1',
+          creditId: 'c2',
+        },
+        {
+          ...inst(2, '2027-01-28', InstallmentStatus.PENDING, null),
+          id: 'j2',
+          creditId: 'c2',
+        },
+      ],
+    });
+    const ov = await financeService([
+      loanRow({ ownership: 'SHARED', ownSharePct: money(50) }),
+      simple,
+    ]).overview('u1');
+    const [shared, phone] = ov.debt!.credits;
+    expect(phone.position!.kind).toBe('SIMPLE');
+    expect(phone.position!.currentDebt).toBe(200_000);
+    expect(phone.position!.principal).toBeNull();
+    const all = ov.debt!.all!;
+    const own = ov.debt!.own!;
+    expect(all.currentDebt).toBe(
+      Number(dec(shared.position!.currentDebt).plus(200_000).toFixed(2)),
+    );
+    expect(own.currentDebt).toBe(
+      Number(
+        dec(shared.position!.currentDebt)
+          .times(0.5)
+          .toDecimalPlaces(2)
+          .plus(200_000)
+          .toFixed(2),
+      ),
+    );
+    expect(all.withoutInfo).toBe(1);
+    // El capital y los intereses solo salen de los créditos con tabla.
+    expect(all.principal).toBe(shared.position!.principal);
+  });
+
+  it('un crédito que el motor no puede calcular dice por qué y cuenta lo que falta de sus cuotas', async () => {
+    const broken = loanRow({
+      terms: [terms({ principal: money(-5), firstDueDate: D('2026-11-28') })],
+    });
+    const ov = await financeService([broken]).overview('u1');
+    const pos = ov.debt!.credits[0].position!;
+    expect(pos.kind).toBe('SIMPLE');
+    expect(pos.notes[0]).toMatch(/No pude calcular la deuda de hoy/);
+    expect(pos.currentDebt).toBe(ov.pendingTotal);
   });
 });

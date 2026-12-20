@@ -104,6 +104,7 @@ export function activeExtras(
   payments: PaymentRow[],
   termsId: string,
   withoutId?: string,
+  otherAccrued?: Num | null,
 ): ExtraPaymentSpec[] {
   return payments
     .filter(
@@ -122,7 +123,26 @@ export function activeExtras(
           ? MAX_MONEY
           : moneyStr(d(p.extraAmount)),
       mode: p.extraStrategy ?? 'REDUCE_TERM',
+      settlesCharges:
+        p.kind === CreditPaymentKind.PAYOFF &&
+        settledCharges(p, d(otherAccrued)),
     }));
+}
+
+/**
+ * Una cancelación anotada desde la auditoría de créditos paga también los seguros y cargos ya causados; las de antes
+ * no. Se reconoce por lo que pagó fuera de las cuotas: seguros, o más cargos que los «otros cargos pendientes» de las
+ * condiciones. Así la tabla de un crédito cancelado antes sigue saliendo igual que cuando se anotó.
+ */
+function settledCharges(p: PaymentRow, otherAccrued: Dec): boolean {
+  let insurance = ZERO;
+  let fees = ZERO;
+  for (const a of p.allocations) {
+    if (a.installmentId !== null) continue;
+    if (a.part === 'INSURANCE') insurance = insurance.plus(d(a.amount));
+    else if (a.part === 'FEES') fees = fees.plus(d(a.amount));
+  }
+  return insurance.gt(0) || fees.gt(otherAccrued);
 }
 
 type Buckets = Record<AllocationBucket, Dec>;

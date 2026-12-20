@@ -31,6 +31,7 @@ import {
   balanceTimeline,
   buildSchedule,
   compareExtraPayment,
+  debtPosition,
   dec,
   fmtMoney,
   info,
@@ -47,6 +48,7 @@ import {
   withContractPeriods,
   yearSplit,
   type AllocationBucket,
+  type DateKey,
   type EngineMessage,
   type LoanSpec,
   type ScheduleResult,
@@ -70,6 +72,7 @@ import {
 } from './fernance-credit-finance.utils';
 import {
   buildCreditsOverview,
+  type CreditPositionOut,
   type OverviewCard,
   type OverviewPlan,
 } from './fernance-credit-overview.utils';
@@ -77,6 +80,9 @@ import {
   activeExtras,
   coverageByInstallment,
   creditPaymentStats,
+  notBeforeOf,
+  openInstallments,
+  paymentsFromOf,
 } from './fernance-credit-payments.utils';
 import {
   CREDIT_INCLUDE,
@@ -247,7 +253,12 @@ export function creditSpec(credit: CreditRow, withoutPaymentId?: string) {
   const base = runEngine(() =>
     withContractPeriods(termsToSpec(terms, charges, original)),
   );
-  const extras = activeExtras(credit.payments, termsRow.id, withoutPaymentId);
+  const extras = activeExtras(
+    credit.payments,
+    termsRow.id,
+    withoutPaymentId,
+    termsRow.otherAccrued,
+  );
   return {
     termsRow,
     terms,
@@ -255,6 +266,126 @@ export function creditSpec(credit: CreditRow, withoutPaymentId?: string) {
     base,
     spec: extras.length ? { ...base, extraPayments: extras } : base,
   };
+}
+
+/**
+ * Lo que necesitan registrar un pago, «Cancelar todo» y la deuda de hoy: las condiciones con sus abonos, la tabla,
+ * las cuotas sin pagar del todo y desde qué días puede contar un abono. El crédito tiene que tener tabla.
+ */
+export function paymentContext(credit: CreditRow) {
+  const parts = creditSpec(credit);
+  const schedule = runEngine(() => buildSchedule(parts.spec));
+  const termsId = parts.termsRow.id;
+  return {
+    ...parts,
+    termsId,
+    schedule,
+    open: openInstallments(credit.installments, termsId, credit.payments),
+    notBefore: notBeforeOf(
+      credit.installments,
+      termsId,
+      schedule.rows.filter((r) => r.kind === 'INSTALLMENT').map((r) => r.date),
+    ),
+    effectiveFrom: toDateKey(parts.termsRow.effectiveFrom),
+    paymentsFrom: paymentsFromOf(parts.termsRow),
+  };
+}
+
+const num2 = (v: string) => Number(v);
+
+/**
+ * La posición de un crédito activo hoy (auditoría, sección 3): con tabla, del motor y con el mismo cálculo que
+ * «Cancelar todo»; sin tabla, lo que falta de sus cuotas (sin tasa no se separan los intereses). Si el motor no puede
+ * con los datos, dice por qué y usa lo que falta de las cuotas.
+ */
+export function creditPosition(
+  credit: CreditRow,
+  today: DateKey,
+): CreditPositionOut {
+  const pending = credit.installments.filter(
+    (i) => i.status === InstallmentStatus.PENDING,
+  );
+  const leftOf = (i: (typeof pending)[number]) =>
+    maxDec(dec(i.amount.toString()).minus(i.coveredAmount.toString()), dec(0));
+  const owedTotal = moneyStr(
+    pending.reduce((s, i) => s.plus(leftOf(i)), dec(0)),
+  );
+  const simple = (note: string | null): CreditPositionOut => ({
+    kind: 'SIMPLE',
+    payoffDate: null,
+    principal: null,
+    interest: null,
+    insurance: null,
+    fees: null,
+    lateInterest: null,
+    currentDebt: num2(owedTotal),
+    futureInterest: null,
+    futureCharges: null,
+    pendingCost: null,
+    projectedTotal: num2(owedTotal),
+    principalGap: 0,
+    estimated: false,
+    notes: note ? [note] : [],
+  });
+  if (credit.mode !== CreditMode.FINANCIAL || !credit.terms[0])
+    return simple(null);
+  try {
+    const ctx = paymentContext(credit);
+    const p = runEngine(() =>
+      debtPosition({
+        date: today,
+        open: ctx.open,
+        loan: ctx.spec,
+        notBefore: ctx.notBefore,
+        startsOn: ctx.effectiveFrom,
+      }),
+    );
+    const rateEstimated =
+      ctx.termsRow.rateSource === 'USER_ESTIMATE' ||
+      ctx.termsRow.rateSource === 'IMPLIED';
+    return {
+      kind: 'FINANCIAL',
+      payoffDate: p.payoffDate,
+      principal: num2(p.principal),
+      interest: num2(p.interest),
+      insurance: num2(p.insurance),
+      fees: num2(p.fees),
+      lateInterest: num2(p.lateInterest),
+      currentDebt: num2(p.currentDebt),
+      futureInterest: num2(p.futureInterest),
+      futureCharges: num2(
+        moneyStr(
+          dec(p.futureInsurance).plus(p.futureFees).plus(p.futureLateInterest),
+        ),
+      ),
+      pendingCost: num2(p.pendingCost),
+      projectedTotal: num2(p.projectedTotal),
+      principalGap: num2(p.principalGap),
+      estimated: p.estimated || (rateEstimated && dec(p.interest).gt(0)),
+      notes: [
+        ...p.messages.map((m) => m.text),
+        ...(rateEstimated
+          ? ['La tasa es estimada: los intereses también lo son.']
+          : []),
+      ],
+    };
+  } catch (e) {
+    // Datos que el motor no acepta: se dice por qué. Un error de otro tipo es un error del programa y no se esconde.
+    if (!(e instanceof BadRequestException)) throw e;
+    const body = e.getResponse() as { message?: unknown };
+    return simple(
+      `No pude calcular la deuda de hoy: ${typeof body.message === 'string' ? body.message : e.message}`,
+    );
+  }
+}
+
+/** La posición de hoy de cada crédito activo. */
+function positionsOf(rows: CreditRow[], today: DateKey) {
+  const out = new Map<string, CreditPositionOut>();
+  for (const r of rows)
+    if (r.status === CreditStatus.ACTIVE)
+      out.set(r.id, creditPosition(r, today));
+  return out;
 }
 
 /** Bloquea el crédito hasta que termine la transacción: un pago y un cambio de condiciones no se cruzan. */
@@ -1314,6 +1445,7 @@ export class FernanceCreditFinanceService {
         path.cards,
         path.plans,
         path.rateOf,
+        positionsOf(rows, today),
       );
     }
     const [rows, cards] = await Promise.all([
@@ -1346,6 +1478,9 @@ export class FernanceCreditFinanceService {
         name: c.name,
         balance: balances.get(c.id) ?? 0,
       })),
+      undefined,
+      undefined,
+      positionsOf(rows, today),
     );
   }
 }

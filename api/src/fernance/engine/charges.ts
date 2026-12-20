@@ -246,6 +246,19 @@ export class ChargeSchedule {
     return { fixedIncluded, pctBalanceIncluded, ignored };
   }
 
+  /** Lo causado de los cargos que cobra la primera cuota, por concepto: seguros y otros cargos. */
+  accruedByBucket(): { insurance: Dec; fees: Dec } {
+    let insurance = ZERO;
+    let fees = ZERO;
+    for (const it of this.items) {
+      if (!it.accrued || it.accrued.lte(0)) continue;
+      if (isInsurance(it.spec.type))
+        insurance = insurance.plus(cents(it.accrued));
+      else fees = fees.plus(cents(it.accrued));
+    }
+    return { insurance, fees };
+  }
+
   /** Lo causado de todos los cargos (para cuadrar la deuda a la fecha). */
   totalAccrued(): Dec {
     return this.items.reduce((s, it) => s.plus(it.accrued ?? ZERO), ZERO);

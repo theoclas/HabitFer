@@ -75,7 +75,12 @@ export interface PreparedLoan {
   custom: Map<DateKey, Dec>;
   customDefault: Dec;
   manualRows: ManualRowSpec[];
-  extras: { date: DateKey; amount: Dec; mode: ExtraMode }[];
+  extras: {
+    date: DateKey;
+    amount: Dec;
+    mode: ExtraMode;
+    settlesCharges: boolean;
+  }[];
   order: AllocationBucket[];
 }
 
@@ -315,6 +320,7 @@ export function prepareLoan(spec: LoanSpec): PreparedLoan {
         date: e.date,
         amount: money(e.amount, `extraPayments.${k}.amount`, 'El abono'),
         mode,
+        settlesCharges: !!e.settlesCharges,
       };
     })
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
@@ -518,6 +524,10 @@ function buildRegular(
   let carryInterest = prep.accrued.interest;
   let carryLate = prep.accrued.late;
   let carryOther = prep.accrued.other;
+  // Lo causado de los cargos (seguros y otros) lo cobra la primera cuota: solo lo paga antes quien cancela el crédito.
+  const accruedCharges = charges.accruedByBucket();
+  let carryIns = accruedCharges.insurance;
+  let carryChargeFees = accruedCharges.fees;
   let extraIdx = 0;
   let pendingRecalc = false;
   /** Rehace la cuota (francés) o el abono fijo a capital (alemán) para las cuotas que faltan. */
@@ -604,19 +614,26 @@ function buildRegular(
       carryInterest = carryInterest.plus(acc);
       lastDate = e.date;
       const before = B;
+      const settle = e.settlesCharges && k === 1;
       const { applied, remaining } = allocate(
         e.amount,
         {
           LATE_INTEREST: carryLate,
           INTEREST: carryInterest,
-          FEES: carryOther,
+          INSURANCE: settle ? carryIns : ZERO,
+          FEES: settle ? carryOther.plus(carryChargeFees) : carryOther,
           PRINCIPAL: B,
         },
         prep.order,
       );
       carryLate = carryLate.minus(applied.LATE_INTEREST);
       carryInterest = carryInterest.minus(applied.INTEREST);
-      carryOther = carryOther.minus(applied.FEES);
+      const otherPaid = minDec(applied.FEES, carryOther);
+      carryOther = carryOther.minus(otherPaid);
+      if (settle) {
+        carryIns = carryIns.minus(applied.INSURANCE);
+        carryChargeFees = carryChargeFees.minus(applied.FEES.minus(otherPaid));
+      }
       B = B.minus(applied.PRINCIPAL);
       rows.push(extraRow(e.date, before, applied));
       if (remaining.gt(0))

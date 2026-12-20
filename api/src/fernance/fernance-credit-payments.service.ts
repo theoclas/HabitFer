@@ -40,6 +40,7 @@ import {
   creditSpec,
   installmentCreateData,
   lockCredit,
+  paymentContext,
 } from './fernance-credit-finance.service';
 import {
   installmentDrafts,
@@ -51,8 +52,6 @@ import {
   creditPaymentStats,
   installmentSync,
   isActivePayment,
-  notBeforeOf,
-  openInstallments,
   paymentTotals,
   paymentsFromOf,
   serializePayment,
@@ -130,24 +129,7 @@ export class FernanceCreditPaymentsService {
       throw new BadRequestException(
         'Este crédito está cancelado: reactívalo para registrar pagos.',
       );
-    const parts = creditSpec(credit);
-    const schedule = runEngine(() => buildSchedule(parts.spec));
-    const termsId = parts.termsRow.id;
-    return {
-      ...parts,
-      termsId,
-      schedule,
-      open: openInstallments(credit.installments, termsId, credit.payments),
-      notBefore: notBeforeOf(
-        credit.installments,
-        termsId,
-        schedule.rows
-          .filter((r) => r.kind === 'INSTALLMENT')
-          .map((r) => r.date),
-      ),
-      effectiveFrom: toDateKey(parts.termsRow.effectiveFrom),
-      paymentsFrom: paymentsFromOf(parts.termsRow),
-    };
+    return paymentContext(credit);
   }
 
   private assertDate(
