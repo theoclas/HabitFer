@@ -29,7 +29,8 @@ económica y no solo los créditos. No cambia la base de datos. Está en producc
 detalle está en [Balance: qué se puede hacer](#balance-qué-se-puede-hacer).
 
 Después se arregló el calendario del rango en el teléfono y la tableta: se salía de la pantalla (ver
-[Ajustes al código de antes](#ajustes-al-código-de-antes)). Está en la rama `ferfinance` y todavía no se ha desplegado.
+[Ajustes al código de antes](#ajustes-al-código-de-antes)). Solo cambia la web. Está en producción desde el 19 dic 2026
+(3a6598d).
 
 ## Informe final (sección 35)
 
@@ -1679,6 +1680,23 @@ compras admiten 300, como las del motor.
   - la web publicada trae los textos del Balance.
 - Nadie revisó por dentro la pantalla con datos reales: eso lo hace la persona.
 
+## Despliegue del arreglo del calendario (19 dic 2026)
+
+- Entró solo el arreglo (3a6598d). El servidor estaba en 38ad441; `main` traía además a618f2c, que solo cambia
+  documentos. Ninguna otra sesión había subido nada a `main`.
+- Solo cambian la web y los documentos: ni la API, ni el esquema, ni paquetes o variables de entorno. Por eso se
+  construyó y se encendió solo la web. La API siguió con el mismo contenedor, sin reinicios ni errores.
+- El diff en seco contra producción, hecho con la imagen de la API que ya corría, salió vacío.
+- Respaldo justo antes de encender, en `~/backups/` del servidor (`habitfer-antes-ff-calendario-*.sql`, completo).
+- Antes de construir, las imágenes que corrían quedaron con nombre: `habitfer-api:38ad441` y `habitfer-web:38ad441`.
+- Datos: los conteos y las huellas de las 21 tablas de FerFinance dieron igual antes y después.
+- Desde afuera:
+  - las páginas de HabitFer y los otros proyectos responden, y las rutas de FerFinance siguen en 401 sin sesión;
+  - la web publicada cambió de archivos (JS, CSS y versión del service worker) y trae el arreglo. El CSS publicado es
+    idéntico al del build local.
+- Nadie probó el calendario dentro de la app publicada: eso lo hace la persona. La app se actualiza sola la próxima vez
+  que se abre.
+
 ## Cómo desplegar (cada fase, con el «sí» de la persona)
 
 1. Revisar qué más trae `main` desde el último despliegue.
@@ -1692,3 +1710,5 @@ compras admiten 300, como las del motor.
 5. Conteos y huellas de las tablas de FerFinance, y respaldo de la base justo antes de arrancar la API nueva.
 6. Desplegar (la API aplica el esquema con `prisma db push`, sin `--accept-data-loss`) y verificar en producción que
    los conteos y las huellas dan igual y que los créditos de antes se ven igual.
+7. Si solo cambia la web, como el arreglo del calendario, se construye y se enciende solo la web
+   (`docker compose -f docker-compose.prod.yml build web` y `up -d --no-deps web`). La API sigue con su contenedor.
