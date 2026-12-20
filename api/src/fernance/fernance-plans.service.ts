@@ -17,6 +17,7 @@ import {
   dec,
   EngineError,
   fmtEM,
+  moneyStr,
   projectDebt,
   projectPlans,
   type DateKey,
@@ -27,6 +28,10 @@ import {
 } from './engine';
 import { FernanceCardsService } from './fernance-cards.service';
 import { runEngine } from './fernance-credit-finance.utils';
+import {
+  coverageByInstallment,
+  owedByPart,
+} from './fernance-credit-payments.utils';
 import { CREDIT_INCLUDE, serializeCredit } from './fernance-credits.service';
 import { FernanceAccountsService } from './fernance-accounts.service';
 import type {
@@ -227,19 +232,25 @@ export class FernancePlansService {
               ? null
               : dec(0)
           : null;
+      // Lo que falta de cada cuota por concepto, con lo que de verdad cubrieron los pagos (mora → intereses → seguros →
+      // cargos → capital): la mora y los seguros son costos, no capital.
+      const cov = financial ? coverageByInstallment(row.payments) : null;
       const dues = pending.map((i) => {
-        const covered = i.coveredAmount ?? 0;
-        const interest = i.interestPart ?? 0;
-        const charges = (i.insurancePart ?? 0) + (i.feesPart ?? 0);
+        if (!cov)
+          return {
+            date: i.dueDate,
+            amount: i.remaining,
+            interest: null,
+            charges: null,
+          };
+        const owed = owedByPart(i, cov.get(i.id));
         return {
           date: i.dueDate,
           amount: i.remaining,
-          interest: financial
-            ? Math.max(0, roundMoney(interest - covered))
-            : null,
-          charges: financial
-            ? Math.max(0, roundMoney(charges - Math.max(0, covered - interest)))
-            : null,
+          interest: moneyStr(owed.INTEREST),
+          charges: moneyStr(
+            owed.LATE_INTEREST.plus(owed.INSURANCE).plus(owed.FEES),
+          ),
         };
       });
       const balance = financial

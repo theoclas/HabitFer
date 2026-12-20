@@ -22,7 +22,15 @@ import {
   UpdateInstallmentDto,
 } from './dto/credit.dto';
 import type { GeneralInfoDto } from './dto/credit-finance.dto';
-import { capitalProgress, dec, fmtEA, fmtEM } from './engine';
+import {
+  capitalProgress,
+  cents,
+  dec,
+  fmtEA,
+  fmtEM,
+  maxDec,
+  ZERO,
+} from './engine';
 import {
   daysBetween,
   decimalToNumber,
@@ -34,8 +42,10 @@ import {
 } from './fernance.utils';
 import { FernanceAccountsService } from './fernance-accounts.service';
 import {
+  coverageByInstallment,
   creditPaymentStats,
   paymentsFromOf,
+  type Coverage,
 } from './fernance-credit-payments.utils';
 
 type Tx = Prisma.TransactionClient;
@@ -262,15 +272,40 @@ export function creditStats(
   };
 }
 
-/** Capital que falta según la tabla: el saldo antes de la primera cuota pendiente (0 si ya no hay). */
+type OutstandingInstallment = {
+  id: string;
+  status: string;
+  openingBalance?: number | Num;
+};
+
+/**
+ * Capital que falta: el saldo antes de la primera cuota pendiente, menos lo que los pagos ya abonaron a capital de
+ * las cuotas pendientes (una cuota pagada en parte). 0 si ya no hay cuotas; null si el crédito no tiene tabla.
+ * Es la única fórmula del capital pendiente: la usan la lista, el resumen, Planear, la tabla y las gráficas.
+ */
 export function principalOutstanding(
-  installments: SerializedInstallment[],
+  installments: OutstandingInstallment[],
+  coverage?: Map<string, Coverage>,
 ): number | null {
-  const pending = installments.find(
-    (i) => i.status === InstallmentStatus.PENDING && i.openingBalance !== null,
+  const has = (v: number | Num) => v !== null && v !== undefined;
+  const pending = installments.filter(
+    (i) => i.status === InstallmentStatus.PENDING,
   );
-  if (pending) return pending.openingBalance;
-  const anyFinancial = installments.some((i) => i.openingBalance !== null);
+  const first = pending.find((i) => has(i.openingBalance));
+  if (first) {
+    let paid = ZERO;
+    if (coverage)
+      for (const i of pending) {
+        const c = coverage.get(i.id);
+        if (c) paid = paid.plus(c.parts.PRINCIPAL);
+      }
+    const left = maxDec(
+      cents(dec(String(first.openingBalance)).minus(paid)),
+      ZERO,
+    );
+    return left.isZero() ? 0 : left.toNumber();
+  }
+  const anyFinancial = installments.some((i) => has(i.openingBalance));
   return anyFinancial ? 0 : null;
 }
 
@@ -286,7 +321,7 @@ export function serializeCredit(row: CreditRow, todayKey: string) {
   const terms = row.terms[0] ? serializeTerms(row.terms[0]) : null;
   const outstanding =
     row.mode === CreditMode.FINANCIAL
-      ? principalOutstanding(installments)
+      ? principalOutstanding(installments, coverageByInstallment(row.payments))
       : null;
   const original = num(row.originalPrincipal) ?? terms?.principal ?? null;
   const stats = creditStats(installments, todayKey);

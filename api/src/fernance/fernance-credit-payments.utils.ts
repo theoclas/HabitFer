@@ -173,9 +173,23 @@ export function coverageByInstallment(
   return out;
 }
 
+type PartValue = Num | null | undefined;
+
+/** Lo que basta para leer las partes de una cuota: la fila de la base de datos o la cuota ya serializada. */
+export type PartsLike = {
+  amount: Num;
+  principalPart?: PartValue;
+  interestPart?: PartValue;
+  insurancePart?: PartValue;
+  feesPart?: PartValue;
+  lateInterestPart?: PartValue;
+};
+
+const present = (v: PartValue) => v !== null && v !== undefined;
+
 /** Las partes de una cuota. Sin partes (no debería pasar en las de una tabla), todo es capital. */
-export function installmentParts(i: InstallmentLike): Buckets {
-  const hasParts = i.principalPart !== null || i.interestPart !== null;
+export function installmentParts(i: PartsLike): Buckets {
+  const hasParts = present(i.principalPart) || present(i.interestPart);
   if (!hasParts) return { ...emptyBuckets(), PRINCIPAL: d(i.amount) };
   return {
     LATE_INTEREST: d(i.lateInterestPart),
@@ -184,6 +198,18 @@ export function installmentParts(i: InstallmentLike): Buckets {
     FEES: d(i.feesPart),
     PRINCIPAL: d(i.principalPart),
   };
+}
+
+/**
+ * Lo que falta de cada concepto de una cuota: sus partes menos lo que ya cubrieron los pagos, nunca negativo. Es la
+ * misma cuenta para registrar un pago, para la tabla y para Planear.
+ */
+export function owedByPart(i: PartsLike, c: Coverage | undefined): Buckets {
+  const parts = installmentParts(i);
+  const out = emptyBuckets();
+  for (const k of ALLOCATION_BUCKETS)
+    out[k] = maxDec(parts[k].minus(c ? c.parts[k] : ZERO), ZERO);
+  return out;
 }
 
 /** Las cuotas sin pagar del todo de estas condiciones, con lo que falta de cada concepto. */
@@ -198,11 +224,10 @@ export function openInstallments(
       (i) => i.status === InstallmentStatus.PENDING && i.termsId === termsId,
     )
     .map((i) => {
-      const parts = installmentParts(i);
       const c = cov.get(i.id);
+      const left = owedByPart(i, c);
       const owed: Partial<Record<AllocationBucket, string>> = {};
-      for (const k of ALLOCATION_BUCKETS)
-        owed[k] = moneyStr(maxDec(parts[k].minus(c ? c.parts[k] : ZERO), ZERO));
+      for (const k of ALLOCATION_BUCKETS) owed[k] = moneyStr(left[k]);
       return {
         id: i.id,
         seq: i.seq,

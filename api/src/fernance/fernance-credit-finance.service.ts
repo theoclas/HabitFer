@@ -82,6 +82,7 @@ import {
   CREDIT_INCLUDE,
   FernanceCreditsService,
   generalInfoData,
+  principalOutstanding,
   serializeCharge,
   serializeCredit,
   serializeInstallment,
@@ -550,10 +551,9 @@ export class FernanceCreditFinanceService {
         : null,
       totalAmount: decimalToNumber(credit.totalAmount),
       legacyTotalMeaning: credit.legacyTotalMeaning,
-      principalOutstanding:
-        financial && firstPending
-          ? numOrNull(firstPending.openingBalance)
-          : null,
+      principalOutstanding: financial
+        ? principalOutstanding(pending, coverageByInstallment(credit.payments))
+        : null,
       pendingInterest: financial
         ? roundMoney(
             pending.reduce((s, i) => s + decimalToNumber(i.interestPart), 0),
@@ -832,11 +832,8 @@ export class FernanceCreditFinanceService {
         plain.summary.periods - contract.summary.periods,
       );
     }
-    const first = pending[0];
     const stats = {
-      principalOutstanding: first
-        ? left(first, 'PRINCIPAL', first.openingBalance)
-        : 0,
+      principalOutstanding: principalOutstanding(installments, cov) ?? 0,
       paidInterest: roundMoney(
         sum(paid, (i) => i.interestPart) +
           sum(pending, (i) => covered(i.id, 'INTEREST')) +
@@ -1013,17 +1010,8 @@ export class FernanceCreditFinanceService {
 
     // 1. El capital pendiente: lo real (lo que bajó con cada pago) hasta hoy y lo que dice la tabla desde hoy.
     const cov = coverageByInstallment(credit.payments);
-    const first = pending[0];
-    const principalNow = first
-      ? Math.max(
-          0,
-          roundMoney(
-            (first.openingBalance ?? decimalToNumber(terms.principal)) -
-              decimalToNumber(
-                cov.get(first.id)?.parts.PRINCIPAL.toFixed(2) ?? '0',
-              ),
-          ),
-        )
+    const principalNow = pending.length
+      ? (principalOutstanding(pending, cov) ?? decimalToNumber(terms.principal))
       : 0;
     const reductions: { date: string; amount: string | number }[] = [];
     for (const p of credit.payments)
