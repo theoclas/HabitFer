@@ -109,8 +109,12 @@ describe('motor: el compromiso del mes', () => {
       additional: '50000.00',
       recurring: '250000.00',
     });
+    // El mes en que termina, lo planeado no pasa de lo que falta (presupuestas 250.000 y quedan 200.000).
     expect(lineOf(commit('2027-05', s, p))).toMatchObject({
+      planned: '200000.00',
       payment: '200000.00',
+      additional: '0.00',
+      shortfall: '0.00',
       frequency: 'LAST',
     });
     // Con lo que pagas de más ya terminó: en junio no hay nada, aunque el contrato tenga una cuota ese mes.
@@ -513,6 +517,13 @@ describe('motor: el compromiso del mes en 500 deudas al azar', () => {
         ]).toEqual([ctx, c.month, dec(t.payment).toFixed(2)]);
         for (const v of [t.additional, t.shortfall, t.pending, t.overdue])
           expect([ctx, c.month, dec(v).gte(0)]).toEqual([ctx, c.month, true]);
+        // Nunca se planea más de lo que se paga.
+        for (const l of c.lines)
+          expect([ctx, c.month, dec(l.planned).lte(l.payment)]).toEqual([
+            ctx,
+            c.month,
+            true,
+          ]);
       }
       checked++;
     }

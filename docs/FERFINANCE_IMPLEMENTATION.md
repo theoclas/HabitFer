@@ -79,6 +79,7 @@ pide su «sí».
 | 14 | La «Cuota» de un crédito con mínimo anotado podía pedir más de lo que falta (un mínimo de extracto viejo después de unos abonos) | El mínimo mandaba siempre | La API la calcula (`requiredPayment`) y nunca pide más de lo que falta (1b22384 y este paso) |
 | 15 | Borrar un crédito con pagos borraba su historial | No se revisaba | Se bloquea y propone «Cancelar crédito» (b961cba) |
 | 16 | El detalle del crédito no se refrescaba al guardar un plan; un pago recargaba dos veces; si el resumen fallaba, la tarjeta desaparecía | Cada parte recargaba por su lado | `dataVersion` en el detalle, un solo aviso por pago y una nota de error con «Reintentar» (1b22384) |
+| 17 | El mes en que una deuda termina, «Planificado» mostraba todo lo presupuestado aunque solo quedara la última cuota | El compromiso sumaba lo presupuestado de cada pago | Lo planeado de un pago nunca pasa de lo que se paga |
 
 ### Fórmulas: antes y ahora
 
@@ -90,7 +91,7 @@ pide su «sí».
 | Total proyectado | Era la «deuda» | Suma de lo que falta de las cuotas = deuda de hoy + intereses, seguros, cargos y mora que faltan, al centavo |
 | Lo de cada mes («Tu camino») | Suma de lo que libera cada deuda al terminar | Compromiso del mes siguiente: por deuda, lo que de verdad se paga (nunca menos que el contrato), sin pagos únicos ni abonos únicos |
 | Mínimo del mes | — | Lo ya pagado de las cuotas que vencen ese mes + lo que la proyección pide ese mes |
-| Planeado del mes | — | Lo ya pagado + lo presupuestado (tu plan o tu pago planeado; sin ninguno, el mínimo) |
+| Planeado del mes | — | Lo ya pagado + lo presupuestado (tu plan o tu pago planeado; sin ninguno, el mínimo), nunca más de lo que se paga |
 | Adicional | — | Lo que se paga de más que el contrato, sin los abonos únicos |
 | Faltante | Solo una alerta en el Resumen | Lo que el plan o el pago planeado no cubre del contrato, con aviso |
 | Lo que se libera | El último pago | Lo de siempre de los dos últimos pagos; la cuota del contrato si queda uno; nada al mes en un pago único; nada si otra deuda se lo lleva |

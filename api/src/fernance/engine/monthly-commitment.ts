@@ -187,12 +187,15 @@ export function monthlyCommitment(
       minDec(maxDec(dec(i.covered), ZERO), dec(i.amount));
     const sum = (list: CommitmentRow[], pick: (r: CommitmentRow) => string) =>
       sumDec(list.map((r) => dec(pick(r))));
+    // Lo planeado de un pago nunca pasa de lo que se paga: el mes en que la deuda termina, lo que falta.
+    const plannedOf = (r: CommitmentRow) =>
+      moneyStr(minDec(dec(r.planned), dec(r.payment)));
 
     const alreadyPaid = sumDec(insts.map(covered));
     const pending = sum(monthRows, (r) => r.required);
     const minimum = alreadyPaid.plus(pending);
     const overdue = sum(lateRows, (r) => r.required);
-    const planned = alreadyPaid.plus(sum(rows, (r) => r.planned));
+    const planned = alreadyPaid.plus(sum(rows, plannedOf));
     const payment = alreadyPaid.plus(sum(rows, (r) => r.payment));
     const oneTime = sum(rows, (r) => r.oneTime);
     const additional = maxDec(
@@ -200,10 +203,7 @@ export function monthlyCommitment(
       ZERO,
     );
     const shortfall = d.budgeted
-      ? maxDec(
-          sum(rows, (r) => r.required).minus(sum(rows, (r) => r.planned)),
-          ZERO,
-        )
+      ? maxDec(sum(rows, (r) => r.required).minus(sum(rows, plannedOf)), ZERO)
       : ZERO;
     if (minimum.isZero() && payment.isZero() && overdue.isZero()) continue;
     const frequency = frequencyOf(d, month);
@@ -255,7 +255,7 @@ export function monthlyCommitment(
       payments: rows.map((r) => ({
         date: r.date,
         required: r.required,
-        planned: r.planned,
+        planned: plannedOf(r),
         payment: r.payment,
         oneTime: r.oneTime,
         notes: r.notes,
