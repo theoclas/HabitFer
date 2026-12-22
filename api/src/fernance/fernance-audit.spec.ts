@@ -1,4 +1,8 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import {
   CreditMode,
   CreditPaymentKind,
@@ -18,6 +22,7 @@ import {
   type ScheduleResult,
 } from './engine';
 import { FernanceCreditFinanceService } from './fernance-credit-finance.service';
+import { FernanceCreditPaymentsService } from './fernance-credit-payments.service';
 import {
   coverageByInstallment,
   owedByPart,
@@ -556,6 +561,33 @@ describe('La deuda de hoy en el resumen de Créditos', () => {
     expect(ov.path.projectedTotal).toBe(ov.pendingTotal);
   });
 
+  it('las cuotas del mes: lo ya abonado a una cuota cuenta como pagado y falta solo el resto', async () => {
+    // Vencía hace dos días: le diste 300.000 de 700.000.
+    const friend = creditRow({
+      id: 'c2',
+      name: 'Préstamo de un amigo',
+      mode: CreditMode.SIMPLE,
+      terms: [],
+      installments: [
+        {
+          ...inst(1, '2026-12-18', InstallmentStatus.PENDING, null),
+          id: 'j1',
+          creditId: 'c2',
+          amount: money(700_000),
+          coveredAmount: money(300_000),
+        },
+      ],
+    });
+    const ov = await financeService([friend]).overview('u1');
+    expect(ov.month).toMatchObject({
+      total: 700_000,
+      paid: 300_000,
+      pending: 400_000,
+    });
+    // Lo mismo que lo vencido: lo que falta, no la cuota completa.
+    expect(ov.overdue).toEqual({ count: 1, total: 400_000 });
+  });
+
   it('una deuda compartida cuenta tu parte; una sin tabla cuenta lo que falta de sus cuotas', async () => {
     const simple = creditRow({
       id: 'c2',
@@ -1066,6 +1098,18 @@ describe('La «Cuota» de cada crédito la calcula la API', () => {
     expect(requiredPaymentOf(row(), null, null)).toBeNull();
   });
 
+  it('un mínimo mayor que lo que falta pide solo lo que falta', () => {
+    // El extracto pedía 400.000, pero después de unos abonos solo quedan 120.000.
+    const card = row({ minimumPayment: money(400_000) });
+    expect(requiredPaymentOf(card, null, { amount: 120_000 }, 120_000)).toBe(
+      120_000,
+    );
+    expect(requiredPaymentOf(card, null, null, 900_000)).toBe(400_000);
+    // Sin nada pendiente (o sin saberlo) queda el mínimo anotado.
+    expect(requiredPaymentOf(card, null, null, 0)).toBe(400_000);
+    expect(requiredPaymentOf(card, null, null)).toBe(400_000);
+  });
+
   it('cada crédito llega con su cuota: la próxima sin pagar, completa', () => {
     const rows = [
       inst(1, '2026-11-20', InstallmentStatus.PAID, {
@@ -1090,5 +1134,343 @@ describe('La «Cuota» de cada crédito la calcula la API', () => {
       TODAY,
     );
     expect(withMinimum.requiredPayment).toBe(60_000);
+  });
+});
+
+// ---------------------------------------------------------------- 7. registrar, repetir y reversar un pago
+
+type MemAlloc = {
+  id: string;
+  paymentId: string;
+  installmentId: string | null;
+  part: string;
+  amount: Prisma.Decimal;
+};
+type MemPayment = {
+  id: string;
+  userId: string;
+  creditId: string;
+  status: CreditPaymentStatus;
+  idempotencyKey: string;
+  createdAt: Date;
+  reversalReason: string | null;
+  allocations: MemAlloc[];
+  [field: string]: unknown;
+};
+type MemInstallment = ReturnType<typeof inst> & { [field: string]: unknown };
+type Money = { toString(): string };
+type NewPayment = {
+  userId: string;
+  creditId: string;
+  idempotencyKey: string;
+  amount: Money;
+  extraAmount: Money;
+  allocations: {
+    create: { installmentId: string | null; part: string; amount: Money }[];
+  };
+  [field: string]: unknown;
+};
+
+/**
+ * Una base de mentiras en memoria con lo que usan registrar y reversar un pago: el crédito con sus cuotas y pagos, el
+ * bloqueo (FOR UPDATE) y el historial. Sirve para ver el recorrido completo sin una base de datos.
+ */
+function memoryDb(credit: ReturnType<typeof creditRow>) {
+  const installments: MemInstallment[] = (
+    credit.installments as MemInstallment[]
+  ).map((i) => ({ ...i }));
+  const payments: MemPayment[] = [];
+  const audits: { action: string }[] = [];
+  let made = 0;
+  const copy = (p: MemPayment): MemPayment => ({
+    ...p,
+    allocations: p.allocations.map((a) => ({ ...a })),
+  });
+  const view = () => ({
+    ...credit,
+    installments: installments
+      .filter((i) => i.supersededCause === null || i.status !== 'SKIPPED')
+      .sort((a, b) => a.dueDate.getTime() - b.dueDate.getTime()),
+    payments: payments
+      .filter((p) => p.status === CreditPaymentStatus.ACTIVE)
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .map(copy),
+  });
+  const mine = (where: { id: string; userId: string }) =>
+    where.id === credit.id && where.userId === credit.userId;
+  const paymentBy = (where: { id: string; userId?: string }) => {
+    const p = payments.find(
+      (x) =>
+        x.id === where.id &&
+        (where.userId === undefined || x.userId === where.userId),
+    );
+    return p ? copy(p) : null;
+  };
+  const orThrow = (p: MemPayment | null) =>
+    p ? Promise.resolve(p) : Promise.reject(new Error('no está'));
+  const db = {
+    $transaction: (fn: (tx: unknown) => unknown) => fn(db),
+    // lockCredit: SELECT ... WHERE id = ${creditId} AND userId = ${userId} FOR UPDATE
+    $queryRaw: (_sql: TemplateStringsArray, id: string, userId: string) =>
+      Promise.resolve(mine({ id, userId }) ? [{ id: credit.id }] : []),
+    credit: {
+      findFirst: ({ where }: { where: { id: string; userId: string } }) =>
+        Promise.resolve(mine(where) ? view() : null),
+    },
+    creditPayment: {
+      findUnique: ({
+        where,
+      }: {
+        where: {
+          userId_idempotencyKey: { userId: string; idempotencyKey: string };
+        };
+      }) => {
+        const { userId, idempotencyKey } = where.userId_idempotencyKey;
+        const p = payments.find(
+          (x) => x.userId === userId && x.idempotencyKey === idempotencyKey,
+        );
+        return Promise.resolve(p ? copy(p) : null);
+      },
+      findFirst: ({ where }: { where: { id: string; userId?: string } }) =>
+        Promise.resolve(paymentBy(where)),
+      findFirstOrThrow: ({
+        where,
+      }: {
+        where: { id: string; userId?: string };
+      }) => orThrow(paymentBy(where)),
+      findUniqueOrThrow: ({ where }: { where: { id: string } }) =>
+        orThrow(paymentBy(where)),
+      findMany: ({
+        where,
+      }: {
+        where: {
+          creditId: string;
+          status?: CreditPaymentStatus;
+          allocations?: { some?: { installmentId?: { in?: string[] } } };
+        };
+      }) => {
+        const ids = where.allocations?.some?.installmentId?.in ?? [];
+        return Promise.resolve(
+          payments
+            .filter(
+              (p) =>
+                p.creditId === where.creditId &&
+                (!where.status || p.status === where.status) &&
+                (!ids.length ||
+                  p.allocations.some(
+                    (a) => !!a.installmentId && ids.includes(a.installmentId),
+                  )),
+            )
+            .map(copy),
+        );
+      },
+      create: ({ data }: { data: NewPayment }) => {
+        made++;
+        const id = `p${made}`;
+        const at = new Date(Date.now() + made * 1000);
+        const row: MemPayment = {
+          ...data,
+          id,
+          status: CreditPaymentStatus.ACTIVE,
+          amount: new Prisma.Decimal(data.amount.toString()),
+          extraAmount: new Prisma.Decimal(data.extraAmount.toString()),
+          createdAt: at,
+          updatedAt: at,
+          reversedAt: null,
+          reversalReason: null,
+          allocations: data.allocations.create.map((a, k) => ({
+            id: `${id}-a${k}`,
+            paymentId: id,
+            installmentId: a.installmentId,
+            part: a.part,
+            amount: new Prisma.Decimal(a.amount.toString()),
+          })),
+        };
+        payments.push(row);
+        return Promise.resolve(copy(row));
+      },
+      update: ({
+        where,
+        data,
+      }: {
+        where: { id: string };
+        data: Record<string, unknown>;
+      }) => {
+        const p = payments.find((x) => x.id === where.id)!;
+        Object.assign(p, data);
+        return Promise.resolve(copy(p));
+      },
+    },
+    creditInstallment: {
+      findMany: ({
+        where,
+      }: {
+        where: { creditId: string; id?: { in: string[] } };
+      }) =>
+        Promise.resolve(
+          installments
+            .filter(
+              (i) =>
+                i.creditId === where.creditId &&
+                (!where.id || where.id.in.includes(i.id)),
+            )
+            .map((i) => ({ ...i })),
+        ),
+      update: ({
+        where,
+        data,
+      }: {
+        where: { id: string };
+        data: Record<string, unknown>;
+      }) => {
+        const i = installments.find((x) => x.id === where.id)!;
+        Object.assign(i, data);
+        return Promise.resolve({ ...i });
+      },
+    },
+    financeAudit: {
+      create: ({ data }: { data: { action: string } }) => {
+        audits.push(data);
+        return Promise.resolve(data);
+      },
+    },
+  };
+  return { db, installments, payments, audits };
+}
+
+describe('Registrar, repetir y reversar un pago (el servicio, con una base en memoria)', () => {
+  // 1.200.000 al 24 % E.A. en 12 cuotas desde noviembre; la de noviembre ya se pagó.
+  const spec: LoanSpec = {
+    system: 'FRENCH',
+    principal: 1_200_000,
+    rate: { percent: '24', kind: 'EA' },
+    startDate: '2026-10-28',
+    firstDueDate: '2026-11-28',
+    periods: 12,
+  };
+  // En la base cada cuota se guarda con centavos: la suma de sus partes se redondea igual.
+  const rows = installmentsFrom(buildSchedule(spec), '2026-12-01').map((i) => ({
+    ...i,
+    amount: new Prisma.Decimal(dec(i.amount.toString()).toFixed(2)),
+  }));
+  const due = rows.find((i) => i.seq === 2)!;
+  const setup = () => {
+    const credit = creditRow({
+      terms: [
+        terms({
+          effectiveFrom: D('2026-10-28'),
+          startDate: D('2026-10-28'),
+          firstDueDate: D('2026-11-28'),
+          principal: money(1_200_000),
+        }),
+      ],
+      installments: rows,
+    });
+    const mem = memoryDb(credit);
+    const credits = {
+      refresh: jest.fn(() => Promise.resolve()),
+      getOne: jest.fn((_u: string, id: string) => Promise.resolve({ id })),
+    };
+    const accounts = { assertActiveAccount: jest.fn(() => Promise.resolve()) };
+    const svc = new FernanceCreditPaymentsService(
+      mem.db as never,
+      credits as never,
+      accounts as never,
+    );
+    return { svc, mem, credits };
+  };
+  const dto = (over: Record<string, unknown> = {}) =>
+    ({
+      kind: CreditPaymentKind.INSTALLMENT,
+      date: TODAY,
+      amount: Number(due.amount),
+      accountId: 'ahorros',
+      idempotencyKey: 'pago-1',
+      ...over,
+    }) as never;
+  const installment2 = (mem: ReturnType<typeof memoryDb>) =>
+    mem.installments.find((i) => i.id === due.id)!;
+
+  it('registrar la cuota la deja pagada, reparte el pago completo y deja rastro', async () => {
+    const { svc, mem, credits } = setup();
+    const r = await svc.create('u1', 'c1', dto());
+    expect(r.duplicate).toBe(false);
+    expect(mem.payments).toHaveLength(1);
+    const p = mem.payments[0];
+    const allocated = (p.allocations as { amount: Prisma.Decimal }[]).reduce(
+      (t, a) => t.plus(dec(a.amount.toString())),
+      dec(0),
+    );
+    expect(allocated.toFixed(2)).toBe(dec(due.amount.toString()).toFixed(2));
+    expect(installment2(mem).status).toBe(InstallmentStatus.PAID);
+    expect(installment2(mem).coveredAmount).toBe(
+      dec(due.amount.toString()).toFixed(2),
+    );
+    expect(mem.audits.map((a) => a.action)).toEqual(['PAYMENT_CREATED']);
+    expect(credits.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('el mismo pago enviado dos veces se guarda una sola vez; la misma clave con otro valor se rechaza', async () => {
+    const { svc, mem, credits } = setup();
+    await svc.create('u1', 'c1', dto());
+    const again = await svc.create('u1', 'c1', dto());
+    expect(again.duplicate).toBe(true);
+    expect(mem.payments).toHaveLength(1);
+    expect(credits.refresh).toHaveBeenCalledTimes(1);
+    await expect(
+      svc.create('u1', 'c1', dto({ amount: Number(due.amount) - 1_000 })),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(mem.payments).toHaveLength(1);
+  });
+
+  it('si el crédito cambió desde la vista previa, no guarda nada', async () => {
+    const { svc, mem } = setup();
+    await expect(
+      svc.create('u1', 'c1', dto({ stateToken: 'de-otra-vista' })),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(mem.payments).toHaveLength(0);
+    expect(installment2(mem).status).toBe(InstallmentStatus.PENDING);
+  });
+
+  it('reversar devuelve la cuota a como estaba, guarda el pago como reversado y no se reversa dos veces', async () => {
+    const { svc, mem } = setup();
+    await svc.create('u1', 'c1', dto());
+    await svc.reverse('u1', 'p1', { reason: 'Lo anoté dos veces' });
+    expect(mem.payments[0].status).toBe(CreditPaymentStatus.REVERSED);
+    expect(mem.payments[0].reversalReason).toBe('Lo anoté dos veces');
+    expect(installment2(mem).status).toBe(InstallmentStatus.PENDING);
+    expect(installment2(mem).coveredAmount).toBe('0.00');
+    expect(installment2(mem).paidDate).toBeNull();
+    expect(mem.audits.map((a) => a.action)).toEqual([
+      'PAYMENT_CREATED',
+      'PAYMENT_REVERSED',
+    ]);
+    await expect(svc.reverse('u1', 'p1', {})).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    // Después de reversar, el mismo pago se puede registrar otra vez (con otra clave).
+    const r = await svc.create('u1', 'c1', dto({ idempotencyKey: 'pago-2' }));
+    expect(r.duplicate).toBe(false);
+    expect(installment2(mem).status).toBe(InstallmentStatus.PAID);
+  });
+
+  it('otro usuario no ve, no paga ni reversa los pagos de este crédito', async () => {
+    const { svc, mem } = setup();
+    await expect(svc.preview('u2', 'c1', dto())).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    await expect(svc.create('u2', 'c1', dto())).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    await svc.create('u1', 'c1', dto());
+    await expect(svc.reverse('u2', 'p1', {})).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    // La misma clave de otro usuario es otro pago: no responde con el pago de este.
+    await expect(svc.create('u2', 'c1', dto())).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    expect(mem.payments).toHaveLength(1);
+    expect(mem.payments[0].status).toBe(CreditPaymentStatus.ACTIVE);
   });
 });

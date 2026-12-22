@@ -32,6 +32,124 @@ Después se arregló el calendario del rango en el teléfono y la tableta: se sa
 [Ajustes al código de antes](#ajustes-al-código-de-antes)). Solo cambia la web. Está en producción desde el 19 dic 2026
 (3a6598d).
 
+Desde el 20 dic 2026 va una **auditoría de créditos, balance y proyecciones**, en seis fases. La fase 1 (números exactos
+de los créditos) está lista en la rama `ferfinance` y espera su verificación en el navegador y el «sí» para desplegar. El
+detalle está en [Auditoría de créditos](#auditoría-de-créditos-desde-el-20-dic-2026).
+
+## Auditoría de créditos (desde el 20 dic 2026)
+
+La persona pidió revisar de punta a punta los créditos, el balance, los movimientos y las proyecciones, porque la tarjeta
+de Créditos no cuadraba con sus cuentas. El plan va en seis fases. Cada una arranca con su «arranca» y cada despliegue
+pide su «sí».
+
+| Fase | Qué trae | Estado |
+|---|---|---|
+| 1 | Números exactos de los créditos | Lista en la rama `ferfinance`; falta verla en el navegador y desplegar |
+| 2 | Conciliar con el banco | Espera su «arranca» |
+| 3 | Integridad del balance | Espera su «arranca» |
+| 4 | Créditos en dólares | Espera su «arranca» |
+| 5 | Salud financiera | Espera su «arranca» |
+| 6 | Tablero de créditos con gráficas | Espera su «arranca» |
+
+**Reglas de la auditoría:**
+- No se tocan los datos de la persona: en producción solo se leyó, nada se borró ni se cambió.
+- La fase 1 no cambia la base de datos: ni tablas, ni columnas, ni migraciones.
+- Sus cifras, sus casos y el informe con sus números viven en su carpeta privada, fuera de git. Este documento no lleva
+  cifras de nadie; tampoco la lista de sus registros que conviene revisar (está en el informe privado).
+- Las reglas financieras viven en el motor (`api/src/fernance/engine/`), con decimales y redondeo de centavos, mitad
+  hacia arriba. La API dice si cada cifra es real, estimada o proyectada, y la web solo muestra.
+
+### Fase 1: errores, causa y arreglo
+
+| # | Error | Causa | Arreglo |
+|---|---|---|---|
+| 1 | «Debes», «Tu camino» y «Deuda hoy» no eran lo que se debe hoy: sumaban las cuotas pendientes con sus intereses futuros, con tres cálculos distintos (uno en la web) | No existía el concepto de deuda de hoy: cada pantalla sumaba lo que falta de las cuotas | `engine/debt-position.ts`: la deuda de hoy es lo que pide «Cancelar todo»; el resumen la trae por crédito y en total (2e61eb1) |
+| 2 | «Cada mes se van» sumaba lo que se libera al terminar cada deuda, no lo que se paga cada mes | `monthlyCommitted` era la suma de `freedMonthly` | Es el compromiso de cada mes desde el próximo mes, sin pagos únicos ni abonos únicos (c5772ef) |
+| 3 | Lo que se libera usaba el último pago, que suele ser la cuota parcial | `freed` tomaba el último pago de la proyección | Lo de siempre de los dos últimos pagos, la cuota del contrato si queda uno, y de dónde sale (c5772ef) |
+| 4 | Los pagos únicos salían como plata que se recupera «al mes» | No se distinguía una deuda de un solo pago | Tipo de liberación `ONE_TIME`: «pagas $X y queda en cero», nada al mes (c5772ef) |
+| 5 | «Capital pendiente» no restaba lo ya abonado a capital de una cuota pagada en parte; Planear heredaba el error | Tomaba el saldo inicial de la primera cuota pendiente, sin mirar los repartos | Saldo inicial de la primera cuota pendiente menos el capital ya cubierto de las cuotas pendientes (2ebf213) |
+| 6 | «Cancelar todo» no cobraba los seguros y cargos ya causados | Al calcular el pago no les dejaba lugar | `settlesCharges`: la cancelación paga lo causado; aviso del seguro del periodo en curso (2e61eb1) |
+| 7 | «Otros cargos pendientes» podía dejar la primera cuota por encima de la cuota escrita, sin aviso | El motor los suma aparte de la cuota | Aviso `FIRST_ABOVE_INSTALLMENT`, que sugiere anotarlo como causado en el seguro (b961cba) |
+| 8 | Un pago planeado menor que la cuota solo avisaba con plan armado; un pago menor que la cuota nunca avisaba | El aviso solo miraba los pasos del plan | `PLAN_BELOW_CONTRACT` también con el pago planeado; `PAYMENT_BELOW_INSTALLMENT` en Registrar pago (c5772ef, b961cba) |
+| 9 | El deslizador «¿qué pasa si pagas más?» podía dar otra fecha que «Tu camino» | Usaba otra deuda y otro compromiso | Toma la deuda de hoy y el compromiso de «Tu camino»; una prueba con 300 grupos al azar lo confirma (b961cba) |
+| 10 | «Seguros y cargos» se contaba de tres maneras, y la mora iba revuelta con ellos | Cada pantalla sumaba a su modo | Una sola cuenta (`pendingByPart`); la mora va aparte (`pendingLateInterest`) y tiene su columna (b961cba, 1b22384) |
+| 11 | La proyección no contaba la mora de las cuotas | Planear tomaba solo intereses, seguros y cargos | Las cuotas entran con lo que de verdad falta de cada concepto, mora incluida (2ebf213) |
+| 12 | Los servicios sumaban plata con números de JavaScript y otro redondeo | `roundMoney` con `Math.round` | `roundMoney` con decimales, mitad hacia arriba; el resumen y los totales suman con decimales (b961cba) |
+| 13 | «Cuotas del mes» contaba una cuota pagada en parte como pendiente completa | Solo miraba si la cuota estaba pagada | Lo cubierto cuenta como pagado y solo falta el resto, igual que en el compromiso |
+| 14 | La «Cuota» de un crédito con mínimo anotado podía pedir más de lo que falta (un mínimo de extracto viejo después de unos abonos) | El mínimo mandaba siempre | La API la calcula (`requiredPayment`) y nunca pide más de lo que falta (1b22384 y este paso) |
+| 15 | Borrar un crédito con pagos borraba su historial | No se revisaba | Se bloquea y propone «Cancelar crédito» (b961cba) |
+| 16 | El detalle del crédito no se refrescaba al guardar un plan; un pago recargaba dos veces; si el resumen fallaba, la tarjeta desaparecía | Cada parte recargaba por su lado | `dataVersion` en el detalle, un solo aviso por pago y una nota de error con «Reintentar» (1b22384) |
+
+### Fórmulas: antes y ahora
+
+| Cifra | Antes | Ahora |
+|---|---|---|
+| Capital pendiente | Saldo inicial de la primera cuota pendiente | Saldo inicial de la primera cuota pendiente − capital ya cubierto de las cuotas pendientes |
+| Deuda de hoy | Suma de lo que falta de las cuotas (con intereses futuros) | Capital + intereses causados hasta hoy (con la convención de días del crédito) + seguros y cargos causados + mora: lo que pide «Cancelar todo» hoy. Estimada |
+| Intereses futuros | — | Intereses de las cuotas pendientes − los ya causados |
+| Total proyectado | Era la «deuda» | Suma de lo que falta de las cuotas = deuda de hoy + intereses, seguros, cargos y mora que faltan, al centavo |
+| Lo de cada mes («Tu camino») | Suma de lo que libera cada deuda al terminar | Compromiso del mes siguiente: por deuda, lo que de verdad se paga (nunca menos que el contrato), sin pagos únicos ni abonos únicos |
+| Mínimo del mes | — | Lo ya pagado de las cuotas que vencen ese mes + lo que la proyección pide ese mes |
+| Planeado del mes | — | Lo ya pagado + lo presupuestado (tu plan o tu pago planeado; sin ninguno, el mínimo) |
+| Adicional | — | Lo que se paga de más que el contrato, sin los abonos únicos |
+| Faltante | Solo una alerta en el Resumen | Lo que el plan o el pago planeado no cubre del contrato, con aviso |
+| Lo que se libera | El último pago | Lo de siempre de los dos últimos pagos; la cuota del contrato si queda uno; nada al mes en un pago único; nada si otra deuda se lo lleva |
+| Cuotas del mes | Pagado = cuotas pagadas; pendiente = valor completo de las pendientes | Pagado también cuenta lo cubierto; pendiente = lo que falta |
+| Cuota de cada crédito | La calculaba la web: el mínimo, si no la próxima cuota | La calcula la API: el mínimo (nunca más de lo que falta), si no la próxima cuota completa, si no la de las condiciones |
+| Redondeo | `Math.round` sobre números de JavaScript | Decimales, centavos, mitad hacia arriba |
+
+Comprobaciones que siempre se cumplen, con pruebas al azar: deuda de hoy + costo pendiente = total proyectado, crédito por
+crédito; la suma de lo que pide cada mes da lo que falta del contrato; sin plata adicional, el deslizador y Planear
+terminan cada deuda el mismo día.
+
+### API
+
+- `GET /fernance/credits/overview` trae `debt` (por crédito y en total, de todos y la parte propia, en pesos) y, en
+  `path`, la deuda de hoy (`currentDebt`), el total proyectado (`projectedTotal`), el compromiso de este mes y del
+  siguiente (`commitment`) y, en cada deuda que termina, de dónde sale lo que se libera (`freedKind`, `redirectedTo`).
+  `monthlyCommitted` es lo de cada mes desde el próximo mes.
+- `GET /fernance/credits/commitment?month=AAAA-MM` (nueva): el compromiso de un mes por deuda, con las cuotas y los
+  pagos de la proyección de donde sale cada valor.
+- Cada crédito trae `requiredPayment`; la tabla y la vista previa traen `pendingLateInterest`.
+- Todo se recalcula en el servidor y se filtra por la persona.
+
+### Archivos
+
+- **Motor:** `debt-position.ts` y `monthly-commitment.ts` (nuevos); `plan-projection.ts`, `schedule.ts`,
+  `payment-plan.ts`, `charges.ts`, `extra-payment.ts`, `errors.ts`, `types.ts` e `index.ts`.
+- **API:** `fernance-credits.service.ts`, `fernance-credit-overview.utils.ts`, `fernance-credit-finance.service.ts`,
+  `fernance-credit-payments.service.ts`, `fernance-credit-payments.utils.ts`, `fernance-plans.service.ts`,
+  `fernance-forecast.service.ts`, `fernance.controller.ts`, `fernance.utils.ts` y `dto/plan.dto.ts`.
+- **Web:** `pages/CreditsPage.tsx`, `pages/CreditDetailPage.tsx`, `components/credit/CommitmentSheet.tsx` (nueva),
+  `DebtFreePath.tsx`, `AmortizationTable.tsx`, `RegisterPaymentSheet.tsx`, `CreditPaymentsPanel.tsx`,
+  `SolvePreview.tsx`, `components/FfHelp.tsx`, `credit-facts.ts`, `credit-form.ts`, `money.ts`, `types.ts`, `api.ts` y
+  `theme/ferfinance.css`.
+- **Pruebas:** `engine-debt-position.spec.ts`, `engine-monthly-commitment.spec.ts`, `engine-path-alignment.spec.ts`,
+  `engine-avisos.spec.ts`, `fernance-audit.spec.ts` y `fernance-real-credits.spec.ts` (nuevas); se ajustaron
+  `engine-fase3.spec.ts`, `engine-payments.spec.ts`, `fernance-fase5.spec.ts` y `fernance-forecast.spec.ts`.
+
+### Pruebas
+
+- **Motor:** la deuda de hoy (con 300 créditos al azar), el compromiso del mes (con 500 deudas al azar: mínimo frente a
+  planeado, pagos únicos, cuotas decrecientes, vencimientos en meses distintos y créditos registrados desde un saldo),
+  los avisos, «Cancelar todo» con seguros causados y el deslizador frente a Planear (300 grupos al azar).
+- **Servicios, con Prisma simulado** (`fernance-audit.spec.ts`): el resumen, el compromiso, «Tu camino», la cuota de
+  cada crédito, las cuotas del mes y, con una base en memoria, registrar un pago, repetirlo con la misma clave, uno con
+  el estado viejo, reversarlo y el aislamiento entre personas.
+- **Casos reales (privados):** con `FERFINANCE_REAL_CASES` apuntando a `casos-reales.json` de la carpeta privada,
+  `engine-real-cases.spec.ts` corre sus casos y `fernance-real-credits.spec.ts` lee `creditos-reales.json` de la misma
+  carpeta (una copia de solo lectura de sus créditos), arma con el código de hoy el resumen, «Tu camino» y el
+  compromiso de los meses que pide, y compara con lo calculado a mano. Sin la variable, las dos se saltan.
+  `FERFINANCE_REAL_PRINT=1` muestra las cifras calculadas, solo en la consola. Cómo refrescar la copia está en el
+  `LEEME.md` de la carpeta privada.
+- **Resultado (21 dic 2026):** 467 pruebas en `src/fernance` y 827 en toda la API, todas bien, con la carpeta privada;
+  sin ella, 824 pasan y 3 se saltan. Web: 176 pruebas con `node:test`. `tsc` no da errores en la API ni en la web.
+
+### Lo que falta de la fase 1
+
+- Verla en el navegador, en el teléfono y en el computador, en claro y en oscuro.
+- Desplegar con su «sí» y comparar en producción, solo leyendo, las cifras nuevas con las calculadas a mano.
+
 ## Informe final (sección 35)
 
 Resume las cinco fases. El detalle de cada una está más abajo y en los documentos enlazados. Ningún documento lleva

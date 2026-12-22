@@ -216,8 +216,10 @@ export function buildCreditsOverview(
         monthTotal = monthTotal.plus(pesos(c, i.amount));
         monthPaid = monthPaid.plus(pesos(c, i.paidAmount ?? i.amount));
       } else if (i.status === 'PENDING') {
+        // Una cuota pagada en parte: lo cubierto ya está pagado y solo falta el resto (lo mismo que el compromiso).
         monthTotal = monthTotal.plus(pesos(c, i.amount));
-        monthPending = monthPending.plus(pesos(c, i.amount));
+        monthPaid = monthPaid.plus(pesos(c, i.coveredAmount));
+        monthPending = monthPending.plus(pesos(c, i.remaining));
       }
       monthInterest = monthInterest.plus(pesos(c, i.interestPart ?? 0));
     }

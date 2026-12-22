@@ -313,15 +313,21 @@ export function principalOutstanding(
 /**
  * La cuota obligatoria de un crédito (la «Cuota» de la lista y del detalle): el mínimo anotado; si no hay, la próxima
  * cuota sin pagar (su valor completo); si no, la cuota de sus condiciones o la cuota guardada. Es la única cuenta: la
- * web la lee de aquí.
+ * web la lee de aquí. Un mínimo nunca pide más de lo que falta por pagar (`owed`): el de un extracto viejo puede ser
+ * mayor que la deuda después de unos abonos.
  */
 export function requiredPaymentOf(
   row: Pick<CreditRow, 'minimumPayment' | 'status' | 'installmentAmount'>,
   termsInstallment: number | null | undefined,
   nextDue: { amount: number } | null,
+  owed: number | null = null,
 ): number | null {
   const minimum = num(row.minimumPayment);
-  if (minimum !== null && minimum > 0) return minimum;
+  if (minimum !== null && minimum > 0) {
+    if (row.status === CreditStatus.ACTIVE && owed !== null && owed > 0)
+      return Math.min(minimum, owed);
+    return minimum;
+  }
   if (row.status === CreditStatus.ACTIVE && nextDue) return nextDue.amount;
   if (termsInstallment) return termsInstallment;
   const saved = decimalToNumber(row.installmentAmount);
@@ -383,7 +389,12 @@ export function serializeCredit(row: CreditRow, todayKey: string) {
     terms,
     charges: row.charges.map(serializeCharge),
     principalOutstanding: outstanding,
-    requiredPayment: requiredPaymentOf(row, terms?.installment, stats.nextDue),
+    requiredPayment: requiredPaymentOf(
+      row,
+      terms?.installment,
+      stats.nextDue,
+      stats.pendingTotal,
+    ),
     capitalProgress:
       outstanding === null || original === null
         ? null
