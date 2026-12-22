@@ -100,6 +100,10 @@ export interface StrategyDebt {
   monthly: DecLike;
   /** Su proyección de hoy la termina en la última fila. */
   closes: boolean;
+  /** De un solo pago (un préstamo de un amigo, una compra a una cuota): al terminarla no queda plata libre cada mes. */
+  oneTime?: boolean;
+  /** Lo que ya le abonaste a su próxima cuota (la primera desde hoy): lo que pide al mes es la cuota completa. */
+  nextPaid?: DecLike;
 }
 
 export interface SimOptions {
@@ -125,8 +129,10 @@ export interface SimDebt {
   totalPaid: string;
   /** La plata adicional que recibió. */
   extraPaid: string;
-  /** Lo que se le paga cada mes hoy (lo obligatorio): lo que deja de pagarse al terminarla. */
+  /** Lo que se le paga cada mes hoy (lo obligatorio). */
   obligation: string;
+  /** Lo que queda libre cada mes al terminarla, lo mismo que dice «Tu camino»: 0 si era de un solo pago. */
+  freed: string;
 }
 
 export interface SimResult {
@@ -215,6 +221,8 @@ export function strategyDebtFrom(
     fx?: DecLike | null;
     foreign?: boolean;
     card?: boolean;
+    /** Lo que ya le abonaste a su próxima cuota, en su moneda. */
+    nextPaid?: DecLike | null;
   },
 ): StrategyDebt {
   const fx = decOrNull(o.fx ?? null) ?? dec(1);
@@ -236,15 +244,23 @@ export function strategyDebtFrom(
     })),
     monthly: cop(p.freed?.monthly ?? last?.payment ?? 0),
     closes: p.payoffDate !== null,
+    oneTime: p.freed?.kind === 'ONE_TIME',
+    nextPaid: cop(o.nextPaid ?? 0),
   };
 }
 
-/** Lo que una deuda pide cada mes hoy: su próximo pago obligatorio (o lo que se le paga, si no pide nada). */
+/**
+ * Lo que una deuda pide cada mes hoy: su próximo pago obligatorio (o lo que se le paga, si no pide nada). Si a esa cuota
+ * ya le abonaste una parte, cuenta completa, como la «Cuota» de Créditos: lo que falta de ella no es lo que pagas al
+ * mes. Un pago único pide lo que falta.
+ */
 export function debtObligation(d: StrategyDebt, start: DateKey): Dec {
   const row = d.rows.find((r) => r.date >= start) ?? d.rows[0];
   if (!row) return ZERO;
   const req = cents(row.required);
-  return req.gt(0) ? req : cents(row.payment);
+  if (!req.gt(0)) return cents(row.payment);
+  const paid = row.date >= start && !d.oneTime ? cents(d.nextPaid ?? 0) : ZERO;
+  return req.plus(paid);
 }
 
 /** Cuántos pagos le quedan desde hoy según su proyección. */
@@ -427,6 +443,7 @@ export function simulateDebts(debts: StrategyDebt[], o: SimOptions): SimResult {
     totalPaid: moneyStr(s.paid),
     extraPaid: moneyStr(s.extra),
     obligation: moneyStr(s.obligation),
+    freed: moneyStr(s.d.oneTime ? ZERO : cents(s.d.monthly)),
   }));
   const sum = (f: (s: State) => Dec) =>
     moneyStr(states.reduce((a, s) => a.plus(f(s)), ZERO));
@@ -680,7 +697,7 @@ export interface StrategySummary {
   interestSaved: string;
   /** Meses antes que tu plan de hoy (negativo = después). */
   monthsEarlier: number | null;
-  /** Pagos obligatorios que ya no tendrás en 6 y en 12 meses. */
+  /** La plata que queda libre cada mes en 6 y en 12 meses por las deudas que ya terminaron (un pago único no suma). */
   freed6: string;
   freed12: string;
   timeline: { key: string; name: string; payoffDate: DateKey }[];
@@ -689,12 +706,12 @@ export interface StrategySummary {
   unused: string;
 }
 
-/** Pagos obligatorios de las deudas que ya terminaron en `months` meses. */
+/** La plata que queda libre cada mes por las deudas que ya terminaron en `months` meses (un pago único no suma). */
 export function freedBy(r: SimResult, start: DateKey, months: number): Dec {
   const until = addMonthsKey(start, months);
   return r.debts
     .filter((d) => d.payoffDate && d.payoffDate <= until)
-    .reduce((s, d) => s.plus(d.obligation), ZERO);
+    .reduce((s, d) => s.plus(d.freed), ZERO);
 }
 
 function summarize(
@@ -825,12 +842,14 @@ export interface PathPoint {
   interestSaved: string;
   /** El último pago de tus tarjetas (si todas terminan). */
   cardsFreeDate: DateKey | null;
-  /** La primera deuda que termina y lo que deja de pagarse cada mes. */
+  /** La primera deuda que termina y lo que queda libre cada mes (lo de «Tu camino»; 0 si era de un solo pago). */
   firstFreed: {
     key: string;
     name: string;
     date: DateKey;
     monthly: string;
+    /** Era de un solo pago: «pago único», sin plata libre al mes. */
+    oneTime: boolean;
   } | null;
 }
 
@@ -869,6 +888,7 @@ export function payMorePath(
         : null;
     const first = r.timeline[0];
     const firstDebt = first ? r.debts.find((d) => d.key === first.key) : null;
+    const firstSpec = first ? debts.find((d) => d.key === first.key) : null;
     return {
       extra: moneyStr(cents(extra)),
       debtFreeDate: r.debtFreeDate,
@@ -885,7 +905,8 @@ export function payMorePath(
               key: first.key,
               name: first.name,
               date: first.payoffDate,
-              monthly: firstDebt.obligation,
+              monthly: firstDebt.freed,
+              oneTime: Boolean(firstSpec?.oneTime),
             }
           : null,
     };

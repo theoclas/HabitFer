@@ -55,6 +55,8 @@ import { roundMoney } from './fernance.utils';
 export type DebtMeta = {
   key: string;
   kind: 'credit' | 'card';
+  /** Una tarjeta anotada como crédito (tipo «Tarjeta de crédito»): cuenta para «sin tarjetas el…». */
+  creditCard?: boolean;
   id: string;
   name: string;
   currency: string;
@@ -330,6 +332,7 @@ export class FernancePlansService {
       meta.set(key, {
         key,
         kind: 'credit',
+        creditCard: c.kind === 'CREDIT_CARD',
         id: c.id,
         name: c.name,
         currency: row.account.currency,

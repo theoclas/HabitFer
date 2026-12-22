@@ -256,7 +256,8 @@ export function StrategiesCard() {
                 {d.shared ? <span className="ff-chip">compartida</span> : null}
               </span>
               <span className="ff-row__meta">
-                Debes {formatMoneyIn(d.balance, "COP")} · {d.rateLabel ?? "sin tasa"} · paga {formatMoneyIn(d.obligation, "COP")}/mes
+                Debes {formatMoneyIn(d.balance, "COP")} · {d.rateLabel ?? "sin tasa"} ·{" "}
+                {d.oneTime ? `un solo pago de ${formatMoneyIn(d.obligation, "COP")}` : `paga ${formatMoneyIn(d.obligation, "COP")}/mes`}
                 {d.payoffDate ? ` · termina en ${monthYear(d.payoffDate)}` : ""}
               </span>
             </li>

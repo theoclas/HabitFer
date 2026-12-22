@@ -13,6 +13,8 @@ import {
   DEFAULT_LOAD_RANGES,
   EngineError,
   firstMonthAtLoad,
+  debtObligation,
+  freedBy,
   flowsByMonth,
   fullMonthsBetween,
   goalConflicts,
@@ -449,7 +451,111 @@ describe('estrategias: el orden y su porqué', () => {
     expect(p0.firstFreed).toMatchObject({
       key: 'rapida',
       monthly: '300000.00',
+      oneTime: false,
     });
+  });
+
+  it('un pago único no deja plata libre al mes: ni en el deslizador ni en «plata libre» (auditoría, sección 9)', () => {
+    // Un préstamo de un amigo: un solo pago, sin intereses a propósito.
+    const friend = strategyDebtFrom(
+      projectDebt({
+        key: 'amigo',
+        name: 'Préstamo de un amigo',
+        balance: '500000',
+        monthlyRate: null,
+        noRateInfo: true,
+        dues: [{ date: '2027-01-10', amount: '500000' }],
+        duesCloseDebt: true,
+        firstPaymentDate: '2027-01-10',
+        paymentDay: 10,
+        singlePayment: true,
+        steps: [],
+      }),
+      { monthlyRate: null },
+    );
+    const loan = strategyDebtFrom(
+      projectDebt({
+        key: 'cuota',
+        name: 'Crédito con plan',
+        balance: '1200000',
+        monthlyRate: '0.02',
+        dues: [],
+        firstPaymentDate: '2027-01-15',
+        paymentDay: 15,
+        steps: [
+          { kind: 'RECURRING', amount: '200000', startDate: '2027-01-01' },
+        ],
+      }),
+      { monthlyRate: '0.02' },
+    );
+    expect(friend.oneTime).toBe(true);
+    expect(loan.oneTime).toBe(false);
+
+    const path = payMorePath([friend, loan], { start, steps: [0] });
+    expect(path.points[0].firstFreed).toMatchObject({
+      key: 'amigo',
+      date: '2027-01-10',
+      monthly: '0.00',
+      oneTime: true,
+    });
+
+    const sim = simulateDebts([friend, loan], {
+      start,
+      order: ['cuota', 'amigo'],
+    });
+    // Lo que pide hoy sigue igual; lo que se libera al terminar es lo de «Tu camino».
+    expect(sim.debts.find((d) => d.key === 'amigo')).toMatchObject({
+      obligation: '500000.00',
+      freed: '0.00',
+    });
+    expect(sim.debts.find((d) => d.key === 'cuota')!.freed).toBe('200000.00');
+    // En el primer mes solo terminó el pago único: no hay plata libre al mes.
+    expect(freedBy(sim, start, 1).toFixed(2)).toBe('0.00');
+    // En un año terminó también el crédito: queda libre lo que le pagabas.
+    expect(freedBy(sim, start, 12).toFixed(2)).toBe('200000.00');
+  });
+
+  it('lo que pide al mes una deuda con la próxima cuota abonada en parte es la cuota completa; un pago único, lo que falta (auditoría)', () => {
+    const rows = [
+      {
+        date: '2027-03-05',
+        interest: '0.00',
+        charges: '0.00',
+        required: '2000.00',
+        payment: '2000.00',
+      },
+      {
+        date: '2027-04-05',
+        interest: '15000.00',
+        charges: '0.00',
+        required: '250000.00',
+        payment: '250000.00',
+      },
+    ];
+    const loan: StrategyDebt = {
+      key: 'prestamo',
+      name: 'Préstamo',
+      balance: '1000000.00',
+      monthlyRate: '0.02',
+      rows,
+      monthly: '250000.00',
+      closes: true,
+      nextPaid: '248000.00',
+    };
+    expect(debtObligation(loan, '2027-02-20').toFixed(2)).toBe('250000.00');
+    // Sin abono, pide la próxima cuota.
+    expect(
+      debtObligation({ ...loan, nextPaid: undefined }, '2027-02-20').toFixed(2),
+    ).toBe('2000.00');
+    // Un pago único pide lo que falta, aunque ya le hayas dado una parte.
+    expect(
+      debtObligation(
+        { ...loan, key: 'amigo', rows: [rows[0]], oneTime: true },
+        '2027-02-20',
+      ).toFixed(2),
+    ).toBe('2000.00');
+    // Si ya venció (antes de hoy), lo que falta de ella.
+    expect(debtObligation(loan, '2027-05-01').toFixed(2)).toBe('2000.00');
   });
 });
 

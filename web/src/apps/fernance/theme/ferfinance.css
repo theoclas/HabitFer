@@ -2403,6 +2403,8 @@ article.ff-credit:focus-within { border-color: var(--ff-oro-fill); }
 .ff-commit__nav { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; }
 .ff-commit__month { margin: 0; text-align: center; font: 800 1.1rem/1.2 var(--ff-display); color: var(--ff-ink); }
 .ff-commit__sums { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+/* En el teléfono, uno por renglón como los demás totales: en dos columnas la cifra tapaba el nombre. */
+@media (max-width: 440px) { .ff-commit__sums { grid-template-columns: minmax(0, 1fr); } }
 .ff-commit__table { width: 100%; border-collapse: collapse; font-size: 0.9rem; font-variant-numeric: tabular-nums; }
 .ff-commit__table th,
 .ff-commit__table td { padding: 9px 8px; border-bottom: 1px solid var(--ff-line); text-align: right; vertical-align: top; }
@@ -2458,6 +2460,13 @@ article.ff-credit:focus-within { border-color: var(--ff-oro-fill); }
 .ff-commit__kv > div { display: grid; gap: 1px; min-width: 0; }
 .ff-commit__kv dt { margin: 0; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ff-muted); }
 .ff-commit__kv dd { margin: 0; font: 700 0.92rem/1.2 var(--ff-display); color: var(--ff-ink); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+/* En el teléfono, mínimo, planificado y adicional uno por renglón (nombre a la izquierda, cifra a la derecha): en tres
+   columnas una cifra larga se partía en dos renglones. */
+@media (max-width: 440px) {
+  .ff-commit__kv { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .ff-commit__kv > div { grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; column-gap: 10px; }
+  .ff-commit__kv dd { white-space: nowrap; overflow-wrap: normal; text-align: right; }
+}
 .ff-commit__more { grid-column: 1 / -1; font-size: 0.8rem; font-weight: 600; color: var(--ff-esmeralda); }
 .ff-commit__card[open] .ff-commit__more { display: none; }
 @media (prefers-reduced-motion: reduce) {

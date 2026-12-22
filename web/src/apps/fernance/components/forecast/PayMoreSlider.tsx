@@ -93,7 +93,8 @@ export function PayMoreSlider({ inPlanner = false }: { inPlanner?: boolean }) {
             <div>
               <dt>Primera en terminar</dt>
               <dd>
-                {p.firstFreed.name} · {monthYear(p.firstFreed.date)} · +{formatMoney(p.firstFreed.monthly)}/mes libres
+                {p.firstFreed.name} · {monthYear(p.firstFreed.date)} ·{" "}
+                {p.firstFreed.oneTime ? "pago único" : `+${formatMoney(p.firstFreed.monthly)}/mes libres`}
               </dd>
             </div>
           )}

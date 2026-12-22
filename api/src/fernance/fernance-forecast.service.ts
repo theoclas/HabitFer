@@ -446,6 +446,8 @@ export class FernanceForecastService {
       payments: number;
       payoffDate: DateKey | null;
       shared: boolean;
+      /** De un solo pago: la pantalla dice «un solo pago» y no «al mes». */
+      oneTime: boolean;
     }[] = [];
     const notes: string[] = [];
     const third: string[] = [];
@@ -467,7 +469,10 @@ export class FernanceForecastService {
         monthlyRate: spec?.monthlyRate ?? null,
         fx: rate,
         foreign: m.currency !== 'COP',
-        card: m.kind === 'card',
+        // Una tarjeta del módulo de tarjetas o una anotada como crédito: las dos cuentan para «sin tarjetas el…».
+        card: m.kind === 'card' || Boolean(m.creditCard),
+        // Lo ya abonado a su próxima cuota: lo que pide al mes es la cuota completa.
+        nextPaid: spec?.dues.find((x) => x.date >= ctx.today)?.paid ?? null,
       });
       debts.push(d);
       info.push({
@@ -482,6 +487,7 @@ export class FernanceForecastService {
         payments: d.rows.filter((r) => r.date >= ctx.today).length,
         payoffDate: p.payoffDate,
         shared: m.ownership === 'SHARED',
+        oneTime: Boolean(d.oneTime),
       });
     }
     if (third.length)

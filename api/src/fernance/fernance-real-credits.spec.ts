@@ -4,13 +4,16 @@ import { CreditPaymentStatus, InstallmentStatus, Prisma } from '@prisma/client';
 import { dec } from './engine';
 import { FernanceCreditFinanceService } from './fernance-credit-finance.service';
 import { serializeCredit } from './fernance-credits.service';
+import { FernanceForecastService } from './fernance-forecast.service';
+import { FernanceFxService } from './fernance-fx.service';
 import { FernancePlansService } from './fernance-plans.service';
 
 /**
  * Los créditos de la persona, de verdad: una copia de solo lectura que vive en su carpeta privada, fuera de git (el
  * repositorio es público y no guarda ninguna de esas cifras). La prueba lee `creditos-reales.json`, junto al archivo de
- * FERFINANCE_REAL_CASES, arma con esas filas el resumen de Créditos, «Tu camino» y el compromiso de cada mes con el
- * código de hoy, y compara con lo que se calculó a mano (`esperado`). Sin la variable o sin el archivo, se salta.
+ * FERFINANCE_REAL_CASES, arma con esas filas el resumen de Créditos, «Tu camino», el compromiso de cada mes, el
+ * deslizador «¿qué pasa si pagas más?» y las estrategias con el código de hoy, y compara con lo que se calculó a mano
+ * (`esperado`). Sin la variable o sin el archivo, se salta.
  *
  *   FERFINANCE_REAL_CASES=/ruta/privada/casos-reales.json npx jest src/fernance/fernance-real-credits
  *
@@ -133,7 +136,20 @@ function services(rows: Row[]) {
     {} as never,
     {} as never,
   );
-  return { plans, finance };
+  // El deslizador y las estrategias: sin ajustes guardados ni tasas de cambio (los créditos van en pesos).
+  const rates = new FernanceFxService({} as never);
+  jest.spyOn(rates, 'rows').mockResolvedValue([]);
+  const forecast = new FernanceForecastService(
+    {
+      financePlanningSettings: { findUnique: () => Promise.resolve(null) },
+    } as never,
+    {} as never,
+    rates,
+    {} as never,
+    plans,
+    finance,
+  );
+  return { plans, finance, forecast };
 }
 
 function get(obj: unknown, path: string): unknown {
@@ -175,7 +191,7 @@ function check(value: unknown, e: Expectation): boolean {
     async function compute() {
       const rows = creditRows(copy);
       const userId = copy.Credit[0].userId as string;
-      const { plans, finance } = services(rows);
+      const { plans, finance, forecast } = services(rows);
       const inputs = await plans.pathInputs(userId);
       const overview = await finance.overview(userId, inputs ?? undefined);
       const months = copy.meses ?? [];
@@ -187,6 +203,7 @@ function check(value: unknown, e: Expectation): boolean {
           lineas: Object.fromEntries(c.lines.map((l) => [l.name, l])),
         };
       }
+      const path = await forecast.path(userId);
       return {
         resumen: overview,
         creditos: Object.fromEntries(
@@ -199,6 +216,12 @@ function check(value: unknown, e: Expectation): boolean {
           (overview.debt?.credits ?? []).map((c) => [c.name, c.position]),
         ),
         compromiso,
+        deslizador: path,
+        // Lo que pide al mes cada deuda en el deslizador y las estrategias, por nombre.
+        pagoAlMes: Object.fromEntries(
+          path.debts.map((d) => [d.name, d.obligation]),
+        ),
+        estrategias: await forecast.strategies(userId, {}),
       };
     }
 

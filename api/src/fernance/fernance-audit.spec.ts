@@ -868,6 +868,44 @@ describe('El compromiso del mes en la API y en «Tu camino»', () => {
       (p.points.at(-1)!.debtFreeDate as string) <= ov.path.debtFreeDate!,
     ).toBe(true);
   });
+
+  it('el deslizador: un pago único dice «pago único» y una tarjeta anotada como crédito cuenta para «sin tarjetas el»', async () => {
+    // El préstamo con plan pasa a ser una tarjeta anotada como crédito; el amigo es de un solo pago.
+    const credits = [{ ...loanRow(), kind: 'CREDIT_CARD' }, friend()];
+    const plans = plansServiceFx(credits);
+    const fx = new FernanceFxService({} as never);
+    jest.spyOn(fx, 'rows').mockResolvedValue([]);
+    const forecast = new FernanceForecastService(
+      {
+        financePlanningSettings: {
+          findUnique: jest.fn(() => Promise.resolve(null)),
+        },
+      } as never,
+      {} as never,
+      fx,
+      {} as never,
+      plans,
+      financeService(credits),
+    );
+    const p = await forecast.path('u1');
+    const p0 = p.points[0];
+    // El amigo termina primero y era de un solo pago: no deja plata libre «al mes».
+    expect(p0.firstFreed).toMatchObject({
+      key: 'credit:c2',
+      monthly: '0.00',
+      oneTime: true,
+    });
+    expect(p.debts.find((d) => d.key === 'credit:c2')).toMatchObject({
+      oneTime: true,
+    });
+    // La tarjeta anotada como crédito cuenta: sin tarjetas el día de su último pago (el último de todos).
+    expect(p0.cardsFreeDate).not.toBeNull();
+    expect(p0.cardsFreeDate).toBe(p0.debtFreeDate);
+    // A su cuota de diciembre ya le abonaron 50.000: lo que pide al mes es esa cuota completa, no lo que falta.
+    expect(p.debts.find((d) => d.key === 'credit:c1')).toMatchObject({
+      obligation: row2.payment,
+    });
+  });
 });
 
 // ---------------------------------------------------------------- 5. borrar, redondear y «Seguros y cargos»

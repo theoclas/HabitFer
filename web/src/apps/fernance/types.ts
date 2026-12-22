@@ -1958,6 +1958,8 @@ export type StrategyDebtInfo = {
   payments: number;
   payoffDate: string | null;
   shared: boolean;
+  /** De un solo pago: no se paga «al mes». */
+  oneTime: boolean;
 };
 export type StrategySummary = {
   method: StrategyMethod | "CURRENT";
@@ -2005,7 +2007,8 @@ export type PathPoint = {
   totalInterest: string;
   interestSaved: string;
   cardsFreeDate: string | null;
-  firstFreed: { key: string; name: string; date: string; monthly: string } | null;
+  /** La primera deuda en terminar; `oneTime`: era de un solo pago y no deja plata libre al mes. */
+  firstFreed: { key: string; name: string; date: string; monthly: string; oneTime: boolean } | null;
 };
 export type DebtPath = {
   today: string;
