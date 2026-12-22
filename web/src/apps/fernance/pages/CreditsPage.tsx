@@ -196,22 +196,37 @@ function CreditCard({ credit, today }: { credit: Credit; today: string }) {
   );
 }
 
-/** Los indicadores de todos tus créditos (no dependen de la cuenta escogida). */
+/**
+ * Los indicadores de todos tus créditos (no dependen de la cuenta escogida). Las cifras vienen de la API: la deuda de
+ * hoy y sus partes salen de la posición de cada crédito (lo que pide «Cancelar todo»).
+ */
 function CreditKpis({ o, today }: { o: CreditsOverview; today: string }) {
   const next = o.nextDue;
+  const d = o.debt?.all ?? null;
+  const own = o.debt?.own ?? null;
+  const shared = Boolean(d && own && Math.round(own.currentDebt) !== Math.round(d.currentDebt));
+  const converted = o.converted ? " · lo de otra moneda, en pesos con la tasa" : "";
   return (
     <div className="ff-tiles ff-tiles--kpi">
       <div className="ff-tile">
-        <span className="ff-tile__label">Deuda hoy</span>
-        <span className="ff-tile__value">{formatMoney(o.pendingTotal)}</span>
-        <span className="ff-tile__sub">{o.othersPending > 0 ? (
-            <>
-              Tuya: <span className="ff-nowrap">{formatMoney(o.ownPending)}</span>
-            </>
+        <span className="ff-tile__label ff-help-label">
+          Deuda hoy <FfHelp term="deudaHoy" />
+        </span>
+        <span className="ff-tile__value">{formatMoney(d ? d.currentDebt : o.pendingTotal)}</span>
+        <span className="ff-tile__sub">
+          {d ? (
+            shared ? (
+              <>
+                Tuya: <span className="ff-nowrap">{formatMoney(own!.currentDebt)}</span> · estimado
+              </>
+            ) : (
+              "Estimado, sin intereses futuros"
+            )
           ) : (
             "Cuotas por pagar"
           )}
-          {o.converted ? " · lo de otra moneda, en pesos con la tasa (estimado)" : ""}</span>
+          {converted}
+        </span>
       </div>
       <div className="ff-tile">
         <span className="ff-tile__label ff-help-label">
@@ -222,19 +237,67 @@ function CreditKpis({ o, today }: { o: CreditsOverview; today: string }) {
           {o.counts.withoutInfo ? `Sin contar ${o.counts.withoutInfo === 1 ? "1 crédito" : `${o.counts.withoutInfo} créditos`} sin tasa` : "De los créditos con tasa"}
         </span>
       </div>
+      {d && (
+        <div className="ff-tile">
+          <span className="ff-tile__label ff-help-label">
+            Intereses causados <FfHelp term="interesesCausados" />
+          </span>
+          <span className="ff-tile__value">{formatMoney(d.accruedInterest)}</span>
+          <span className="ff-tile__sub">
+            {d.lateInterest > 0 ? (
+              <>
+                Mora: <span className="ff-nowrap">{formatMoney(d.lateInterest)}</span>
+              </>
+            ) : (
+              "Hasta hoy (estimado)"
+            )}
+            {d.accruedCharges > 0 ? (
+              <>
+                {" · seguros "}
+                <span className="ff-nowrap">{formatMoney(d.accruedCharges)}</span>
+              </>
+            ) : null}
+          </span>
+        </div>
+      )}
+      {d && (
+        <div className="ff-tile">
+          <span className="ff-tile__label ff-help-label">
+            Intereses futuros <FfHelp term="interesesFuturos" />
+          </span>
+          <span className="ff-tile__value">{formatMoney(d.futureInterest)}</span>
+          <span className="ff-tile__sub">
+            {d.futureCharges > 0 ? (
+              <>
+                Más seguros y cargos: <span className="ff-nowrap">{formatMoney(d.futureCharges)}</span>
+              </>
+            ) : (
+              "De las cuotas que faltan"
+            )}
+          </span>
+        </div>
+      )}
+      {d && (
+        <div className="ff-tile">
+          <span className="ff-tile__label ff-help-label">
+            Total proyectado <FfHelp term="totalProyectado" />
+          </span>
+          <span className="ff-tile__value">{formatMoney(d.projectedTotal)}</span>
+          <span className="ff-tile__sub">Lo que falta de las cuotas{converted}</span>
+        </div>
+      )}
       <div className="ff-tile">
         <span className="ff-tile__label">Cuotas del mes</span>
         <span className="ff-tile__value">{formatMoney(o.month.total)}</span>
         <span className="ff-tile__sub">
           Pagado <span className="ff-nowrap">{formatMoney(o.month.paid)}</span> · falta <span className="ff-nowrap">{formatMoney(o.month.pending)}</span>
+          {o.month.interest > 0 ? (
+            <>
+              {" · intereses "}
+              <span className="ff-nowrap">{formatMoney(o.month.interest)}</span>
+            </>
+          ) : null}
         </span>
-      </div>
-      <div className="ff-tile">
-        <span className="ff-tile__label ff-help-label">
-          Intereses del mes <FfHelp term="intereses" />
-        </span>
-        <span className="ff-tile__value">{formatMoney(o.month.interest)}</span>
-        <span className="ff-tile__sub">{o.counts.financial ? "De los créditos con tasa" : "Completa la información para verlos"}</span>
       </div>
       <div className={`ff-tile${o.overdue.count ? " ff-tile--late" : ""}`}>
         <span className="ff-tile__label">{o.overdue.count ? "Vencido" : "Próximo vencimiento"}</span>
@@ -250,12 +313,10 @@ function CreditKpis({ o, today }: { o: CreditsOverview; today: string }) {
       <div className="ff-tile">
         <span className="ff-tile__label">Activos</span>
         <span className="ff-tile__value">{o.counts.active}</span>
-        <span className="ff-tile__sub">{o.counts.withoutInfo ? `${o.counts.withoutInfo} sin información financiera` : "Todos con su información"}</span>
-      </div>
-      <div className="ff-tile">
-        <span className="ff-tile__label">Terminados</span>
-        <span className="ff-tile__value">{o.counts.finished}</span>
-        <span className="ff-tile__sub">Pagados o cancelados</span>
+        <span className="ff-tile__sub">
+          {o.counts.finished === 1 ? "1 terminado" : `${o.counts.finished} terminados`}
+          {o.counts.withoutInfo ? ` · ${o.counts.withoutInfo} sin información financiera` : ""}
+        </span>
       </div>
     </div>
   );
@@ -266,6 +327,7 @@ export function CreditsPage() {
   const { scopeParams, accounts, dataVersion } = useFinanceContext();
   const [credits, setCredits] = useState<Credit[] | null>(null);
   const [overview, setOverview] = useState<CreditsOverview | null>(null);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("active");
   const [createOpen, setCreateOpen] = useState(false);
@@ -285,10 +347,12 @@ export function CreditsPage() {
 
   const loadOverview = useCallback(async () => {
     try {
+      setOverviewError(null);
       setOverview(await fetchCreditsOverview());
-    } catch {
-      // Sin indicadores no pasa nada: la lista sigue funcionando.
+    } catch (err) {
+      // La lista sigue funcionando, pero se dice que faltan los indicadores (no desaparecen sin explicación).
       setOverview(null);
+      setOverviewError(apiErrorMessage(err, "No se pudieron calcular los indicadores de tus créditos."));
     }
   }, []);
 
@@ -318,7 +382,20 @@ export function CreditsPage() {
   const active = (credits ?? []).filter((c) => c.status === "ACTIVE");
   const done = (credits ?? []).filter((c) => c.status !== "ACTIVE");
   const shown = tab === "active" ? active : done;
-  const owed = active.reduce((s, c) => s + c.pendingTotal, 0);
+  // Lo que debes hoy (lo que pide «Cancelar todo»), de la API: el total de todos o, con una cuenta escogida, la suma de
+  // los créditos que se ven (cada uno ya en pesos). Sin los indicadores no se muestra un valor.
+  const positionOf = new Map((overview?.debt?.credits ?? []).map((d) => [d.creditId, d]));
+  const counted = active.filter((c) => positionOf.get(c.id)?.position);
+  const notCounted = overview?.debt ? active.filter((c) => !positionOf.get(c.id)?.position) : [];
+  const owedToday = !overview?.debt
+    ? null
+    : !scoped
+      ? overview.debt.all.currentDebt
+      : counted.reduce((cents, c) => {
+          const d = positionOf.get(c.id)!;
+          return cents + Math.round(d.position!.currentDebt * d.factor * 100);
+        }, 0) / 100;
+  const noRate = new Set((overview?.withoutRate ?? []).map((w) => w.id));
 
   return (
     <div className="ff-page">
@@ -328,10 +405,19 @@ export function CreditsPage() {
           <p className="ff-subtitle">
             {credits ? (
               active.length ? (
-                <>
-                  Debes <Money value={owed} tone="out" cents /> en {active.length === 1 ? "1 crédito activo" : `${active.length} créditos activos`}
-                  {scoped ? " de lo que escogiste" : ""}.
-                </>
+                owedToday !== null ? (
+                  <>
+                    Hoy debes <Money value={owedToday} tone="out" cents /> en {active.length === 1 ? "1 crédito activo" : `${active.length} créditos activos`}
+                    {scoped ? " de lo que escogiste" : ""} (estimado, sin intereses futuros).
+                    {notCounted.length > 0 &&
+                      ` Sin contar ${notCounted.map((c) => `«${c.name}»`).join(", ")}${notCounted.every((c) => noRate.has(c.id)) ? ": falta su tasa de cambio" : ""}.`}
+                  </>
+                ) : (
+                  <>
+                    Tienes {active.length === 1 ? "1 crédito activo" : `${active.length} créditos activos`}
+                    {scoped ? " en lo que escogiste" : ""}.
+                  </>
+                )
               ) : (
                 "No tienes créditos activos."
               )
@@ -366,6 +452,14 @@ export function CreditsPage() {
         </div>
       </div>
 
+      {overviewError && (
+        <div className="ff-note ff-note--error" role="alert">
+          {overviewError}{" "}
+          <Button size="small" onClick={() => void loadOverview()}>
+            Reintentar
+          </Button>
+        </div>
+      )}
       {overview && overview.counts.active + overview.counts.finished > 0 && (
         <section className="ff-credits-top" aria-label="Todos tus créditos">
           <DebtFreePath overview={overview} />

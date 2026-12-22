@@ -16,7 +16,10 @@ type RowView = {
   payment: number;
   principal: number;
   interest: number;
+  /** Seguros y cargos (sin la mora). */
   charges: number;
+  /** Intereses de mora. */
+  late: number;
   balance: number;
   cumPrincipal: number;
   cumInterest: number;
@@ -58,7 +61,8 @@ function toView(rows: ScheduleRow[], statusOf: (r: ScheduleRow) => { status: Row
       payment: n(r.payment),
       principal: n(r.principal),
       interest: n(r.interest),
-      charges: n(r.insurance) + n(r.fees) + n(r.lateInterest),
+      charges: n(r.insurance) + n(r.fees),
+      late: n(r.lateInterest),
       balance: n(r.closingBalance),
       cumPrincipal: n(r.cumulativePrincipal),
       cumInterest: n(r.cumulativeInterest),
@@ -68,9 +72,9 @@ function toView(rows: ScheduleRow[], statusOf: (r: ScheduleRow) => { status: Row
   });
 }
 
-/** La barra de una cuota: cuánto va a capital, a intereses y a seguros (el color va en la barra, el número en tinta). */
+/** La barra de una cuota: cuánto va a capital, a intereses, a seguros y a mora (el color va en la barra, el número en tinta). */
 function PartsBar({ r }: { r: RowView }) {
-  const total = r.principal + r.interest + r.charges;
+  const total = r.principal + r.interest + r.charges + r.late;
   if (total <= 0) return null;
   const pct = (v: number) => `${(v / total) * 100}%`;
   return (
@@ -78,6 +82,7 @@ function PartsBar({ r }: { r: RowView }) {
       <i className="ff-parts__capital" style={{ width: pct(r.principal) }} />
       <i className="ff-parts__interest" style={{ width: pct(r.interest) }} />
       {r.charges > 0 && <i className="ff-parts__insurance" style={{ width: pct(r.charges) }} />}
+      {r.late > 0 && <i className="ff-parts__late" style={{ width: pct(r.late) }} />}
     </span>
   );
 }
@@ -145,13 +150,15 @@ export function AmortizationTable({ data, today }: Props) {
 
   // Con centavos en alguna cifra, todas los muestran: así las columnas quedan alineadas.
   const fixed = useMemo(
-    () => rows.some((r) => [r.payment, r.principal, r.interest, r.charges, r.balance].some((v) => Math.round(Math.abs(v) * 100) % 100 !== 0)),
+    () => rows.some((r) => [r.payment, r.principal, r.interest, r.charges, r.late, r.balance].some((v) => Math.round(Math.abs(v) * 100) % 100 !== 0)),
     [rows],
   );
   const fmt = (v: number) => formatMoney(v, fixed);
 
   const pastCount = data.stats.pastNotRecorded;
   const charges = n(summary.totalInsurance) + n(summary.totalFees);
+  const lateTotal = n(summary.totalLateInterest);
+  const lateShown = lateTotal > 0 || rows.some((r) => r.late > 0);
 
   const columns: TableColumnsType<RowView> = [
     { title: "N.º", dataIndex: "seq", width: 56, render: (v: number | null, r) => (r.status === "EXTRA" ? "—" : v) },
@@ -172,6 +179,7 @@ export function AmortizationTable({ data, today }: Props) {
     ...(charges > 0
       ? [{ title: <PartHead part="insurance">Seguros y cargos</PartHead>, dataIndex: "charges", align: "right" as const, render: (v: number) => fmt(v) }]
       : []),
+    ...(lateShown ? [{ title: <PartHead part="late">Mora</PartHead>, dataIndex: "late", align: "right" as const, render: (v: number) => fmt(v) }] : []),
     { title: "Saldo", dataIndex: "balance", align: "right", render: (v: number) => fmt(v) },
     { title: "Capital acumulado", dataIndex: "cumPrincipal", align: "right", render: (v: number) => <span className="ff-amount--muted">{fmt(v)}</span> },
     { title: "Intereses acumulados", dataIndex: "cumInterest", align: "right", render: (v: number) => <span className="ff-amount--muted">{fmt(v)}</span> },
@@ -238,6 +246,14 @@ export function AmortizationTable({ data, today }: Props) {
               <PartHead part="insurance">Seguros y cargos</PartHead>
             </dt>
             <dd>{formatMoney(charges)}</dd>
+          </div>
+        )}
+        {lateTotal > 0 && (
+          <div>
+            <dt>
+              <PartHead part="late">Mora</PartHead>
+            </dt>
+            <dd>{formatMoney(lateTotal)}</dd>
           </div>
         )}
         <div className="ff-sums__total">
@@ -349,6 +365,14 @@ export function AmortizationTable({ data, today }: Props) {
                           <PartHead part="insurance">Seguros y cargos</PartHead>
                         </dt>
                         <dd>{fmt(r.charges)}</dd>
+                      </div>
+                    )}
+                    {r.late > 0 && (
+                      <div>
+                        <dt>
+                          <PartHead part="late">Mora</PartHead>
+                        </dt>
+                        <dd>{fmt(r.late)}</dd>
                       </div>
                     )}
                     <div>

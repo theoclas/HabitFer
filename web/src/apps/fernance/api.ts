@@ -14,6 +14,7 @@ import type {
   CreditPaymentResult,
   CreditScheduleResponse,
   CreditsOverview,
+  MonthlyCommitment,
   CreditUpdate,
   ExtraComparison,
   FinancialPreview,
@@ -301,6 +302,12 @@ export async function createFinancialCredit(payload: CreateFinancialPayload) {
 
 export async function fetchCreditsOverview() {
   const { data } = await api.get<CreditsOverview>("/fernance/credits/overview");
+  return data;
+}
+
+/** El compromiso de un mes con tus deudas (AAAA-MM; sin mes, el de hoy): mínimo, planeado, adicional y de dónde sale. */
+export async function fetchCommitment(month?: string) {
+  const { data } = await api.get<MonthlyCommitment>("/fernance/credits/commitment", { params: month ? { month } : undefined });
   return data;
 }
 

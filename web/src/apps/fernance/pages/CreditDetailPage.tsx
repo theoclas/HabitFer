@@ -13,7 +13,8 @@ import {
   UndoOutlined,
 } from "@ant-design/icons";
 import { App, Button, Dropdown, Segmented, Skeleton } from "antd";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import axios from "axios";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { todayKey } from "../../../utils/dates";
 import { apiErrorMessage } from "../../habitfer/format";
@@ -52,7 +53,7 @@ export function CreditDetailPage() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const { message, modal } = App.useApp();
-  const { accounts, bumpData } = useFinanceContext();
+  const { accounts, bumpData, dataVersion } = useFinanceContext();
   const [credit, setCredit] = useState<Credit | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [payTarget, setPayTarget] = useState<PayTarget | null>(null);
@@ -85,6 +86,17 @@ export function CreditDetailPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Si otra parte cambia los datos (guardar un plan, un movimiento), el crédito se vuelve a pedir. Lo que guarda esta
+  // pantalla ya llega con la respuesta: esa versión no se pide otra vez.
+  const shownVersion = useRef(dataVersion);
+  const ownVersion = useRef<number | null>(null);
+  useEffect(() => {
+    if (shownVersion.current === dataVersion) return;
+    shownVersion.current = dataVersion;
+    if (ownVersion.current === dataVersion) return;
+    void load();
+  }, [dataVersion, load]);
 
   const financial = credit?.mode === "FINANCIAL";
   const changeable = Boolean(credit && credit.status === "ACTIVE" && credit.pendingCount > 0);
@@ -228,8 +240,10 @@ export function CreditDetailPage() {
 
   const accountName = (accId: string | null) => (accId ? (accounts.find((a) => a.id === accId)?.name ?? "otra cuenta") : (credit?.account.name ?? ""));
 
+  /** Lo que guardó esta pantalla: se muestra el crédito que devolvió la API y se avisa a las demás (una sola vez). */
   const updated = (c: Credit) => {
     setCredit(c);
+    ownVersion.current = dataVersion + 1;
     bumpData();
   };
 
@@ -323,7 +337,17 @@ export function CreditDetailPage() {
           bumpData();
           navigate(`${BASE}/credits`);
         } catch (err) {
-          message.error(apiErrorMessage(err, "No se pudo borrar"));
+          // Si tiene pagos, la API no deja borrarlo: se explica completo y se ofrece cancelarlo, que guarda la historia.
+          const text = apiErrorMessage(err, "No se pudo borrar el crédito.");
+          if (axios.isAxiosError(err) && err.response?.status === 400 && credit.status === "ACTIVE")
+            modal.confirm({
+              title: "Este crédito no se puede borrar",
+              content: text,
+              okText: "Cancelar crédito",
+              cancelText: "Volver",
+              onOk: () => run("status", () => updateCredit(credit.id, { status: "CANCELLED" }), "Crédito cancelado"),
+            });
+          else modal.warning({ title: "No se pudo borrar el crédito", content: text, okText: "Entendido" });
         }
       },
     });
@@ -735,6 +759,8 @@ export function CreditDetailPage() {
           setFinancialReason(null);
         }}
         onDone={(c) => {
+          // La hoja ya avisó que cambiaron los datos: no hace falta pedir el crédito otra vez.
+          ownVersion.current = dataVersion + 1;
           setCredit(c);
           setTab(c.mode === "FINANCIAL" && !financial ? "amortizacion" : tab);
         }}

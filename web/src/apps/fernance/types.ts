@@ -306,6 +306,8 @@ export type Credit = {
   charges: CreditCharge[];
   /** Capital que falta (solo créditos con tasa). */
   principalOutstanding: number | null;
+  /** La cuota obligatoria, calculada por la API (la «Cuota» de la lista y del detalle). */
+  requiredPayment?: number | null;
   capitalProgress: { amortized: string | null; percent: string | null } | null;
   installments: CreditInstallment[];
   /** Cuotas reemplazadas por condiciones nuevas: historia, ya no se pagan. */
@@ -477,7 +479,9 @@ export type CreditScheduleResponse = {
     paidInterest: number;
     paidPrincipal: number;
     pendingInterest: number;
+    /** Seguros y cargos que faltan (sin la mora, que va aparte). */
     pendingCharges: number;
+    pendingLateInterest?: number;
     pendingTotal: number;
     pendingCount: number;
     overdueCount: number;
@@ -507,8 +511,9 @@ export type FinancialPreview = SolveResponse & {
     legacyTotalMeaning: LegacyTotalMeaning | null;
     principalOutstanding: number | null;
     pendingInterest: number | null;
-    /** Seguros y cargos de las cuotas pendientes (solo créditos con tabla). */
+    /** Seguros y cargos de las cuotas pendientes (solo créditos con tabla), sin la mora. */
     pendingCharges: number | null;
+    pendingLateInterest?: number | null;
     nextDueDate: string | null;
   };
   after: { count: number; total: string; interest: string; charges: string; endDate: string | null; typicalPayment: string; firstDueDate: string } | null;
@@ -524,6 +529,113 @@ export type FinancialPreview = SolveResponse & {
   overdue: { id: string; dueDate: string; amount: number }[];
   needsOverdueAction: boolean;
   replacedCount: number;
+};
+
+/** De qué tipo es lo que se libera al terminar una deuda: su cuota, tu pago planeado o un pago único. */
+export type FreedKind = "CONTRACT" | "BUDGET" | "ONE_TIME";
+
+/** Lo que se debe hoy de un crédito, en su moneda (lo que pide «Cancelar todo»), y lo que falta según el contrato. */
+export type CreditPosition = {
+  kind: "FINANCIAL" | "SIMPLE";
+  payoffDate: string | null;
+  principal: number | null;
+  /** Intereses corrientes causados hasta hoy (estimado). */
+  interest: number | null;
+  insurance: number | null;
+  fees: number | null;
+  lateInterest: number | null;
+  currentDebt: number;
+  futureInterest: number | null;
+  futureCharges: number | null;
+  pendingCost: number | null;
+  projectedTotal: number;
+  principalGap: number;
+  estimated: boolean;
+  notes: string[];
+};
+
+/** Totales en pesos de la deuda de hoy (lo de otra moneda, con la tasa de referencia). */
+export type DebtTotals = {
+  currentDebt: number;
+  principal: number;
+  accruedInterest: number;
+  lateInterest: number;
+  /** Seguros y cargos causados sin pagar. */
+  accruedCharges: number;
+  futureInterest: number;
+  futureCharges: number;
+  pendingCost: number;
+  projectedTotal: number;
+  /** Créditos sin tabla: cuentan con lo que falta de sus cuotas. */
+  withoutInfo: number;
+  estimated: boolean;
+};
+
+/** Los totales del compromiso de un mes en «Tu camino» (en pesos y con tu parte). */
+export type CommitmentSummary = {
+  month: string;
+  minimum: number;
+  planned: number;
+  payment: number;
+  alreadyPaid: number;
+  pending: number;
+  overdue: number;
+  additional: number;
+  oneTime: number;
+  singlePayments: number;
+  shortfall: number;
+  recurring: number;
+  converted: boolean;
+  withoutRate: string[];
+  shortfalls: { key: string; name: string; currency: string; amount: number }[];
+};
+
+export type CommitmentFrequency = "MONTHLY" | "VARIABLE" | "ONE_TIME" | "LAST";
+
+/** Una deuda en el compromiso del mes, en su moneda y completa (sin tu parte), con de dónde sale cada valor. */
+export type CommitmentLine = {
+  key: string;
+  name: string;
+  kind: "credit" | "card";
+  currency: string;
+  minimum: string;
+  alreadyPaid: string;
+  pending: string;
+  overdue: string;
+  planned: string;
+  payment: string;
+  additional: string;
+  oneTime: string;
+  shortfall: string;
+  frequency: CommitmentFrequency;
+  counted: boolean;
+  share: string;
+  installments: { seq: number | null; dueDate: string; amount: string; covered: string }[];
+  payments: { date: string; required: string; planned: string; payment: string; oneTime: string; notes: string[] }[];
+};
+
+/** GET /fernance/credits/commitment?month=AAAA-MM: el compromiso de un mes con tus deudas. */
+export type MonthlyCommitment = {
+  today: string;
+  month: string;
+  lines: CommitmentLine[];
+  /** En pesos y con tu parte de cada deuda. */
+  totals: {
+    minimum: string;
+    alreadyPaid: string;
+    pending: string;
+    overdue: string;
+    planned: string;
+    payment: string;
+    additional: string;
+    oneTime: string;
+    singlePayments: string;
+    shortfall: string;
+    recurring: string;
+  };
+  converted: boolean;
+  withoutRate: string[];
+  notes: string[];
 };
 
 /** Indicadores de todos tus créditos y «Tu camino hacia una vida sin deudas». */
@@ -544,14 +656,43 @@ export type CreditsOverview = {
   converted?: boolean;
   /** Créditos en otra moneda que no se sumaron porque falta su tasa. */
   withoutRate?: { id: string; name: string; currency: string }[];
+  /** La deuda de hoy por crédito y en total (todo y tu parte). null si no se pudo calcular. */
+  debt?: {
+    all: DebtTotals;
+    own: DebtTotals;
+    credits: { creditId: string; name: string; currency: string; ownShare: number; factor: number; position: CreditPosition | null }[];
+  } | null;
   path: {
+    /** Lo que debes hoy de tus deudas (tu parte): lo que pide cancelarlas. */
     currentDebt: number;
+    /** Lo que falta de las cuotas, con intereses futuros. */
+    projectedTotal?: number;
+    /** Lo que pagas cada mes desde el próximo mes, sin pagos únicos ni abonos únicos. */
     monthlyCommitted: number;
-    nextToFinish: { creditId: string; kind?: "credit" | "card"; name: string; endDate: string | null; freedMonthly: number } | null;
+    /** El compromiso de este mes y del siguiente (el detalle, en GET /credits/commitment). */
+    commitment?: { current: CommitmentSummary; next: CommitmentSummary } | null;
+    nextToFinish: {
+      creditId: string;
+      kind?: "credit" | "card";
+      name: string;
+      endDate: string | null;
+      freedMonthly: number;
+      freedKind?: FreedKind | null;
+      redirectedTo?: string | null;
+    } | null;
     scheduledEndDate: string | null;
     debtFreeDate: string | null;
     pendingReasons: string[];
-    timeline: { creditId: string; kind?: "credit" | "card"; name: string; endDate: string | null; freedMonthly: number; hasPlan?: boolean }[];
+    timeline: {
+      creditId: string;
+      kind?: "credit" | "card";
+      name: string;
+      endDate: string | null;
+      freedMonthly: number;
+      freedKind?: FreedKind | null;
+      redirectedTo?: string | null;
+      hasPlan?: boolean;
+    }[];
     cards: { id: string; name: string; balance: number; currency?: string; counted?: boolean; payoffDate?: string | null }[];
     /** Con la proyección de los planes: las tarjetas con pago planeado ya cuentan. */
     withPlans?: boolean;

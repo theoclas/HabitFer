@@ -39,7 +39,9 @@ export function creditEndDate(c: Pick<Credit, "installments">): string | null {
 }
 
 /** La cuota que te toca: el mínimo que registraste, la próxima cuota de la tabla o la cuota de siempre. */
-export function requiredPayment(c: Pick<Credit, "minimumPayment" | "nextDue" | "terms" | "installmentAmount" | "status">): number | null {
+export function requiredPayment(c: Pick<Credit, "minimumPayment" | "nextDue" | "terms" | "installmentAmount" | "status" | "requiredPayment">): number | null {
+  // La calcula la API (una sola cuenta); lo de abajo es lo mismo, para una respuesta vieja guardada sin conexión.
+  if (c.requiredPayment !== undefined) return c.requiredPayment;
   if (c.minimumPayment !== null && c.minimumPayment > 0) return c.minimumPayment;
   if (c.status === "ACTIVE" && c.nextDue) return c.nextDue.amount;
   if (c.terms?.installment) return c.terms.installment;

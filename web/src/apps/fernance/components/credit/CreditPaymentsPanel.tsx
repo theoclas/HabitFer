@@ -222,7 +222,7 @@ function EditPaymentModal({
   onDone: (credit: Credit) => void;
 }) {
   const { message } = App.useApp();
-  const { accounts, bumpData } = useFinanceContext();
+  const { accounts } = useFinanceContext();
   const [accountId, setAccountId] = useState("");
   const [date, setDate] = useState(today);
   const [note, setNote] = useState("");
@@ -253,7 +253,7 @@ function EditPaymentModal({
     try {
       const r = await updateCreditPayment(payment.id, patch);
       message.success("Pago corregido");
-      bumpData();
+      // Quien abre la hoja recarga los datos con onDone (una sola vez).
       onDone(r.credit);
       onClose();
     } catch (err) {
@@ -313,7 +313,6 @@ function ReversePaymentModal({
   onDone: (credit: Credit) => void;
 }) {
   const { message } = App.useApp();
-  const { bumpData } = useFinanceContext();
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -327,7 +326,6 @@ function ReversePaymentModal({
     try {
       const r = await reverseCreditPayment(payment.id, reason.trim() || undefined);
       message.success(`Pago reversado: ${formatMoney(payment.amount)} vuelven a ${accountName}.`);
-      bumpData();
       onDone(r.credit);
       onClose();
     } catch (err) {

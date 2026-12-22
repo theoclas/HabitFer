@@ -111,6 +111,26 @@ export const GLOSSARY = {
     title: "Al terminar otra deuda",
     text: "Cuando termines de pagar una deuda, lo que pagabas cada mes se pasa a esta. Así la siguiente se acaba más rápido (la bola de nieve).",
   },
+  deudaHoy: {
+    title: "Deuda de hoy",
+    text: "Lo que pagarías hoy para dejar tus deudas en cero: el capital, los intereses causados hasta hoy, los seguros y cargos causados y la mora. No incluye intereses futuros. Es un estimado: el banco puede dar unos pesos más o menos.",
+  },
+  interesesCausados: {
+    title: "Intereses causados",
+    text: "Los intereses que se han acumulado desde tu último pago hasta hoy. FerFinance los calcula con la tasa y los días de cada crédito, por eso son un estimado. Van en la próxima cuota: no se cobran dos veces.",
+  },
+  interesesFuturos: {
+    title: "Intereses futuros",
+    text: "Los intereses que faltan en las cuotas que vienen, sin los ya causados. Si abonas a capital o pagas antes, bajan.",
+  },
+  totalProyectado: {
+    title: "Total proyectado",
+    text: "Lo que falta pagar si sigues las cuotas tal como están: la deuda de hoy más los intereses, seguros y cargos que faltan.",
+  },
+  compromiso: {
+    title: "Compromiso del mes",
+    text: "Mínimo: lo que piden las cuotas que vencen ese mes. Planeado: lo que piensas pagar (tu plan o tu pago planeado). Adicional: lo que pagas de más que el mínimo, que va a capital. Los pagos únicos y los abonos únicos van aparte: no son plata de cada mes.",
+  },
 } as const;
 
 export type GlossaryKey = keyof typeof GLOSSARY;

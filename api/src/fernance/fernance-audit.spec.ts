@@ -26,6 +26,7 @@ import {
 import {
   FernanceCreditsService,
   principalOutstanding,
+  requiredPaymentOf,
   serializeCredit,
 } from './fernance-credits.service';
 import { roundMoney } from './fernance.utils';
@@ -1032,5 +1033,62 @@ describe('«Seguros y cargos»: una sola cuenta', () => {
     expect(p.before.pendingCharges).toBe(t.stats.pendingCharges);
     expect(p.before.pendingLateInterest).toBe(t.stats.pendingLateInterest);
     expect(p.before.pendingInterest).toBe(t.stats.pendingInterest);
+  });
+});
+
+// ---------------------------------------------------------------- 6. la «Cuota» de cada crédito
+
+describe('La «Cuota» de cada crédito la calcula la API', () => {
+  const row = (over: Record<string, unknown> = {}) =>
+    ({
+      minimumPayment: null,
+      status: CreditStatus.ACTIVE,
+      installmentAmount: money(0),
+      ...over,
+    }) as never;
+
+  it('el mínimo anotado manda; si no, la próxima cuota; si no, la de las condiciones o la guardada', () => {
+    expect(
+      requiredPaymentOf(row({ minimumPayment: money(80_000) }), 95_000, {
+        amount: 90_000,
+      }),
+    ).toBe(80_000);
+    expect(requiredPaymentOf(row(), 95_000, { amount: 90_000 })).toBe(90_000);
+    // Un crédito terminado no tiene próxima cuota que pagar: queda la cuota de sus condiciones.
+    expect(
+      requiredPaymentOf(row({ status: CreditStatus.PAID_OFF }), 95_000, {
+        amount: 90_000,
+      }),
+    ).toBe(95_000);
+    expect(
+      requiredPaymentOf(row({ installmentAmount: money(70_000) }), null, null),
+    ).toBe(70_000);
+    expect(requiredPaymentOf(row(), null, null)).toBeNull();
+  });
+
+  it('cada crédito llega con su cuota: la próxima sin pagar, completa', () => {
+    const rows = [
+      inst(1, '2026-11-20', InstallmentStatus.PAID, {
+        principal: 80_000,
+        interest: 15_000,
+        opening: 1_000_000,
+      }),
+      inst(2, '2026-12-20', InstallmentStatus.PENDING, {
+        principal: 82_000,
+        interest: 13_000,
+        insurance: 2_000,
+        opening: 920_000,
+      }),
+    ];
+    const c = serializeCredit(
+      creditRow({ installments: rows }) as never,
+      TODAY,
+    );
+    expect(c.requiredPayment).toBe(97_000);
+    const withMinimum = serializeCredit(
+      creditRow({ installments: rows, minimumPayment: money(60_000) }) as never,
+      TODAY,
+    );
+    expect(withMinimum.requiredPayment).toBe(60_000);
   });
 });

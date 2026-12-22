@@ -69,7 +69,7 @@ function successText(p: CreditPayment, accountName: string) {
 
 function Body({ intent, credit, onClose, onDone, onStale }: Omit<Props, "intent"> & { intent: PaymentIntent }) {
   const { message } = App.useApp();
-  const { accounts, bumpData } = useFinanceContext();
+  const { accounts } = useFinanceContext();
   const today = todayKey();
   const from = credit.terms?.paymentsFrom ?? credit.terms?.effectiveFrom ?? null;
   const [kind, setKind] = useState<CreditPaymentKind>(intent.kind);
@@ -140,7 +140,7 @@ function Body({ intent, credit, onClose, onDone, onStale }: Omit<Props, "intent"
       const r = await createCreditPayment(credit.id, { ...body, idempotencyKey: keyRef.current.key, stateToken: p.stateToken });
       if (r.duplicate) message.info("Ese pago ya estaba registrado: no se anotó dos veces.");
       else message.success(successText(r.payment, accountName));
-      bumpData();
+      // Quien abre la hoja recarga los datos con onDone (una sola vez).
       onDone(r.credit);
       onClose();
     } catch (err) {

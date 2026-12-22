@@ -310,6 +310,24 @@ export function principalOutstanding(
   return anyFinancial ? 0 : null;
 }
 
+/**
+ * La cuota obligatoria de un crédito (la «Cuota» de la lista y del detalle): el mínimo anotado; si no hay, la próxima
+ * cuota sin pagar (su valor completo); si no, la cuota de sus condiciones o la cuota guardada. Es la única cuenta: la
+ * web la lee de aquí.
+ */
+export function requiredPaymentOf(
+  row: Pick<CreditRow, 'minimumPayment' | 'status' | 'installmentAmount'>,
+  termsInstallment: number | null | undefined,
+  nextDue: { amount: number } | null,
+): number | null {
+  const minimum = num(row.minimumPayment);
+  if (minimum !== null && minimum > 0) return minimum;
+  if (row.status === CreditStatus.ACTIVE && nextDue) return nextDue.amount;
+  if (termsInstallment) return termsInstallment;
+  const saved = decimalToNumber(row.installmentAmount);
+  return saved > 0 ? saved : null;
+}
+
 export function serializeCredit(row: CreditRow, todayKey: string) {
   const all = row.installments.map(serializeInstallment);
   // Las cuotas reemplazadas (SKIPPED) se guardan, pero van aparte: ya no son parte del plan.
@@ -365,6 +383,7 @@ export function serializeCredit(row: CreditRow, todayKey: string) {
     terms,
     charges: row.charges.map(serializeCharge),
     principalOutstanding: outstanding,
+    requiredPayment: requiredPaymentOf(row, terms?.installment, stats.nextDue),
     capitalProgress:
       outstanding === null || original === null
         ? null

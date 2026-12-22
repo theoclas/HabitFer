@@ -503,13 +503,16 @@ export function termsFormFromCredit(c: Credit, todayKey: string): TermsForm {
   const pending = c.installments.filter((i) => i.status === "PENDING");
   const upcoming = pending.filter((i) => i.dueDate >= todayKey);
   const firstDue = upcoming[0]?.dueDate ?? null;
+  // Sin cuotas vencidas, el capital de hoy es el «Capital pendiente» de la API (la misma cuenta de la lista y de Planear).
+  // Con vencidas, las condiciones nuevas arrancan en la primera cuota por venir: su saldo inicial.
+  const overdue = pending.length > upcoming.length;
   const t = c.terms;
   if (c.mode === "FINANCIAL" && t) {
     // «Sin intereses» se guarda como su propio sistema; en el formulario es cuota fija con la casilla marcada.
     const system: AmortizationSystem = t.system === "ZERO_INTEREST" ? "FRENCH" : t.system;
     const base: TermsForm = {
       system,
-      principal: upcoming[0]?.openingBalance ?? c.principalOutstanding ?? null,
+      principal: (overdue ? upcoming[0]?.openingBalance : c.principalOutstanding) ?? upcoming[0]?.openingBalance ?? c.principalOutstanding ?? null,
       periods: upcoming.length || null,
       firstDueDate: firstDue,
       noInterest: !t.hasInterest,

@@ -36,7 +36,7 @@ export function Assumptions({ items }: { items: string[] }) {
 }
 
 /** Las columnas de una cuota, con su color de referencia en el encabezado (el número va en tinta normal). */
-export function PartHead({ part, children }: { part: "capital" | "interest" | "insurance"; children: string }) {
+export function PartHead({ part, children }: { part: "capital" | "interest" | "insurance" | "late"; children: string }) {
   return (
     <span className="ff-parthead">
       <i className={`ff-swatch ff-swatch--${part}`} aria-hidden="true" />

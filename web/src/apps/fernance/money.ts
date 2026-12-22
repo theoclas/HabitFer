@@ -181,6 +181,20 @@ export function shortDate(key: string): string {
   return `${d} ${MONTHS_SHORT[m - 1]} ${y}`;
 }
 
+/** «diciembre de 2026» (de «2026-12» o de una fecha). */
+export function monthLong(key: string): string {
+  const [y, m] = key.split("-").map(Number);
+  if (!y || !m) return key;
+  return `${MONTHS_LONG[m - 1]} de ${y}`;
+}
+
+/** El mes AAAA-MM movido `delta` meses: («2026-12», 1) → «2027-01». */
+export function shiftMonthKey(month: string, delta: number): string {
+  const [y, m] = month.split("-").map(Number);
+  const total = y * 12 + (m - 1) + delta;
+  return `${Math.floor(total / 12)}-${String((total % 12) + 1).padStart(2, "0")}`;
+}
+
 /** «ene 2027», para ejes y listas cortas. */
 export function monthYear(key: string): string {
   const [y, m] = key.split("-").map(Number);
