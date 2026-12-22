@@ -796,6 +796,23 @@ function buildRegular(
       charges: lines,
     });
     B = closing;
+    // Auditoría: lo de «otros cargos pendientes» se cobra aparte en la primera cuota y la deja por encima de la cuota
+    // que escribiste. Si el banco la cobra igual a las demás, ese valor va como causado en su seguro o cargo.
+    if (
+      french &&
+      userLevel &&
+      level &&
+      seq === 1 &&
+      other.gt(0) &&
+      payment.gt(level)
+    )
+      msgs.add(
+        warning(
+          'FIRST_ABOVE_INSTALLMENT',
+          `La primera cuota queda en ${fmtMoney(payment)}, más que la cuota que escribiste (${fmtMoney(level)}): le suma ${fmtMoney(other)} de «otros cargos pendientes», que se cobran aparte. Si el banco te cobra la primera cuota igual a las demás, anota ese valor como causado en el seguro o cargo que corresponda, incluido en la cuota.`,
+          'accrued.other',
+        ),
+      );
 
     if (pendingRecalc) {
       if (contractN !== null) recalc(contractN - k);

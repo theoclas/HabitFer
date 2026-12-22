@@ -17,7 +17,7 @@ import {
   type Dec,
   type DecLike,
 } from './decimal';
-import { EngineError, info, type EngineMessage } from './errors';
+import { EngineError, info, warning, type EngineMessage } from './errors';
 import {
   lastExtraRowOn,
   MANUAL_AS_CUSTOM_TEXT,
@@ -377,7 +377,26 @@ export function planPayment(input: PaymentInput): PaymentPlan {
       ),
     );
   const unfinished = installments.find((e) => !e.completes);
-  if (unfinished && kind !== 'PAYOFF')
+  if (unfinished && kind === 'INSTALLMENT') {
+    // Auditoría: un pago menor que la cuota lo dice claro, con lo que queda pendiente (y si ni siquiera baja el capital).
+    const target = targets.find((t) => t.id === unfinished.id);
+    const principalNow = sumDec(
+      allocations
+        .filter(
+          (a) => a.installmentId === unfinished.id && a.part === 'PRINCIPAL',
+        )
+        .map((a) => dec(a.amount)),
+    );
+    const noPrincipal =
+      !!target && owedOf(target).PRINCIPAL.gt(0) && principalNow.isZero();
+    messages.push(
+      warning(
+        'PAYMENT_BELOW_INSTALLMENT',
+        `Pagas ${fmtMoney(amount)} y ${targets.length > 1 ? `las ${targets.length} cuotas piden` : 'la cuota pide'} ${fmtMoney(due)}: quedan ${fmtMoney(unfinished.owedAfter)} por pagar de la cuota del ${longDateEs(unfinished.dueDate)}.${noPrincipal ? ' Con este pago el capital no baja: solo alcanza para intereses, seguros o cargos.' : ''}`,
+        'amount',
+      ),
+    );
+  } else if (unfinished && kind !== 'PAYOFF')
     messages.push(
       info(
         'PARTIAL_PAYMENT',

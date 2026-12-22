@@ -44,11 +44,13 @@ import {
   paidVsExpected,
   plural,
   rateOut,
+  sumDec,
   warning,
   withContractPeriods,
   yearSplit,
   type AllocationBucket,
   type DateKey,
+  type Dec,
   type EngineMessage,
   type LoanSpec,
   type ScheduleResult,
@@ -84,6 +86,7 @@ import {
   notBeforeOf,
   openInstallments,
   paymentsFromOf,
+  pendingByPart,
 } from './fernance-credit-payments.utils';
 import {
   CREDIT_INCLUDE,
@@ -293,6 +296,8 @@ export function paymentContext(credit: CreditRow) {
 }
 
 const num2 = (v: string) => Number(v);
+/** Un Decimal del motor como número de plata (centavos). */
+const toMoney = (d: Dec) => Number(d.toFixed(2));
 
 /**
  * La posición de un crédito activo hoy (auditoría, sección 3): con tabla, del motor y con el mismo cálculo que
@@ -670,6 +675,9 @@ export class FernanceCreditFinanceService {
     const overdue = pending.filter((i) => toDateKey(i.dueDate) < today);
     const financial = credit.mode === CreditMode.FINANCIAL;
     const firstPending = pending[0];
+    const left = financial
+      ? pendingByPart(pending, coverageByInstallment(credit.payments))
+      : null;
     const before = {
       mode: credit.mode,
       paidCount: visible.length - pending.length,
@@ -686,22 +694,10 @@ export class FernanceCreditFinanceService {
       principalOutstanding: financial
         ? principalOutstanding(pending, coverageByInstallment(credit.payments))
         : null,
-      pendingInterest: financial
-        ? roundMoney(
-            pending.reduce((s, i) => s + decimalToNumber(i.interestPart), 0),
-          )
-        : null,
-      pendingCharges: financial
-        ? roundMoney(
-            pending.reduce(
-              (s, i) =>
-                s +
-                decimalToNumber(i.insurancePart) +
-                decimalToNumber(i.feesPart),
-              0,
-            ),
-          )
-        : null,
+      // Lo que falta por concepto, con lo que ya cubrieron los pagos: la misma cuenta de la tabla y del detalle.
+      pendingInterest: left ? toMoney(left.INTEREST) : null,
+      pendingCharges: left ? toMoney(left.INSURANCE.plus(left.FEES)) : null,
+      pendingLateInterest: left ? toMoney(left.LATE_INTEREST) : null,
       nextDueDate: firstPending ? toDateKey(firstPending.dueDate) : null,
     };
     let after:
@@ -928,16 +924,12 @@ export class FernanceCreditFinanceService {
     const sum = (
       list: typeof installments,
       pick: (i: (typeof installments)[number]) => number | null,
-    ) => roundMoney(list.reduce((s, i) => s + (pick(i) ?? 0), 0));
+    ) => toMoney(sumDec(list.map((i) => dec(pick(i) ?? 0))));
     // Lo que los pagos ya cubrieron de las cuotas pendientes (pagadas en parte) se descuenta de lo que falta.
     const cov = coverageByInstallment(credit.payments);
     const covered = (id: string, part: AllocationBucket) =>
       decimalToNumber(cov.get(id)?.parts[part].toFixed(2) ?? '0');
-    const left = (
-      i: (typeof installments)[number],
-      part: AllocationBucket,
-      value: number | null,
-    ) => Math.max(0, roundMoney((value ?? 0) - covered(i.id, part)));
+    const owedNow = pendingByPart(pending, cov);
     const pay = creditPaymentStats(credit.payments);
     let abonoInterest = 0;
     for (const p of credit.payments)
@@ -976,11 +968,10 @@ export class FernanceCreditFinanceService {
           sum(pending, (i) => covered(i.id, 'PRINCIPAL')) +
           pay.extraPrincipalTotal,
       ),
-      pendingInterest: sum(pending, (i) => left(i, 'INTEREST', i.interestPart)),
-      pendingCharges: roundMoney(
-        sum(pending, (i) => left(i, 'INSURANCE', i.insurancePart)) +
-          sum(pending, (i) => left(i, 'FEES', i.feesPart)),
-      ),
+      // Lo que falta por concepto: la misma cuenta de la vista previa de cambiar condiciones (pendingByPart).
+      pendingInterest: toMoney(owedNow.INTEREST),
+      pendingCharges: toMoney(owedNow.INSURANCE.plus(owedNow.FEES)),
+      pendingLateInterest: toMoney(owedNow.LATE_INTEREST),
       pendingTotal: sum(pending, (i) => i.remaining),
       pendingCount: pending.length,
       overdueCount: pending.filter((i) => i.dueDate < today).length,

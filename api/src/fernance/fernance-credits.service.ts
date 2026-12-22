@@ -223,12 +223,13 @@ export function creditStats(
   installments: SerializedInstallment[],
   todayKey: string,
 ) {
+  // Las sumas van con decimales (auditoría); se devuelven como número de plata.
   let paidCount = 0;
-  let paidTotal = 0;
+  let paidTotal = ZERO;
   let pendingCount = 0;
-  let pendingTotal = 0;
+  let pendingTotal = ZERO;
   let overdueCount = 0;
-  let overdueTotal = 0;
+  let overdueTotal = ZERO;
   let nextDue: {
     id: string;
     dueDate: string;
@@ -242,13 +243,13 @@ export function creditStats(
       paidCount++;
       // Lo pagado con «Registrar pago» se suma desde los pagos (incluye los abonos): aquí solo lo de antes.
       if (!i.paidByPayments)
-        paidTotal = roundMoney(paidTotal + (i.paidAmount ?? i.amount));
+        paidTotal = paidTotal.plus(dec(i.paidAmount ?? i.amount));
     } else if (i.status === InstallmentStatus.PENDING) {
       pendingCount++;
-      pendingTotal = roundMoney(pendingTotal + i.remaining);
+      pendingTotal = pendingTotal.plus(dec(i.remaining));
       if (i.dueDate < todayKey) {
         overdueCount++;
-        overdueTotal = roundMoney(overdueTotal + i.remaining);
+        overdueTotal = overdueTotal.plus(dec(i.remaining));
       }
       if (!nextDue || i.dueDate < nextDue.dueDate) {
         nextDue = {
@@ -263,11 +264,11 @@ export function creditStats(
   }
   return {
     paidCount,
-    paidTotal,
+    paidTotal: roundMoney(paidTotal.toNumber()),
     pendingCount,
-    pendingTotal,
+    pendingTotal: roundMoney(pendingTotal.toNumber()),
     overdueCount,
-    overdueTotal,
+    overdueTotal: roundMoney(overdueTotal.toNumber()),
     nextDue,
   };
 }
@@ -631,11 +632,34 @@ export class FernanceCreditsService {
     return this.getOne(userId, id);
   }
 
+  /**
+   * Borrar un crédito borra también sus pagos y sus cuotas pagadas: los saldos de tus cuentas cambiarían hacia atrás.
+   * Con pagos que movieron plata se bloquea (auditoría): para cerrarlo sin perder la historia está «Cancelar crédito».
+   */
   async remove(userId: string, id: string) {
     const existing = await this.prisma.credit.findFirst({
       where: { id, userId },
+      select: {
+        id: true,
+        _count: {
+          select: {
+            payments: { where: { status: CreditPaymentStatus.ACTIVE } },
+            installments: {
+              where: {
+                status: InstallmentStatus.PAID,
+                paidAccountId: { not: null },
+              },
+            },
+          },
+        },
+      },
     });
     if (!existing) throw new NotFoundException('No encontré ese crédito.');
+    const paid = existing._count.payments + existing._count.installments;
+    if (paid > 0)
+      throw new BadRequestException(
+        `Este crédito tiene ${paid === 1 ? 'un pago anotado' : `${paid} pagos anotados`}: si lo borras, se pierde${paid === 1 ? '' : 'n'} y cambian los saldos de tus cuentas hacia atrás. Para cerrarlo sin perder la historia, usa «Cancelar crédito». Si lo anotaste por error, primero reversa o desmarca sus pagos.`,
+      );
     await this.prisma.credit.delete({ where: { id } });
     return { ok: true };
   }
@@ -661,9 +685,10 @@ export class FernanceCreditsService {
         select: { amount: true, status: true },
       }),
     ]);
-    const total = installments.reduce(
-      (s, i) => roundMoney(s + decimalToNumber(i.amount)),
-      0,
+    const total = roundMoney(
+      installments
+        .reduce((s, i) => s.plus(dec(i.amount.toString())), ZERO)
+        .toNumber(),
     );
     const pending = installments.filter(
       (i) => i.status === InstallmentStatus.PENDING,

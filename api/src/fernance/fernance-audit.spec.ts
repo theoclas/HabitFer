@@ -1,3 +1,4 @@
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import {
   CreditMode,
   CreditPaymentKind,
@@ -10,6 +11,7 @@ import {
   buildSchedule,
   dec,
   MAX_MONEY,
+  moneyStr,
   planPayment,
   projectDebt,
   type LoanSpec,
@@ -19,11 +21,16 @@ import { FernanceCreditFinanceService } from './fernance-credit-finance.service'
 import {
   coverageByInstallment,
   owedByPart,
+  pendingByPart,
 } from './fernance-credit-payments.utils';
 import {
+  FernanceCreditsService,
   principalOutstanding,
   serializeCredit,
 } from './fernance-credits.service';
+import { roundMoney } from './fernance.utils';
+import { FernanceForecastService } from './fernance-forecast.service';
+import { FernanceFxService } from './fernance-fx.service';
 import { FernancePlansService } from './fernance-plans.service';
 
 /**
@@ -763,5 +770,267 @@ describe('El compromiso del mes en la API y en «Tu camino»', () => {
       freedMonthly: 150_000,
       freedKind: 'BUDGET',
     });
+  });
+
+  it('el deslizador «¿qué pasa si pagas más?» dice lo mismo que «Tu camino»', async () => {
+    // Otro crédito con tasa: 2.400.000 al 18 % E.A. en 24 cuotas, la de diciembre ya pagada.
+    const spec3: LoanSpec = {
+      system: 'FRENCH',
+      principal: 2_400_000,
+      rate: { percent: '18', kind: 'EA' },
+      startDate: '2026-11-10',
+      firstDueDate: '2026-12-10',
+      periods: 24,
+    };
+    const third = creditRow({
+      id: 'c3',
+      name: 'Crédito de consumo',
+      paymentDay: 10,
+      originalPrincipal: money(2_400_000),
+      terms: [
+        terms({
+          id: 't3',
+          creditId: 'c3',
+          effectiveFrom: D('2026-11-10'),
+          startDate: D('2026-11-10'),
+          firstDueDate: D('2026-12-10'),
+          principal: money(2_400_000),
+          eaRate: new Prisma.Decimal('0.18'),
+          rateInput: money(18),
+          periods: 24,
+        }),
+      ],
+      installments: installmentsFrom(buildSchedule(spec3), '2026-12-15').map(
+        (i) => ({ ...i, id: `k${i.seq}`, creditId: 'c3', termsId: 't3' }),
+      ),
+    });
+    const credits = [loanRow(), third];
+    const plans = plansServiceFx(credits);
+    const finance = financeService(credits);
+    const ov = await finance.overview('u1', (await plans.pathInputs('u1'))!);
+    const fx = new FernanceFxService({} as never);
+    jest.spyOn(fx, 'rows').mockResolvedValue([]);
+    const forecast = new FernanceForecastService(
+      {
+        financePlanningSettings: {
+          findUnique: jest.fn(() => Promise.resolve(null)),
+        },
+      } as never,
+      {} as never,
+      fx,
+      {} as never,
+      plans,
+      finance,
+    );
+    const p = await forecast.path('u1');
+    // La misma deuda de hoy y el mismo compromiso de cada mes.
+    expect(p.currentDebt).toBe(moneyStr(ov.path.currentDebt));
+    expect(p.monthlyCommitted).toBe(moneyStr(ov.path.monthlyCommitted));
+    // Sin plata adicional, la misma fecha sin deudas.
+    expect(ov.path.debtFreeDate).not.toBeNull();
+    expect(p.points[0].extra).toBe('0.00');
+    expect(p.points[0].debtFreeDate).toBe(ov.path.debtFreeDate);
+    // Y pagar más nunca termina después.
+    expect(
+      (p.points.at(-1)!.debtFreeDate as string) <= ov.path.debtFreeDate!,
+    ).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------- 5. borrar, redondear y «Seguros y cargos»
+
+describe('Borrar un crédito con pagos', () => {
+  const setup = (row: unknown) => {
+    const queries: unknown[] = [];
+    const prisma = {
+      credit: {
+        findFirst: jest.fn((q: unknown) => {
+          queries.push(q);
+          return Promise.resolve(row);
+        }),
+        delete: jest.fn(() => Promise.resolve({})),
+      },
+    };
+    const service = new FernanceCreditsService(prisma as never, {} as never);
+    return { prisma, queries, service };
+  };
+
+  it('con pagos que movieron plata se bloquea y propone «Cancelar crédito»', async () => {
+    const { prisma, queries, service } = setup({
+      id: 'c1',
+      _count: { payments: 2, installments: 1 },
+    });
+    const err = await service.remove('u1', 'c1').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(BadRequestException);
+    expect((err as Error).message).toContain('3 pagos anotados');
+    expect((err as Error).message).toContain('«Cancelar crédito»');
+    expect(prisma.credit.delete).not.toHaveBeenCalled();
+    // Solo cuentan los pagos activos y las cuotas pagadas desde una cuenta, siempre del mismo usuario.
+    const q = queries[0] as {
+      where: unknown;
+      select: {
+        _count: {
+          select: {
+            payments: { where: unknown };
+            installments: { where: unknown };
+          };
+        };
+      };
+    };
+    expect(q.where).toEqual({ id: 'c1', userId: 'u1' });
+    expect(q.select._count.select.payments.where).toEqual({
+      status: CreditPaymentStatus.ACTIVE,
+    });
+    expect(q.select._count.select.installments.where).toEqual({
+      status: InstallmentStatus.PAID,
+      paidAccountId: { not: null },
+    });
+  });
+
+  it('un solo pago lo dice en singular', async () => {
+    const { service } = setup({
+      id: 'c1',
+      _count: { payments: 0, installments: 1 },
+    });
+    await expect(service.remove('u1', 'c1')).rejects.toThrow(
+      /un pago anotado: si lo borras, se pierde y/,
+    );
+  });
+
+  it('sin pagos (o con todos reversados) se borra', async () => {
+    const { prisma, service } = setup({
+      id: 'c1',
+      _count: { payments: 0, installments: 0 },
+    });
+    await expect(service.remove('u1', 'c1')).resolves.toEqual({ ok: true });
+    expect(prisma.credit.delete).toHaveBeenCalledWith({ where: { id: 'c1' } });
+  });
+
+  it('el de otro usuario no existe', async () => {
+    const { prisma, service } = setup(null);
+    await expect(service.remove('u2', 'c1')).rejects.toThrow(NotFoundException);
+    expect(prisma.credit.delete).not.toHaveBeenCalled();
+  });
+});
+
+describe('Redondeo de la plata en los servicios', () => {
+  it('con decimales y mitad hacia arriba, igual que el motor', () => {
+    // Con flotantes, Math.round(1.005 * 100) / 100 daba 1.
+    expect(roundMoney(1.005)).toBe(1.01);
+    expect(roundMoney(2.675)).toBe(2.68);
+    expect(roundMoney(1234567.885)).toBe(1234567.89);
+    expect(roundMoney(0.1 + 0.2)).toBe(0.3);
+    expect(Object.is(roundMoney(-0.001), 0)).toBe(true);
+    expect(roundMoney(999_999_999_999.99)).toBe(999_999_999_999.99);
+  });
+});
+
+describe('«Seguros y cargos»: una sola cuenta', () => {
+  // 1.200.000 al 24 % E.A. en 12 cuotas; a la de diciembre y a la de enero se les anotan seguro, cargos y mora.
+  const spec: LoanSpec = {
+    system: 'FRENCH',
+    principal: 1_200_000,
+    rate: { percent: '24', kind: 'EA' },
+    startDate: '2026-10-28',
+    firstDueDate: '2026-11-28',
+    periods: 12,
+  };
+  const s = buildSchedule(spec);
+  const extra = (
+    i: ReturnType<typeof inst>,
+    ins: number,
+    fees: number,
+    late: number,
+  ) => ({
+    ...i,
+    amount: money(Number(i.amount) + ins + fees + late),
+    insurancePart: money(ins),
+    feesPart: money(fees),
+    lateInterestPart: money(late),
+  });
+  const rows = installmentsFrom(s, '2026-12-01').map((i) =>
+    i.seq === 2
+      ? extra(i, 3_000, 1_000, 500)
+      : i.seq === 3
+        ? extra(i, 3_000, 0, 0)
+        : i,
+  );
+  const i2 = rows.find((i) => i.seq === 2)!;
+  const interest2 = Number(i2.interestPart);
+  const futureInterest = rows
+    .filter((i) => i.status === InstallmentStatus.PENDING && i.seq !== 2)
+    .reduce((t, i) => t.plus(dec(i.interestPart!.toString())), dec(0));
+  const schedule = (credit: unknown) => {
+    const prisma = {
+      credit: { findFirst: jest.fn(() => Promise.resolve(credit)) },
+    };
+    return new FernanceCreditFinanceService(
+      prisma as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+  };
+  const loan = (over: Record<string, unknown> = {}) =>
+    creditRow({
+      terms: [
+        terms({
+          effectiveFrom: D('2026-10-28'),
+          startDate: D('2026-10-28'),
+          firstDueDate: D('2026-11-28'),
+          principal: money(1_200_000),
+        }),
+      ],
+      installments: rows,
+      ...over,
+    });
+
+  it('la tabla descuenta lo cubierto y deja la mora aparte', async () => {
+    // Un pago de hoy cubrió la mora, los intereses y 1.000 del seguro de la cuota de diciembre.
+    const covered = 500 + interest2 + 1_000;
+    const credit = loan({
+      installments: rows.map((i) =>
+        i.seq === 2 ? { ...i, coveredAmount: money(covered) } : i,
+      ),
+      payments: [
+        payment('p1', TODAY, [
+          { installmentId: 'i2', part: 'LATE_INTEREST', amount: 500 },
+          { installmentId: 'i2', part: 'INTEREST', amount: interest2 },
+          { installmentId: 'i2', part: 'INSURANCE', amount: 1_000 },
+        ]),
+      ],
+    });
+    const t = await schedule(credit).creditSchedule('u1', 'c1');
+    // Seguros y cargos = seguros + cargos: 2.000 + 1.000 de diciembre y 3.000 de enero.
+    expect(t.stats.pendingCharges).toBe(6_000);
+    expect(t.stats.pendingLateInterest).toBe(0);
+    expect(t.stats.pendingInterest).toBe(Number(futureInterest.toFixed(2)));
+    // La misma cuenta que la de la API para registrar un pago.
+    const left = pendingByPart(
+      rows.filter((i) => i.status === InstallmentStatus.PENDING),
+      coverageByInstallment(credit.payments),
+    );
+    expect(left.INSURANCE.plus(left.FEES).toFixed(2)).toBe('6000.00');
+  });
+
+  it('la vista previa de cambiar condiciones da lo mismo que la tabla', async () => {
+    const credit = loan();
+    const svc = schedule(credit);
+    const t = await svc.creditSchedule('u1', 'c1');
+    const p = await svc.preview('u1', 'c1', {
+      expectedVersion: 1,
+      terms: {
+        system: 'FRENCH',
+        principal: 1_000_000,
+        rate: { percent: 24, kind: 'EA' },
+        periods: 10,
+        firstDueDate: '2027-01-28',
+      },
+    });
+    expect(t.stats.pendingCharges).toBe(7_000);
+    expect(t.stats.pendingLateInterest).toBe(500);
+    expect(p.before.pendingCharges).toBe(t.stats.pendingCharges);
+    expect(p.before.pendingLateInterest).toBe(t.stats.pendingLateInterest);
+    expect(p.before.pendingInterest).toBe(t.stats.pendingInterest);
   });
 });

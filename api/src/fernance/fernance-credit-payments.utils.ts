@@ -232,6 +232,23 @@ export function owedByPart(i: PartsLike, c: Coverage | undefined): Buckets {
   return out;
 }
 
+/**
+ * Lo que falta de las cuotas pendientes por concepto, con lo que de verdad cubrieron los pagos. Es la única cuenta de lo
+ * pendiente (auditoría): la usan la tabla, la vista previa de cambiar condiciones y el detalle. «Seguros y cargos» son
+ * los seguros más los cargos; la mora va aparte.
+ */
+export function pendingByPart(
+  pending: (PartsLike & { id: string })[],
+  cov: Map<string, Coverage>,
+): Buckets {
+  const out = emptyBuckets();
+  for (const i of pending) {
+    const owed = owedByPart(i, cov.get(i.id));
+    for (const k of ALLOCATION_BUCKETS) out[k] = out[k].plus(owed[k]);
+  }
+  return out;
+}
+
 /** Las cuotas sin pagar del todo de estas condiciones, con lo que falta de cada concepto. */
 export function openInstallments(
   installments: InstallmentLike[],

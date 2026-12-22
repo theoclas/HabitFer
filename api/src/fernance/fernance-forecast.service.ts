@@ -73,6 +73,7 @@ import {
   type StrategyMethod,
   type StrategyWeights,
 } from './engine';
+import { FernanceCreditFinanceService } from './fernance-credit-finance.service';
 import { runEngine } from './fernance-credit-finance.utils';
 import { FernanceFxService, type FxConverter } from './fernance-fx.service';
 import { FernanceLedgerService } from './fernance-ledger.service';
@@ -317,6 +318,7 @@ export class FernanceForecastService {
     private fx: FernanceFxService,
     private recurring: FernanceRecurringService,
     private plans: FernancePlansService,
+    private finance: FernanceCreditFinanceService,
   ) {}
 
   // ---------------------------------------------------------------- ajustes
@@ -593,13 +595,16 @@ export class FernanceForecastService {
    * planes) y la pantalla solo elige el punto: responde al instante.
    */
   async path(userId: string) {
-    const ctx = await this.context(userId);
+    const [ctx, camino] = await Promise.all([
+      this.context(userId),
+      this.caminoOf(userId),
+    ]);
     const { debts, info, notes } = this.strategyDebts(ctx);
     if (!debts.length)
       return {
         today: ctx.today,
-        currentDebt: '0.00',
-        monthlyCommitted: '0.00',
+        currentDebt: camino ? moneyStr(camino.currentDebt) : '0.00',
+        monthlyCommitted: camino ? moneyStr(camino.monthlyCommitted) : '0.00',
         order: [],
         points: [],
         debts: info,
@@ -613,14 +618,29 @@ export class FernanceForecastService {
     );
     return {
       today: ctx.today,
-      currentDebt: moneyStr(sumDec(debts.map((d) => dec(d.balance)))),
-      monthlyCommitted: moneyStr(monthly),
+      // La deuda de hoy y lo que pagas cada mes son los de «Tu camino» (una sola fuente); sin él, los del deslizador.
+      currentDebt: camino
+        ? moneyStr(camino.currentDebt)
+        : moneyStr(sumDec(debts.map((d) => dec(d.balance)))),
+      monthlyCommitted: camino
+        ? moneyStr(camino.monthlyCommitted)
+        : moneyStr(monthly),
       ...path,
       debts: info,
       // La regla (avalancha encima de tus planes) la dice la pantalla junto al deslizador.
       notes,
       planNotes: ctx.notes,
     };
+  }
+
+  /**
+   * «Tu camino» del resumen de Créditos, armado igual que allá (la misma proyección de Planear y la deuda de hoy de
+   * cada crédito). null si no se pudo armar: el deslizador sigue con sus propias cifras.
+   */
+  private async caminoOf(userId: string) {
+    const inputs = await this.plans.pathInputs(userId);
+    if (!inputs) return null;
+    return (await this.finance.overview(userId, inputs)).path;
   }
 
   // ---------------------------------------------------------------- la plata, día a día

@@ -315,6 +315,8 @@ function setup(
   jest.spyOn(fx, 'rows').mockResolvedValue([]);
   const recurringService = { activeRows: jest.fn(async () => RECURRINGS) };
   const plans = {
+    // Sin «Tu camino» (sin la proyección del resumen): el deslizador usa sus propias cifras.
+    pathInputs: jest.fn(() => Promise.resolve(null)),
     debts: jest.fn(async () => ({
       specs: SPECS,
       meta: META,
@@ -336,6 +338,7 @@ function setup(
     fx,
     recurringService as never,
     plans as never,
+    { overview: jest.fn() } as never,
   );
   const goals = new FernanceGoalsService(prisma as never, service);
   return { service, goals, prisma, writes };

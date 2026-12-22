@@ -128,7 +128,13 @@ describe('motor: pagos de verdad', () => {
       dec(level).minus(100_000).toFixed(2),
     );
     expect(p.extra).toBeNull();
-    expect(p.messages.some((m) => m.code === 'PARTIAL_PAYMENT')).toBe(true);
+    // Auditoría: un pago menor que la cuota es una advertencia con lo que queda pendiente.
+    const below = p.messages.find(
+      (m) => m.code === 'PAYMENT_BELOW_INSTALLMENT',
+    );
+    expect(below?.level).toBe('warning');
+    expect(below?.field).toBe('amount');
+    expect(below?.text).toContain('quedan');
     // los intereses se pagan primero
     expect(p.allocations[0].part).toBe('INTEREST');
   });

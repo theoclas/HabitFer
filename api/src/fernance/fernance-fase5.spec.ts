@@ -241,6 +241,8 @@ function planning() {
   const fx = new FernanceFxService({} as never);
   jest.spyOn(fx, 'rows').mockResolvedValue([]);
   const plans = {
+    // Sin «Tu camino» (sin la proyección del resumen): el deslizador usa sus propias cifras.
+    pathInputs: jest.fn(() => Promise.resolve(null)),
     debts: jest.fn(() =>
       Promise.resolve({
         specs: SPECS,
@@ -270,6 +272,7 @@ function planning() {
     fx,
     { activeRows: jest.fn(() => Promise.resolve(RECURRINGS)) } as never,
     plans as never,
+    { overview: jest.fn() } as never,
   );
   return { prisma, forecast, plans, writes };
 }

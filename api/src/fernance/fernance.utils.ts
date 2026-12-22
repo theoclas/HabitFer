@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { localTodayKey, toDateKey } from '../common/date.utils';
 import { addMonthsClamped, daysInMonth, isDateKey } from './engine/dates';
+import { cents } from './engine/decimal';
 
 /** Lo más grande que cabe en DECIMAL(14,2): un billón de pesos menos uno. */
 export const MAX_AMOUNT = 999_999_999_999;
@@ -16,8 +17,14 @@ export function decimalToNumber(
   return Number(value.toString());
 }
 
+/**
+ * Redondea a centavos con decimales y mitad hacia arriba, igual que el motor (auditoría): con flotantes,
+ * `Math.round(1.005 * 100) / 100` daba 1,00 en vez de 1,01. Un valor que no es un número se devuelve igual.
+ */
 export function roundMoney(n: number): number {
-  return Math.round(n * 100) / 100;
+  if (!Number.isFinite(n)) return n;
+  const r = cents(n).toNumber();
+  return r === 0 ? 0 : r;
 }
 
 /** Los pesos colombianos no usan centavos. */

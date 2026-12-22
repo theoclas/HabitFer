@@ -166,17 +166,25 @@ export function buildCreditsOverview(
   const converted = active.some((c) => (c.currency ?? 'COP') !== 'COP');
   const finished = credits.filter((c) => c.status === 'PAID_OFF');
 
-  let pendingTotal = 0;
-  let ownPending = 0;
-  let othersPending = 0;
-  let principalOutstanding = 0;
+  // Las sumas van con decimales (auditoría): lo de cada crédito se pasa a pesos y se redondea a centavos antes de sumar.
+  const pesos = (c: OverviewCredit, v: number | null, w = 1) =>
+    v === null
+      ? ZERO
+      : dec(v)
+          .times(factorOf(c) ?? 1)
+          .times(w)
+          .toDecimalPlaces(2);
+  let pendingTotal = ZERO;
+  let ownPending = ZERO;
+  let othersPending = ZERO;
+  let principalOutstanding = ZERO;
   let financialCount = 0;
-  let monthTotal = 0;
-  let monthPaid = 0;
-  let monthPending = 0;
-  let monthInterest = 0;
+  let monthTotal = ZERO;
+  let monthPaid = ZERO;
+  let monthPending = ZERO;
+  let monthInterest = ZERO;
   let overdueCount = 0;
-  let overdueTotal = 0;
+  let overdueTotal = ZERO;
   let nextDue: {
     creditId: string;
     name: string;
@@ -189,26 +197,29 @@ export function buildCreditsOverview(
 
   for (const c of active) {
     const share = ownShare(c);
-    const k = factorOf(c) ?? 1;
-    pendingTotal += c.pendingTotal * k;
-    ownPending += c.pendingTotal * k * share;
-    othersPending += c.pendingTotal * k * (1 - share);
+    const all = pesos(c, c.pendingTotal);
+    const own = pesos(c, c.pendingTotal, share);
+    pendingTotal = pendingTotal.plus(all);
+    ownPending = ownPending.plus(own);
+    othersPending = othersPending.plus(all.minus(own));
     overdueCount += c.overdueCount;
-    overdueTotal += c.overdueTotal * k;
+    overdueTotal = overdueTotal.plus(pesos(c, c.overdueTotal));
     if (c.mode === 'FINANCIAL' && c.principalOutstanding !== null) {
       financialCount++;
-      principalOutstanding += c.principalOutstanding * k;
+      principalOutstanding = principalOutstanding.plus(
+        pesos(c, c.principalOutstanding),
+      );
     }
     for (const i of c.installments) {
       if (!i.dueDate.startsWith(month)) continue;
       if (i.status === 'PAID') {
-        monthTotal += i.amount * k;
-        monthPaid += (i.paidAmount ?? i.amount) * k;
+        monthTotal = monthTotal.plus(pesos(c, i.amount));
+        monthPaid = monthPaid.plus(pesos(c, i.paidAmount ?? i.amount));
       } else if (i.status === 'PENDING') {
-        monthTotal += i.amount * k;
-        monthPending += i.amount * k;
+        monthTotal = monthTotal.plus(pesos(c, i.amount));
+        monthPending = monthPending.plus(pesos(c, i.amount));
       }
-      monthInterest += (i.interestPart ?? 0) * k;
+      monthInterest = monthInterest.plus(pesos(c, i.interestPart ?? 0));
     }
     if (c.nextDue && (!nextDue || c.nextDue.dueDate < nextDue.dueDate))
       nextDue = {
@@ -309,15 +320,13 @@ export function buildCreditsOverview(
         kind: 'credit' as const,
         name: c.name,
         endDate: p?.payoffDate ?? lastPendingDate(c),
-        monthly: roundMoney(
-          (p?.freedMonthly ?? c.installmentAmount) *
-            ownShare(c) *
-            (factorOf(c) ?? 1),
+        monthly: toMoney(
+          pesos(c, p?.freedMonthly ?? c.installmentAmount, ownShare(c)),
         ),
-        pending: roundMoney(c.pendingTotal * ownShare(c) * (factorOf(c) ?? 1)),
+        pending: toMoney(pesos(c, c.pendingTotal, ownShare(c))),
         debtNow: positions?.has(c.id)
           ? toMoney(inPesos(c, positions.get(c.id)!.currentDebt, ownShare(c)))
-          : roundMoney(c.pendingTotal * ownShare(c) * (factorOf(c) ?? 1)),
+          : toMoney(pesos(c, c.pendingTotal, ownShare(c))),
         financial: c.mode === 'FINANCIAL',
         hasPlan: p?.hasPlan ?? false,
         freedKind: p?.freedKind ?? null,
@@ -404,19 +413,19 @@ export function buildCreditsOverview(
       financial: financialCount,
       withoutInfo: allActive.filter((c) => c.mode !== 'FINANCIAL').length,
     },
-    pendingTotal: roundMoney(pendingTotal),
-    ownPending: roundMoney(ownPending),
-    othersPending: roundMoney(othersPending),
+    pendingTotal: toMoney(pendingTotal),
+    ownPending: toMoney(ownPending),
+    othersPending: toMoney(othersPending),
     /** Capital pendiente de los créditos con información financiera (los demás no lo dicen). */
-    principalOutstanding: roundMoney(principalOutstanding),
+    principalOutstanding: toMoney(principalOutstanding),
     month: {
       key: month,
-      total: roundMoney(monthTotal),
-      paid: roundMoney(monthPaid),
-      pending: roundMoney(monthPending),
-      interest: roundMoney(monthInterest),
+      total: toMoney(monthTotal),
+      paid: toMoney(monthPaid),
+      pending: toMoney(monthPending),
+      interest: toMoney(monthInterest),
     },
-    overdue: { count: overdueCount, total: roundMoney(overdueTotal) },
+    overdue: { count: overdueCount, total: toMoney(overdueTotal) },
     nextDue,
     /** La deuda de hoy y lo que falta según el contrato, por crédito y en total (en pesos). Null sin posiciones. */
     debt: positions
@@ -447,7 +456,7 @@ export function buildCreditsOverview(
        */
       monthlyCommitted: commitment
         ? Number(commitment.next.totals.recurring)
-        : roundMoney(own.reduce((s, c) => s + c.monthly, 0)),
+        : toMoney(own.reduce((s, c) => s.plus(dec(c.monthly)), ZERO)),
       /** El compromiso de este mes y del siguiente (el detalle, en GET /credits/commitment). */
       commitment: commitment
         ? {
