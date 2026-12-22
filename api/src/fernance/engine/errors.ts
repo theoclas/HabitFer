@@ -40,7 +40,8 @@ export type EngineCode =
   | 'FX_MISSING'
   | 'INSURANCE_IN_PROGRESS'
   | 'PAYMENT_BELOW_INSTALLMENT'
-  | 'FIRST_ABOVE_INSTALLMENT';
+  | 'FIRST_ABOVE_INSTALLMENT'
+  | 'LATER_PAYMENTS';
 
 export type EngineLevel = 'error' | 'warning' | 'info';
 

@@ -427,7 +427,9 @@ export function planPayment(input: PaymentInput): PaymentPlan {
   // Un cronograma del banco no sabe de abonos: para cancelar se calcula como pagos fijos en sus fechas.
   const calcLoan =
     manual && kind === 'PAYOFF' ? manualAsCustom(input.loan) : input.loan;
-  const payoffAt = (): { amount: Dec; costs: Dec } => {
+  let payoff: { amount: Dec; costs: Dec; run: ScheduleResult } | null = null;
+  const payoffAt = () => {
+    if (payoff) return payoff;
     const run = buildSchedule({
       ...calcLoan,
       extraPayments: [
@@ -441,14 +443,17 @@ export function planPayment(input: PaymentInput): PaymentPlan {
       ],
     });
     const row = lastExtraRowOn(run, extraDate);
-    if (!row) return { amount: ZERO, costs: ZERO };
-    return {
-      amount: dec(row.payment),
-      costs: dec(row.interest)
-        .plus(row.lateInterest)
-        .plus(row.insurance)
-        .plus(row.fees),
-    };
+    payoff = row
+      ? {
+          amount: dec(row.payment),
+          costs: dec(row.interest)
+            .plus(row.lateInterest)
+            .plus(row.insurance)
+            .plus(row.fees),
+          run,
+        }
+      : { amount: ZERO, costs: ZERO, run };
+    return payoff;
   };
 
   if (kind === 'PAYOFF') {
@@ -515,18 +520,20 @@ export function planPayment(input: PaymentInput): PaymentPlan {
           'strategy',
         );
       // Al cancelar, la tabla cierra con lo calculado (aunque el banco haya cobrado un poco menos o más).
-      schedule = buildSchedule({
-        ...calcLoan,
-        extraPayments: [
-          ...existing,
-          {
-            date: extraDate,
-            amount: paysOff ? MAX_MONEY : extraAmount,
-            mode,
-            settlesCharges: paysOff,
-          },
-        ],
-      });
+      schedule = paysOff
+        ? p.run
+        : buildSchedule({
+            ...calcLoan,
+            extraPayments: [
+              ...existing,
+              {
+                date: extraDate,
+                amount: extraAmount,
+                mode,
+                settlesCharges: false,
+              },
+            ],
+          });
       const row = lastExtraRowOn(schedule, extraDate);
       if (!row)
         throw new EngineError(
