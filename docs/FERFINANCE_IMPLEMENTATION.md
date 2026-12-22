@@ -44,7 +44,7 @@ pide su «sí».
 
 | Fase | Qué trae | Estado |
 |---|---|---|
-| 1 | Números exactos de los créditos | Lista en la rama `ferfinance` y revisada en el navegador; falta desplegar |
+| 1 | Números exactos de los créditos | En producción desde el 21 dic 2026 (82c5f16) |
 | 2 | Conciliar con el banco | Espera su «arranca» |
 | 3 | Integridad del balance | Espera su «arranca» |
 | 4 | Créditos en dólares | Espera su «arranca» |
@@ -181,9 +181,10 @@ No se pudo ver con datos: la columna «Mora» de la tabla (los datos de prueba n
 cargos pendientes» en el formulario («Cambiar condiciones» se bloquea con una cuota pagada en parte). Los dos tienen
 pruebas.
 
-### Lo que falta de la fase 1
+### Despliegue
 
-- Desplegar con su «sí» y comparar en producción, solo leyendo, las cifras nuevas con las calculadas a mano.
+En producción desde el 21 dic 2026 (82c5f16). El detalle está en «Despliegue de la fase 1 de la auditoría de
+créditos», más abajo. La fase 1 no tiene nada pendiente.
 
 ## Informe final (sección 35)
 
@@ -1850,6 +1851,39 @@ compras admiten 300, como las del motor.
 - Nadie probó el calendario dentro de la app publicada: eso lo hace la persona. La app se actualiza sola la próxima vez
   que se abre.
 
+## Despliegue de la fase 1 de la auditoría de créditos (21 dic 2026)
+
+- Entraron los 8 commits de la fase, de 2ebf213 a 82c5f16. El servidor estaba en 3a6598d; `main` traía además
+  b601577, que solo cambia documentos. Ninguna otra sesión había subido nada a `main`.
+- Fuera del código y los documentos no cambia nada: ni el esquema, ni el service worker, ni paquetes o variables de
+  entorno. La única ruta nueva es `GET /api/fernance/credits/commitment`.
+- El diff en seco contra producción salió vacío, como se esperaba: la base ya estaba al día.
+- Antes de construir, las imágenes que corrían quedaron con nombre: `habitfer-api:3a6598d` y `habitfer-web:3a6598d`.
+- Respaldo justo antes de encender, en `~/backups/` del servidor (`habitfer-antes-ff-auditoria-f1-*.sql`, completo).
+- La API arrancó con la base «already in sync» y con la ruta nueva registrada, sin reinicios ni errores.
+- Datos: los conteos y las huellas de las 21 tablas de FerFinance dieron igual antes y después de encender, y otra vez
+  después de la comparación.
+- Desde afuera:
+  - sin sesión, la ruta nueva responde 401 igual que antes de desplegar, porque `/credits/:id` ya la atrapaba; por eso
+    se confirmó en el registro de la API. Las rutas de antes siguen en 401;
+  - las páginas de HabitFer y los otros proyectos responden;
+  - la web publicada trae los textos nuevos («pago único», «un solo pago de», «¿De dónde sale?», «Deuda de hoy») y las
+    dos reglas del teléfono de la hoja «¿De dónde sale?» (el minificador las escribe como `@media (width<=440px)`).
+- **Comparación en producción, solo leyendo:**
+  - Un contenedor aparte, con la imagen nueva y la base de producción, armó los servicios como la prueba privada y los
+    llamó como el controlador: el resumen de Créditos, el compromiso de 13 meses, el deslizador y las estrategias. La
+    base iba envuelta para que solo pudiera leer (cualquier escritura habría lanzado un error) y sin tasas de cambio, así
+    que nada salió a internet. No hubo ningún intento de escribir.
+  - Se corrió antes de encender, con la imagen recién construida, y otra vez ya encendida: el resultado fue idéntico, y
+    la imagen que corre es la misma que se probó.
+  - Producción dio 48 de las 72 cifras calculadas a mano. Las otras 24 cambiaron porque, justo después de la copia, la
+    persona anotó datos nuevos; con ellos, cada diferencia cuadra al centavo.
+  - Con una copia fresca de los mismos datos, la prueba privada dio lo mismo que producción en los 4.788 campos.
+  - La copia privada quedó al día: las 24 cifras se rehicieron a mano y se agregaron 13 (85 en total). La prueba
+    privada pasa.
+- Nadie revisó por dentro las pantallas con la sesión de la persona: eso lo hace ella. La app se actualiza sola la
+  próxima vez que se abre.
+
 ## Cómo desplegar (cada fase, con el «sí» de la persona)
 
 1. Revisar qué más trae `main` desde el último despliegue.
@@ -1865,3 +1899,9 @@ compras admiten 300, como las del motor.
    los conteos y las huellas dan igual y que los créditos de antes se ven igual.
 7. Si solo cambia la web, como el arreglo del calendario, se construye y se enciende solo la web
    (`docker compose -f docker-compose.prod.yml build web` y `up -d --no-deps web`). La API sigue con su contenedor.
+8. Para comprobar en producción las cifras de Créditos de una persona sin su sesión, solo leyendo: `~/ff-aud1-produccion.js`
+   del servidor corre en un contenedor aparte de la imagen nueva (`docker compose … run --rm --no-deps -T -v` del guion
+   a `/app` y `--entrypoint node`, para que no corra `db push`), con la base envuelta para que solo pueda leer. Sirve
+   antes de encender, con la imagen recién construida. Se compara con la prueba privada corrida sobre una copia fresca
+   de los mismos datos y del mismo día (el guion se detiene si el día del servidor no es el de la copia): si la persona
+   anotó algo después de la copia, las cifras cambian.
