@@ -259,10 +259,12 @@ function mainAction(causes: ReconcileCause[]): ReconcileAction {
 /** Compara un extracto con lo que FerFinance calcula para ese día. No guarda ni cambia nada. */
 export function reconcile(input: ReconcileInput): ReconcileResult {
   const s = readStatement(input.statement);
-  if (s.date < input.history.startsOn)
+  const { startsOn, knownFrom } = input.history;
+  const from = knownFrom && knownFrom < startsOn ? knownFrom : startsOn;
+  if (s.date < from)
     throw new EngineError(
       'DATE_ORDER',
-      `FerFinance tiene los datos de este crédito desde el ${longDateEs(input.history.startsOn)}: usa un extracto de ese día o posterior.`,
+      `FerFinance tiene los datos de este crédito desde el ${longDateEs(from)}: usa un extracto de ese día o posterior.`,
       'date',
     );
   const state = input.state ?? stateAt(input.history, s.date);

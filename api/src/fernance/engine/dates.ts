@@ -60,9 +60,17 @@ export function addMonthsClamped(anchor: Date, months: number): Date {
   );
 }
 
-/** Igual que `addMonthsClamped`, con fechas AAAA-MM-DD. Siempre se cuenta desde el ancla, nunca encadenado. */
-export function addMonthsKey(anchor: DateKey, months: number): DateKey {
-  const [y, m, d] = parts(anchor);
+/**
+ * Igual que `addMonthsClamped`, con fechas AAAA-MM-DD. Siempre se cuenta desde el ancla, nunca encadenado. `day`: el
+ * día que se busca en cada mes, si el del ancla se acortó (el ancla es el 28 de febrero y las cuotas vencen el 31).
+ */
+export function addMonthsKey(
+  anchor: DateKey,
+  months: number,
+  day?: number | null,
+): DateKey {
+  const [y, m, own] = parts(anchor);
+  const d = day ?? own;
   const total = y * 12 + (m - 1) + months;
   const ny = Math.floor(total / 12);
   const nm = total - ny * 12;
@@ -100,14 +108,18 @@ export function monthsBetween(a: DateKey, b: DateKey): number {
   return (by - ay) * 12 + (bm - am);
 }
 
-/** Fecha de la cuota número `index` (0 = la primera), anclada a la primera fecha. */
+/** Fecha de la cuota número `index` (0 = la primera), anclada a la primera fecha (o al día `dueDay` de cada mes). */
 export function dueDateAt(
   firstDue: DateKey,
   index: number,
   periodMonths: number,
+  dueDay?: number | null,
 ): DateKey {
-  return addMonthsKey(firstDue, index * periodMonths);
+  return addMonthsKey(firstDue, index * periodMonths, dueDay);
 }
+
+/** El día del mes de una fecha. */
+export const dayOfKey = (key: DateKey): number => parts(key)[2];
 
 /**
  * Posición de una fecha en la «rejilla» de cuotas, en periodos: la primera cuota es 0, la segunda 1, y una fecha a
@@ -118,13 +130,14 @@ export function gridPosition(
   date: DateKey,
   firstDue: DateKey,
   periodMonths: number,
+  dueDay?: number | null,
 ): Dec {
   let m = Math.floor(monthsBetween(firstDue, date) / periodMonths);
   // Ajuste fino: g(m) ≤ fecha < g(m+1).
-  while (dueDateAt(firstDue, m, periodMonths) > date) m--;
-  while (dueDateAt(firstDue, m + 1, periodMonths) <= date) m++;
-  const start = dueDateAt(firstDue, m, periodMonths);
-  const end = dueDateAt(firstDue, m + 1, periodMonths);
+  while (dueDateAt(firstDue, m, periodMonths, dueDay) > date) m--;
+  while (dueDateAt(firstDue, m + 1, periodMonths, dueDay) <= date) m++;
+  const start = dueDateAt(firstDue, m, periodMonths, dueDay);
+  const end = dueDateAt(firstDue, m + 1, periodMonths, dueDay);
   const len = daysBetween(start, end);
   const into = daysBetween(start, date);
   return new D(m).plus(new D(into).div(len));

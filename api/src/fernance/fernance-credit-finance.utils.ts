@@ -13,7 +13,6 @@ import {
   moneyStr,
   normalizeRate,
   periodicRate,
-  plural,
   rateStr,
   solveLoan,
   sumDec,
@@ -497,7 +496,7 @@ export function pastRowsNotice(
     count: past.length,
     message: warning(
       'DERIVED_VALUE',
-      `${plural(past.length, 'La cuota anterior a hoy se toma', `Las ${past.length} cuotas anteriores a hoy se toman`)} como ya ${plural(past.length, 'pagada', 'pagadas')} según la tabla (hasta el ${longDateEs(last.date)}): no se anotan como pagos ni cambian el saldo de tus cuentas. Si debes alguna, mejor escribe el saldo de hoy y la fecha de la próxima cuota.`,
+      `${past.length === 1 ? 'La cuota anterior a hoy se toma como ya pagada' : `Las ${past.length} cuotas anteriores a hoy se toman como ya pagadas`} según la tabla (hasta el ${longDateEs(last.date)}): no se anotan como pagos ni cambian el saldo de tus cuentas. Si debes alguna, mejor escribe el saldo de hoy y la fecha de la próxima cuota.`,
       'firstDueDate',
     ),
   };

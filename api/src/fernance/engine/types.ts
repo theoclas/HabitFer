@@ -61,10 +61,29 @@ export interface ManualRowSpec {
 export interface AccruedSpec {
   /** Intereses corrientes ya causados a la fecha de inicio (crédito en curso). */
   interest?: DecLike | null;
+  /**
+   * Desde qué día corrían esos intereses, si se sabe (el último vencimiento o el último abono). Con él, la primera cuota
+   * cobra lo causado más lo que falta del mismo periodo, y no un periodo nuevo desde la fecha del saldo: si lo causado
+   * es lo que dice el motor, la cuota sale igual que si el saldo nunca se hubiera vuelto a anotar.
+   */
+  since?: DateKey | null;
   /** Intereses de mora. */
   late?: DecLike | null;
   /** Otros cargos causados. */
   other?: DecLike | null;
+}
+
+/**
+ * Una cuota de antes que seguía sin pagar (o a medias) el día en que se anotó el saldo, con lo que le falta de cada
+ * concepto. Va primero en la tabla: su capital hace parte del saldo y no se reparte entre las cuotas que vienen.
+ */
+export interface ArrearsSpec {
+  dueDate: DateKey;
+  principal: DecLike;
+  interest?: DecLike | null;
+  insurance?: DecLike | null;
+  fees?: DecLike | null;
+  late?: DecLike | null;
 }
 
 /** Todo lo que el motor necesita para armar la tabla de un crédito. */
@@ -79,10 +98,24 @@ export interface LoanSpec {
   /** Desde cuándo corren los intereses: el desembolso o la fecha del saldo. Sin ella, un periodo antes de la primera cuota. */
   startDate?: DateKey | null;
   firstDueDate: DateKey;
+  /**
+   * Día del mes en que vencen las cuotas, si la primera cae en un mes más corto: con 31, la de febrero es el 28 y la de
+   * marzo el 31. Sin él, el día de la primera cuota.
+   */
+  dueDay?: number | null;
   /** Número de cuotas. Francés: si no viene, se paga hasta terminar con `installment`. */
   periods?: number | null;
   /** La cuota que conoces, con los cargos que vienen «incluidos». Francés: si no viene, sale de la fórmula. */
   installment?: DecLike | null;
+  /** Alemán: lo que baja el capital en cada cuota, si ya se conoce. Sin él, el capital dividido por las cuotas. */
+  principalPart?: DecLike | null;
+  /**
+   * La primera cuota, si es distinta a las demás: la cuota cambió a mitad del periodo o el banco cobra otra solo esa
+   * vez. En el alemán, lo que baja el capital en la primera cuota.
+   */
+  firstInstallment?: DecLike | null;
+  /** Cuotas de antes que siguen sin pagar: van primero en la tabla y ninguna vence después de `startDate`. */
+  arrears?: ArrearsSpec[] | null;
   /** Para los cargos que son % del capital original. Por defecto, `principal`. */
   originalPrincipal?: DecLike | null;
   charges?: ChargeSpec[];
@@ -136,6 +169,8 @@ export interface ScheduleSummary {
   endDate: DateKey | null;
   /** Cuota «nivel» del francés (financiera + cargos incluidos), o null si no aplica. */
   levelInstallment: string | null;
+  /** Alemán: lo que baja el capital en cada cuota, o null si no aplica. */
+  principalPart: string | null;
   /** Cuota típica: la segunda (la primera puede traer días de más o lo ya causado). */
   typicalPayment: string;
   firstPayment: string;

@@ -778,7 +778,7 @@ export class FernanceCreditFinanceService {
     );
     if (overdue.length && !dto.overdueAction)
       throw new BadRequestException(
-        `${plural(overdue.length, 'Hay 1 cuota vencida', `Hay ${overdue.length} cuotas vencidas`)} sin marcar: di si ya las pagaste o si el saldo de hoy ya las incluye.`,
+        `Hay ${plural(overdue.length, 'cuota vencida', 'cuotas vencidas')} sin marcar: di si ya las pagaste o si el saldo de hoy ya las incluye.`,
       );
     const now = new Date();
     try {
@@ -1406,7 +1406,7 @@ export class FernanceCreditFinanceService {
       messages.push(
         info(
           'DERIVED_VALUE',
-          `Tienes ${plural(overdue, '1 cuota vencida', `${overdue} cuotas vencidas`)} sin marcar: la simulación supone que ya están al día.`,
+          `Tienes ${plural(overdue, 'cuota vencida', 'cuotas vencidas')} sin marcar: la simulación supone que ya están al día.`,
         ),
       );
     return { ...comparison, assumptions, messages };

@@ -58,6 +58,11 @@ export interface LoanHistory {
   loan: LoanSpec;
   /** Desde qué día rigen las condiciones. */
   startsOn: DateKey;
+  /**
+   * Desde qué día se puede comparar, si es antes de que rijan: pasa cuando se anotaron con la cuota del periodo ya
+   * pagada y empiezan en la fecha de esa cuota.
+   */
+  knownFrom?: DateKey | null;
   /** Los pagos activos hechos con estas condiciones, en el orden en que entran a la tabla. */
   payments: RecordedPayment[];
   /** Cuotas que se tienen por pagadas sin un pago registrado: su fecha y el día en que se pagaron. */

@@ -1,4 +1,4 @@
-import { dueDateAt, isDateKey, type DateKey } from './dates';
+import { isDateKey, type DateKey } from './dates';
 import {
   cents,
   dec,
@@ -9,7 +9,7 @@ import {
   type DecLike,
 } from './decimal';
 import { EngineError, type EngineMessage } from './errors';
-import { MAX_MONEY, buildSchedule } from './schedule';
+import { MAX_MONEY, buildSchedule, gridDateOf, gridOf } from './schedule';
 import type { LoanSpec, ScheduleResult, ScheduleRow } from './types';
 
 /** La última fila de abono de ese día (la del abono nuevo, que va después de los que ya había ese día). */
@@ -49,8 +49,10 @@ export function withContractPeriods(loan: LoanSpec): LoanSpec {
     return loan;
   const plain: LoanSpec = { ...loan, extraPayments: [] };
   const base = buildSchedule(plain);
-  const n = base.rows.filter((r) => r.kind === 'INSTALLMENT').length;
-  if (!n) return loan;
+  const n =
+    base.rows.filter((r) => r.kind === 'INSTALLMENT').length -
+    (loan.arrears?.length ?? 0);
+  if (n < 1) return loan;
   let fixed: ScheduleResult;
   try {
     fixed = buildSchedule({ ...plain, periods: n });
@@ -260,8 +262,7 @@ export function compareExtraPayment(
   const onDueDate = before.rows.some(
     (r) => r.kind === 'INSTALLMENT' && r.date === date,
   );
-  const loanStart =
-    spec.startDate ?? dueDateAt(spec.firstDueDate, -1, spec.periodMonths ?? 1);
+  const loanStart = spec.startDate ?? gridDateOf(gridOf(spec), -1);
   const nextIndex = onDueDate || date === loanStart ? 0 : 1;
   const mBefore = metrics(before, date, nextIndex);
   const scenario = (

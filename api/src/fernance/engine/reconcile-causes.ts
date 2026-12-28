@@ -9,8 +9,6 @@ import {
   addDaysKey,
   days30E360,
   daysBetween,
-  dueDateAt,
-  gridPosition,
   longDateEs,
   type DateKey,
 } from './dates';
@@ -36,8 +34,11 @@ import {
 } from './loan-state';
 import { planPayment, type OpenInstallment } from './payment-plan';
 import {
-  accrualFactor,
   buildSchedule,
+  gridDateOf,
+  gridOf,
+  gridPositionOf,
+  interestOver,
   MAX_MONEY,
   prepareLoan,
   type PreparedLoan,
@@ -67,6 +68,7 @@ export type ReconcileCauseCode =
   | 'TOTAL_IS_PRINCIPAL'
   | 'OTHER_CONCEPT'
   | 'PAYMENT_MISSING'
+  | 'REST_NOT_OWED'
   | 'PAYMENT_NOT_IN_BANK'
   | 'PAYMENT_REPEATED'
   | 'APPLIED_WHEN_PAID'
@@ -193,7 +195,8 @@ const owedTotal = (i: OpenInstallment): Dec =>
   sumDec(ALLOCATION_BUCKETS.map((k) => owed(i, k)));
 
 /** La misma cuota, aunque el banco corra la fecha por un fin de semana o un festivo. */
-const sameDue = (a: DateKey, b: DateKey) => Math.abs(daysBetween(a, b)) <= 3;
+export const sameDue = (a: DateKey, b: DateKey) =>
+  Math.abs(daysBetween(a, b)) <= 3;
 
 /** Prueba una hipótesis: si el motor no puede con esos datos, esa causa no aplica. Otro error sí se muestra. */
 function attempt<T>(fn: () => T): T | null {
@@ -251,16 +254,14 @@ export function accrualDetail(state: LoanState): AccrualDetail | null {
   const prep = prepareLoan(calcLoanOf(state.loan));
   const to = plan.extra.date;
   let from = prep.start;
-  const periods = Math.floor(
-    gridPosition(to, prep.firstDue, prep.periodMonths).toNumber(),
-  );
+  const periods = Math.floor(gridPositionOf(prep, to).toNumber());
   if (periods >= 0) {
-    const lastDue = dueDateAt(prep.firstDue, periods, prep.periodMonths);
+    const lastDue = gridDateOf(prep, periods);
     if (lastDue > from) from = lastDue;
   }
   for (const e of prep.extras) if (e.date <= to && e.date > from) from = e.date;
   const base = dec(plan.extra.principal);
-  const running = cents(base.times(accrualFactor(prep, from, to)));
+  const running = interestOver(prep, base, from, to);
   const carry = dec(plan.extra.interest).minus(running);
   if (carry.lt('-0.01')) return null;
   const fixed = sumDec(
@@ -283,17 +284,15 @@ export function interestWith(
   a: AccrualDetail,
   { base = a.base, to = a.to }: { base?: Dec; to?: DateKey } = {},
 ): Dec {
-  return a.fixed
-    .plus(a.carry)
-    .plus(cents(base.times(accrualFactor(a.prep, a.from, to))));
+  return a.fixed.plus(a.carry).plus(interestOver(a.prep, base, a.from, to));
 }
 
 /** Años entre dos fechas según la convención de días: con eso se despeja la tasa que cobró el banco. */
 function yearsBetween(prep: PreparedLoan, from: DateKey, to: DateKey): Dec {
   switch (prep.dayCount) {
     case 'MONTHLY_UNIFORM':
-      return gridPosition(to, prep.firstDue, prep.periodMonths)
-        .minus(gridPosition(from, prep.firstDue, prep.periodMonths))
+      return gridPositionOf(prep, to)
+        .minus(gridPositionOf(prep, from))
         .times(prep.periodMonths)
         .div(12);
     case 'ACT_365':
@@ -309,10 +308,10 @@ function yearsBetween(prep: PreparedLoan, from: DateKey, to: DateKey): Dec {
  * El crédito si el banco aplica cada pago el día en que se hace, no en la fecha de la cuota: primero los intereses
  * causados hasta ese día y lo demás a capital. Los seguros y cargos que cubrió cada pago quedan aparte.
  */
-function appliedWhenPaid(
+export function appliedWhenPaid(
   history: LoanHistory,
   state: LoanState,
-): { principal: Dec; interest: Dec } | null {
+): { principal: Dec; interest: Dec; since: DateKey } | null {
   const loan = calcLoanOf(history.loan);
   const prep = prepareLoan(loan);
   if (!prep.rate || state.date < prep.start) return null;
@@ -341,18 +340,24 @@ function appliedWhenPaid(
   // Si todo se pagó justo en la fecha de su cuota, las dos formas dan lo mismo.
   if (flows.every((f) => f.due === f.date)) return null;
   let beyond = 0;
-  while (dueDateAt(prep.firstDue, beyond, prep.periodMonths) <= state.date)
-    beyond++;
+  while (gridDateOf(prep, beyond) <= state.date) beyond++;
   const run = buildSchedule({
     ...loan,
     system: 'CUSTOM',
     periods: null,
     installment: null,
     charges: [],
-    accrued: { interest: loan.accrued?.interest ?? null },
+    arrears: null,
+    accrued: {
+      interest: sumDec([
+        cents(loan.accrued?.interest ?? 0),
+        ...(loan.arrears ?? []).map((a) => cents(a.interest ?? 0)),
+      ]),
+      since: loan.accrued?.since ?? null,
+    },
     customPayments: [
       {
-        dueDate: dueDateAt(prep.firstDue, beyond, prep.periodMonths),
+        dueDate: gridDateOf(prep, beyond),
         amount: '0',
       },
     ],
@@ -368,8 +373,13 @@ function appliedWhenPaid(
     ],
   });
   const row = lastExtraRowOn(run, state.date);
+  // Desde el último pago corren los intereses que todavía no se han pagado.
+  const since = flows.reduce(
+    (last, f) => (f.amount.gt(0) && f.date > last ? f.date : last),
+    prep.start,
+  );
   return row
-    ? { principal: dec(row.principal), interest: dec(row.interest) }
+    ? { principal: dec(row.principal), interest: dec(row.interest), since }
     : null;
 }
 
@@ -495,7 +505,7 @@ class CauseFinder {
     this.add({
       code: 'PAID_OFF_HERE',
       title: 'En FerFinance ya está pagado',
-      text: `En FerFinance este crédito quedó en cero${payoff ? ` con tu pago del ${longDateEs(payoff.date)}` : ''} y el banco todavía cobra ${fmtMoney(owes)}. Suele ser el seguro o los intereses de los últimos días que no entraron al cancelar: pregúntale al banco qué es.`,
+      text: `En FerFinance este crédito quedó en cero${payoff ? ` con tu pago del ${longDateEs(payoff.date)}` : ''} y el banco todavía cobra ${fmtMoney(owes)}. Suele ser el seguro o los intereses de los últimos días que no entraron al cancelar: pregúntale al banco qué es. Si ya lo pagaste, reversa ese pago y regístralo otra vez con el valor completo.`,
       certainty: 'CHECK',
       harmless: false,
       concepts,
@@ -749,6 +759,9 @@ class CauseFinder {
       ]);
       if (!r || !fits(r.parts, this.roundingLimit('PRINCIPAL'))) continue;
       const last = covered[covered.length - 1];
+      const bank = this.input.nextDueDate;
+      if (n === 1 && last.partial && !(bank && sameDue(bank, last.dueDate)))
+        return { ...r, cause: this.restNotOwed(last, amount, r.parts) };
       return {
         ...r,
         cause: {
@@ -767,6 +780,30 @@ class CauseFinder {
     return this.paymentMissingEarly(fits);
   }
 
+  /** Una cuota pagada en parte que para el banco está completa: su valor era menor. */
+  private restNotOwed(
+    o: OpenInstallment,
+    left: Dec,
+    parts: BucketAmounts,
+  ): Omit<ReconcileCause, 'concepts' | 'amount'> {
+    const { loan } = this.input.history;
+    const noted =
+      o.dueDate === loan.firstDueDate &&
+      close(left, cents(loan.accrued?.other ?? 0));
+    return {
+      code: 'REST_NOT_OWED',
+      title: `El banco ya da por pagada la cuota del ${longDateEs(o.dueDate)}`,
+      text: `En FerFinance le faltan ${fmtMoney(left)}. Sin ese resto, ${this.gives(parts)}. ${
+        noted
+          ? 'Es lo que anotaste en «Otros cargos pendientes»: si era el seguro que ya viene en la cuota, quedó sumado dos veces. '
+          : ''
+      }Si después pagaste ese resto, regístralo; si no, la corrección da la cuota por pagada, como el banco.`,
+      certainty: 'EXACT',
+      harmless: false,
+      action: 'CORRECT',
+    };
+  }
+
   /** Una cuota pagada antes de vencer, que el banco ya aplicó: se busca el día en que cuadra. */
   private paymentMissingEarly(fits: Fits): Hypothesis | null {
     const next = this.state.open[0];
@@ -775,12 +812,10 @@ class CauseFinder {
     if (next.dueDate <= this.input.date || next.partial) return null;
     const toLoan = owed(next, 'INTEREST').plus(owed(next, 'PRINCIPAL'));
     for (let day = a.from; day <= a.to; day = addDaysKey(day, 1)) {
-      const due = a.carry.plus(
-        cents(a.base.times(accrualFactor(a.prep, a.from, day))),
-      );
+      const due = a.carry.plus(interestOver(a.prep, a.base, a.from, day));
       const principal = a.base.minus(toLoan.minus(due));
       if (principal.lte(0)) return null;
-      const interest = cents(principal.times(accrualFactor(a.prep, day, a.to)));
+      const interest = interestOver(a.prep, principal, day, a.to);
       const parts: BucketAmounts = {
         ...this.parts,
         PRINCIPAL: principal,
@@ -1095,12 +1130,10 @@ class CauseFinder {
   ): { extraDay: number } | null {
     const real = daysBetween(a.from, a.to);
     const thirty = days30E360(a.from, a.to);
-    const periods = Math.floor(
-      gridPosition(a.from, a.prep.firstDue, a.prep.periodMonths).toNumber(),
-    );
+    const periods = Math.floor(gridPositionOf(a.prep, a.from).toNumber());
     const length = daysBetween(
-      dueDateAt(a.prep.firstDue, periods, a.prep.periodMonths),
-      dueDateAt(a.prep.firstDue, periods + 1, a.prep.periodMonths),
+      gridDateOf(a.prep, periods),
+      gridDateOf(a.prep, periods + 1),
     );
     const em = a.prep.rate!.em;
     const base = a.fixed.plus(a.carry);
@@ -1183,11 +1216,9 @@ class CauseFinder {
     const next = this.state.open.find((o) => o.dueDate > this.input.date);
     const coming = next ? owed(next, kind) : ZERO;
     if (gap.gt(0) && next && coming.gt(0)) {
-      const { firstDueDate, periodMonths = 1 } = this.state.loan;
-      const periods = Math.ceil(
-        gridPosition(next.dueDate, firstDueDate, periodMonths).toNumber(),
-      );
-      const start = dueDateAt(firstDueDate, periods - 1, periodMonths);
+      const grid = gridOf(this.state.loan);
+      const periods = Math.ceil(gridPositionOf(grid, next.dueDate).toNumber());
+      const start = gridDateOf(grid, periods - 1);
       const real = new D(daysBetween(start, this.input.date));
       const values: [Dec, string][] = [
         [coming, 'completo'],
@@ -1380,6 +1411,25 @@ class CauseFinder {
       });
       return;
     }
+    // Una primera cuota más alta que las demás porque trae cargos que las otras no: el banco cobra la de siempre.
+    const after = open.find((o) => o.dueDate > next.dueDate);
+    const likeTheRest =
+      !!after && !next.partial && close(target, owedTotal(after));
+    const extra = after ? owed(next, 'FEES').minus(owed(after, 'FEES')) : ZERO;
+    const onlyThisOne = () =>
+      add({
+        code: 'NEXT_FIRST_DIFFERENT',
+        title: 'Solo cambia la próxima cuota',
+        text: `Las cuotas siguientes sí dan ${fmtMoney(target)}. La del ${longDateEs(next.dueDate)} da ${fmtMoney(mine)}${
+          extra.gt(RECONCILE_TOLERANCE)
+            ? ` porque suma ${fmtMoney(extra)} de cargos que las demás no tienen. Si ese valor es el seguro que ya viene en la cuota, la corrección lo pone donde va`
+            : ' por los días o los intereses que ya venían causados'
+        }.`,
+        certainty: 'EXACT',
+        harmless: false,
+        action: 'CORRECT',
+      });
+    if (likeTheRest && extra.gt(RECONCILE_TOLERANCE)) return onlyThisOne();
     const insurance = owed(next, 'INSURANCE');
     const fees = owed(next, 'FEES');
     const without = [insurance, fees, insurance.plus(fees)].find(
@@ -1406,23 +1456,7 @@ class CauseFinder {
         return;
       }
     }
-    const after = open.find((o) => o.dueDate > next.dueDate);
-    if (after && !next.partial && close(target, owedTotal(after))) {
-      const extra = owed(next, 'FEES').minus(owed(after, 'FEES'));
-      add({
-        code: 'NEXT_FIRST_DIFFERENT',
-        title: 'Solo cambia la próxima cuota',
-        text: `Las cuotas siguientes sí dan ${fmtMoney(target)}. La del ${longDateEs(next.dueDate)} da ${fmtMoney(mine)}${
-          extra.gt(0)
-            ? ` porque suma ${fmtMoney(extra)} de otros cargos pendientes. Si ese valor es el seguro que ya viene en la cuota, la corrección lo pone donde va`
-            : ' por los días o los intereses que ya venían causados'
-        }.`,
-        certainty: 'EXACT',
-        harmless: false,
-        action: 'CORRECT',
-      });
-      return;
-    }
+    if (likeTheRest) return onlyThisOne();
     add({
       code: 'NEXT_VALUE',
       title: 'La próxima cuota es distinta',
@@ -1463,7 +1497,9 @@ class CauseFinder {
       const concepts: ReconcileConcept[] = this.nextIsLater
         ? ['NEXT_PAYMENT', 'NEXT_DUE_DATE']
         : ['NEXT_DUE_DATE'];
-      const known = this.causes.find((c) => c.code === 'PAYMENT_MISSING');
+      const known = this.causes.find(
+        (c) => c.code === 'PAYMENT_MISSING' || c.code === 'REST_NOT_OWED',
+      );
       if (known) known.concepts.push(...concepts);
       else
         this.add({

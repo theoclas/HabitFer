@@ -41,7 +41,9 @@ export type EngineCode =
   | 'INSURANCE_IN_PROGRESS'
   | 'PAYMENT_BELOW_INSTALLMENT'
   | 'FIRST_ABOVE_INSTALLMENT'
-  | 'LATER_PAYMENTS';
+  | 'LATER_PAYMENTS'
+  | 'CANNOT_CORRECT'
+  | 'CORRECTION';
 
 export type EngineLevel = 'error' | 'warning' | 'info';
 

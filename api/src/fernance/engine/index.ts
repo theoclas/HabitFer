@@ -32,6 +32,7 @@ export * from './purchase';
 export * from './rates';
 export * from './reconcile';
 export * from './reconcile-causes';
+export * from './reconcile-correct';
 export * from './recurrence';
 export * from './scenario';
 export * from './schedule';

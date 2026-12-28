@@ -65,13 +65,29 @@ export interface PreparedLoan {
   periodMonths: number;
   dayCount: DayCount;
   firstDue: DateKey;
+  /** El día del mes de las cuotas, si el de la primera se acortó por el mes. */
+  dueDay: number | null;
   start: DateKey;
   startAssumed: boolean;
   periods: number | null;
   installment: Dec | null;
+  principalPart: Dec | null;
+  /** La primera cuota (o su abono a capital, en el alemán), si es distinta a las demás. */
+  firstInstallment: Dec | null;
+  /** Cuotas de antes que siguen sin pagar, de la más vieja a la más nueva. */
+  arrears: {
+    date: DateKey;
+    principal: Dec;
+    interest: Dec;
+    insurance: Dec;
+    fees: Dec;
+    late: Dec;
+  }[];
   original: Dec;
   charges: ChargeSpec[];
   accrued: { interest: Dec; late: Dec; other: Dec };
+  /** Desde qué día corrían los intereses ya causados (null = no se sabe). */
+  accruedSince: DateKey | null;
   custom: Map<DateKey, Dec>;
   customDefault: Dec;
   manualRows: ManualRowSpec[];
@@ -130,6 +146,23 @@ function optionalMoney(
   return money(value, field, label, { allowZero: true });
 }
 
+export type Grid = Pick<PreparedLoan, 'firstDue' | 'periodMonths' | 'dueDay'>;
+
+/** Las fechas de cuota de un crédito sin prepararlo todo. */
+export const gridOf = (loan: LoanSpec): Grid => ({
+  firstDue: loan.firstDueDate,
+  periodMonths: loan.periodMonths ?? 1,
+  dueDay: loan.dueDay ?? null,
+});
+
+/** La fecha de la cuota `index` de un crédito (0 = la primera). */
+export const gridDateOf = (prep: Grid, index: number): DateKey =>
+  dueDateAt(prep.firstDue, index, prep.periodMonths, prep.dueDay);
+
+/** En qué punto de las cuotas de un crédito cae una fecha: 0 = la primera, 1 = la segunda (ver `gridPosition`). */
+export const gridPositionOf = (prep: Grid, date: DateKey): Dec =>
+  gridPosition(date, prep.firstDue, prep.periodMonths, prep.dueDay);
+
 /** Valida y normaliza todo lo que entra. Lanza `EngineError` con un mensaje en español si algo no sirve. */
 export function prepareLoan(spec: LoanSpec): PreparedLoan {
   if (!(AMORTIZATION_SYSTEMS as readonly string[]).includes(spec.system))
@@ -159,7 +192,20 @@ export function prepareLoan(spec: LoanSpec): PreparedLoan {
       'firstDueDate',
     );
   const firstDue = spec.firstDueDate;
-  const assumedStart = dueDateAt(firstDue, -1, periodMonths);
+  const dueDay = spec.dueDay ?? null;
+  if (
+    dueDay !== null &&
+    (!Number.isInteger(dueDay) ||
+      dueDay < 1 ||
+      dueDay > 31 ||
+      dueDateAt(firstDue, 0, periodMonths, dueDay) !== firstDue)
+  )
+    throw new EngineError(
+      'INVALID_INPUT',
+      'El día en que vencen las cuotas no coincide con la fecha de la primera.',
+      'firstDueDate',
+    );
+  const assumedStart = dueDateAt(firstDue, -1, periodMonths, dueDay);
   let start = assumedStart;
   let startAssumed = true;
   if (spec.startDate) {
@@ -272,7 +318,7 @@ export function prepareLoan(spec: LoanSpec): PreparedLoan {
   if (custom.size) {
     const onGrid = new Set<DateKey>();
     for (let k = 0; k < MAX_PERIODS; k++) {
-      const due = dueDateAt(firstDue, k, periodMonths);
+      const due = dueDateAt(firstDue, k, periodMonths, dueDay);
       onGrid.add(due);
       if ([...custom.keys()].every((d) => d <= due)) break;
     }
@@ -294,6 +340,62 @@ export function prepareLoan(spec: LoanSpec): PreparedLoan {
       'Falta la fecha del saldo: el día en que viste el capital y los intereses causados.',
       'startDate',
     );
+
+  const since = spec.accrued?.since ?? null;
+  if (since && (!isDateKey(since) || since > start))
+    throw new EngineError(
+      'DATE_ORDER',
+      'Los intereses causados no pueden empezar después de la fecha del saldo.',
+      'startDate',
+    );
+
+  const arrears = (spec.arrears ?? [])
+    .map((a, k) => {
+      const at = (name: string) => `arrears.${k}.${name}`;
+      if (!isDateKey(a.dueDate))
+        throw new EngineError(
+          'INVALID_DATE',
+          'La fecha de una cuota sin pagar no es válida.',
+          at('dueDate'),
+        );
+      if (a.dueDate > start)
+        throw new EngineError(
+          'DATE_ORDER',
+          'Una cuota de antes que sigue sin pagar no puede vencer después de la fecha del saldo.',
+          at('dueDate'),
+        );
+      const of = (v: DecLike | null | undefined, name: string, label: string) =>
+        optionalMoney(v, at(name), label);
+      return {
+        date: a.dueDate,
+        principal: of(a.principal, 'principal', 'El capital sin pagar'),
+        interest: of(a.interest, 'interest', 'Los intereses sin pagar'),
+        insurance: of(a.insurance, 'insurance', 'El seguro sin pagar'),
+        fees: of(a.fees, 'fees', 'Los cargos sin pagar'),
+        late: of(a.late, 'late', 'La mora sin pagar'),
+      };
+    })
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  if (arrears.length) {
+    if (spec.system === 'MANUAL')
+      throw new EngineError(
+        'INVALID_INPUT',
+        'Un cronograma del banco ya trae todas sus cuotas.',
+        'arrears',
+      );
+    if (arrears.some((a, k) => k > 0 && a.date === arrears[k - 1].date))
+      throw new EngineError(
+        'INVALID_DATE',
+        'Hay dos cuotas sin pagar con la misma fecha.',
+        'arrears',
+      );
+    if (sumDec(arrears.map((a) => a.principal)).gt(principal))
+      throw new EngineError(
+        'INVALID_INPUT',
+        'Las cuotas sin pagar tienen más capital que el saldo.',
+        'arrears',
+      );
+  }
 
   const extras = (spec.extraPayments ?? [])
     .map((e, k) => {
@@ -333,10 +435,24 @@ export function prepareLoan(spec: LoanSpec): PreparedLoan {
     periodMonths,
     dayCount,
     firstDue,
+    dueDay,
     start,
     startAssumed,
     periods,
     installment,
+    principalPart:
+      spec.system === 'GERMAN' &&
+      spec.principalPart !== null &&
+      spec.principalPart !== undefined
+        ? money(spec.principalPart, 'principalPart', 'El abono fijo a capital')
+        : null,
+    firstInstallment:
+      spec.firstInstallment === null || spec.firstInstallment === undefined
+        ? null
+        : money(spec.firstInstallment, 'installment', 'La primera cuota', {
+            allowZero: true,
+          }),
+    arrears,
     original,
     charges: spec.charges ?? [],
     accrued: {
@@ -356,6 +472,7 @@ export function prepareLoan(spec: LoanSpec): PreparedLoan {
         'Los otros cargos causados',
       ),
     },
+    accruedSince: since && since < start ? since : null,
     custom,
     customDefault: spec.customDefault
       ? money(spec.customDefault, 'customDefault', 'El pago de cada periodo', {
@@ -372,10 +489,7 @@ export function prepareLoan(spec: LoanSpec): PreparedLoan {
 
 /** Factor de intereses entre dos fechas: (1+i)^fracción − 1, según la convención de días. */
 export function accrualFactor(
-  prep: Pick<
-    PreparedLoan,
-    'i' | 'rate' | 'dayCount' | 'firstDue' | 'periodMonths'
-  >,
+  prep: Pick<PreparedLoan, 'i' | 'rate' | 'dayCount'> & Grid,
   from: DateKey,
   to: DateKey,
   fullPeriod = false,
@@ -384,9 +498,7 @@ export function accrualFactor(
   switch (prep.dayCount) {
     case 'MONTHLY_UNIFORM': {
       if (fullPeriod) return prep.i;
-      const f = gridPosition(to, prep.firstDue, prep.periodMonths).minus(
-        gridPosition(from, prep.firstDue, prep.periodMonths),
-      );
+      const f = gridPositionOf(prep, to).minus(gridPositionOf(prep, from));
       if (f.eq(ONE)) return prep.i;
       return ONE.plus(prep.i).pow(f).minus(ONE);
     }
@@ -403,6 +515,37 @@ export function accrualFactor(
         .pow(new D(days30E360(from, to)).div(360))
         .minus(ONE);
   }
+}
+
+/**
+ * Los intereses de un capital entre dos fechas, en centavos. Si el saldo se anotó a mitad de un periodo y se sabe desde
+ * cuándo corrían los intereses, lo que va desde la fecha del saldo es lo que falta de ese mismo periodo.
+ */
+export function interestOver(
+  prep: Pick<PreparedLoan, 'i' | 'rate' | 'dayCount'> &
+    Grid &
+    Partial<Pick<PreparedLoan, 'start' | 'accruedSince'>>,
+  base: Dec,
+  from: DateKey,
+  to: DateKey,
+  fullPeriod = false,
+): Dec {
+  if (from >= to) return ZERO;
+  const over = (a: DateKey, b: DateKey, full = false) =>
+    cents(base.times(accrualFactor(prep, a, b, full)));
+  if (prep.accruedSince && from === prep.start)
+    return over(prep.accruedSince, to).minus(over(prep.accruedSince, from));
+  return over(from, to, fullPeriod);
+}
+
+/** Las filas de la tabla con lo que hace falta para su resumen. */
+interface Built {
+  rows: Row[];
+  /** La cuota fija que quedó rigiendo (francés). */
+  level: Dec | null;
+  /** El abono fijo a capital que quedó rigiendo (alemán). */
+  part: Dec | null;
+  remaining: Dec;
 }
 
 interface Row {
@@ -444,7 +587,7 @@ export function buildFromPrepared(prep: PreparedLoan): ScheduleResult {
     prep.system === 'MANUAL'
       ? buildManual(prep, msgs, assumptions)
       : buildRegular(prep, msgs, assumptions);
-  return finish(prep, rows.rows, rows.level, rows.remaining, msgs, assumptions);
+  return finish(prep, rows, msgs, assumptions);
 }
 
 function commonAssumptions(prep: PreparedLoan, assumptions: string[]) {
@@ -481,7 +624,7 @@ function buildRegular(
   prep: PreparedLoan,
   msgs: Messages,
   assumptions: string[],
-): { rows: Row[]; level: Dec | null; remaining: Dec } {
+): Built {
   commonAssumptions(prep, assumptions);
   const charges = new ChargeSchedule(
     prep.charges,
@@ -494,6 +637,31 @@ function buildRegular(
   const i = sys === 'ZERO_INTEREST' ? ZERO : prep.i;
   const calc = { ...prep, i };
 
+  const rows: Row[] = [];
+  let seq = 0;
+  // Las cuotas de antes que siguen sin pagar van primero. Los intereses de las demás corren sobre lo que queda después
+  // de ellas, como en el contrato: la mora de lo vencido va aparte.
+  let B = prep.principal;
+  for (const a of prep.arrears) {
+    const opening = B;
+    B = B.minus(a.principal);
+    rows.push({
+      kind: 'INSTALLMENT',
+      seq: ++seq,
+      date: a.date,
+      opening,
+      interest: a.interest,
+      principal: a.principal,
+      insurance: a.insurance,
+      fees: a.fees,
+      late: a.late,
+      payment: sumDec([a.principal, a.interest, a.insurance, a.fees, a.late]),
+      closing: B,
+      unpaidInterest: ZERO,
+      charges: [],
+    });
+  }
+
   let level: Dec | null = null;
   let userLevel = false;
   if (french) {
@@ -501,7 +669,7 @@ function buildRegular(
       level = prep.installment;
       userLevel = true;
     } else {
-      level = cents(annuityPayment(prep.principal, i, prep.periods!));
+      level = B.gt(0) ? cents(annuityPayment(B, i, prep.periods!)) : ZERO;
       if (i.gt(0))
         assumptions.push(
           'La cuota financiera sale de la fórmula del sistema francés (cuota fija).',
@@ -516,11 +684,13 @@ function buildRegular(
       );
   }
   let germanPart =
-    sys === 'GERMAN' ? cents(prep.principal.div(prep.periods!)) : ZERO;
+    sys === 'GERMAN'
+      ? (prep.principalPart ?? cents(B.div(prep.periods!)))
+      : ZERO;
+  /** Lo que rige solo en la primera cuota (la cuota o el abono a capital), si es distinto. */
+  let onlyFirst = prep.firstInstallment;
   const contractN = prep.periods;
 
-  const rows: Row[] = [];
-  let B = prep.principal;
   let carryInterest = prep.accrued.interest;
   let carryLate = prep.accrued.late;
   let carryOther = prep.accrued.other;
@@ -588,8 +758,12 @@ function buildRegular(
     };
   };
 
-  let done = false;
-  let seq = 0;
+  // Si lo único que se debe son cuotas de antes, no hay más tabla.
+  let done =
+    B.isZero() &&
+    [carryInterest, carryLate, carryOther, carryIns, carryChargeFees].every(
+      (v) => v.isZero(),
+    );
   for (let k = 1; !done; k++) {
     if (k > MAX_PERIODS) {
       msgs.add(
@@ -601,17 +775,17 @@ function buildRegular(
       );
       break;
     }
-    const due = dueDateAt(prep.firstDue, k - 1, prep.periodMonths);
-    const periodStart =
-      k === 1 ? prep.start : dueDateAt(prep.firstDue, k - 2, prep.periodMonths);
+    const due = gridDateOf(prep, k - 1);
+    const periodStart = k === 1 ? prep.start : gridDateOf(prep, k - 2);
     let lastDate = periodStart;
     let recalcNow = false;
 
     // Abonos dentro de este periodo (antes de la fecha de la cuota).
     while (extraIdx < prep.extras.length && prep.extras[extraIdx].date < due) {
       const e = prep.extras[extraIdx++];
-      const acc = cents(B.times(accrualFactor(calc, lastDate, e.date)));
-      carryInterest = carryInterest.plus(acc);
+      carryInterest = carryInterest.plus(
+        interestOver(calc, B, lastDate, e.date),
+      );
       lastDate = e.date;
       const before = B;
       const settle = e.settlesCharges && k === 1;
@@ -661,12 +835,15 @@ function buildRegular(
       }
     }
     if (done) break;
-    if (recalcNow && contractN !== null) recalc(contractN - k + 1);
+    if (recalcNow && contractN !== null) {
+      recalc(contractN - k + 1);
+      onlyFirst = null;
+    }
     const opening = B;
 
     const full = lastDate === periodStart && (k > 1 || prep.startAssumed);
     const interest = carryInterest.plus(
-      cents(B.times(accrualFactor(calc, lastDate, due, full))),
+      interestOver(calc, B, lastDate, due, full),
     );
     carryInterest = ZERO;
     const { lines, warnings } = charges.linesFor(k, due, B, k === 1);
@@ -696,12 +873,12 @@ function buildRegular(
 
     if (french) {
       const covered = interest.plus(userLevel ? included : ZERO);
-      const available = level!.minus(covered);
+      const rules = (k === 1 && onlyFirst) || level!;
+      const available = rules.minus(covered);
       const firstSpecial =
         k === 1 &&
         (prep.accrued.interest.gt(0) ||
-          (!prep.startAssumed &&
-            gridPosition(prep.start, prep.firstDue, prep.periodMonths).lt(-1)));
+          (!prep.startAssumed && gridPositionOf(prep, prep.start).lt(-1)));
       if (available.gt(0)) principal = available;
       else if (firstSpecial)
         msgs.add(
@@ -727,7 +904,7 @@ function buildRegular(
       }
       if (isLast || principal.gte(B)) principal = B;
     } else if (sys === 'GERMAN') {
-      principal = isLast ? B : minDec(germanPart, B);
+      principal = isLast ? B : minDec((k === 1 && onlyFirst) || germanPart, B);
     } else if (sys === 'AMERICAN') {
       principal = isLast ? B : ZERO;
     } else {
@@ -802,7 +979,7 @@ function buildRegular(
       french &&
       userLevel &&
       level &&
-      seq === 1 &&
+      k === 1 &&
       other.gt(0) &&
       payment.gt(level)
     )
@@ -863,14 +1040,19 @@ function buildRegular(
         'customPayments',
       ),
     );
-  return { rows, level: french ? level : null, remaining };
+  return {
+    rows,
+    level: french ? level : null,
+    part: sys === 'GERMAN' ? germanPart : null,
+    remaining,
+  };
 }
 
 function buildManual(
   prep: PreparedLoan,
   msgs: Messages,
   assumptions: string[],
-): { rows: Row[]; level: null; remaining: Dec } {
+): Built {
   const input = [...prep.manualRows].map((r, k) => {
     if (!isDateKey(r.dueDate))
       throw new EngineError(
@@ -935,15 +1117,13 @@ function buildManual(
       );
 
   const allSplit = input.every((r) => r.principal !== null);
-  let calc: Pick<
-    PreparedLoan,
-    'i' | 'rate' | 'dayCount' | 'firstDue' | 'periodMonths'
-  > = {
+  let calc: Pick<PreparedLoan, 'i' | 'rate' | 'dayCount'> & Grid = {
     i: prep.i,
     rate: prep.rate,
     dayCount: prep.dayCount,
     firstDue: input[0].date,
     periodMonths: prep.periodMonths,
+    dueDay: null,
   };
   if (!allSplit && !prep.rate) {
     const flows = [
@@ -1063,14 +1243,12 @@ function buildManual(
         'manualRows',
       ),
     );
-  return { rows, level: null, remaining };
+  return { rows, level: null, part: null, remaining };
 }
 
 function finish(
   prep: PreparedLoan,
-  rows: Row[],
-  level: Dec | null,
-  remaining: Dec,
+  { rows, level, part, remaining }: Built,
   msgs: Messages,
   assumptions: string[],
 ): ScheduleResult {
@@ -1106,6 +1284,8 @@ function finish(
     };
   });
   const inst = rows.filter((r) => r.kind === 'INSTALLMENT');
+  // La cuota de siempre no sale de las que venían sin pagar.
+  const regular = inst.slice(prep.arrears.length);
   const extras = rows.filter((r) => r.kind === 'EXTRA');
   const sum = (sel: (r: Row) => Dec, list = rows) => sumDec(list.map(sel));
   const totalInterest = sum((r) => r.interest);
@@ -1130,7 +1310,10 @@ function finish(
       firstDueDate: inst[0]?.date ?? null,
       endDate: rows.length ? rows[rows.length - 1].date : null,
       levelInstallment: level ? moneyStr(level) : null,
-      typicalPayment: moneyStr((inst[1] ?? inst[0])?.payment ?? ZERO),
+      principalPart: part ? moneyStr(part) : null,
+      typicalPayment: moneyStr(
+        (regular[1] ?? regular[0] ?? inst[0])?.payment ?? ZERO,
+      ),
       firstPayment: moneyStr(inst[0]?.payment ?? ZERO),
       lastPayment: moneyStr(inst[inst.length - 1]?.payment ?? ZERO),
       maxPayment: moneyStr(maxPayment),

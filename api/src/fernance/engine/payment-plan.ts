@@ -24,7 +24,7 @@ import {
   manualAsCustom,
   supportsReduceInstallment,
 } from './extra-payment';
-import { fmtMoney, plural } from './format';
+import { fmtMoney } from './format';
 import { buildSchedule, MAX_MONEY } from './schedule';
 import type {
   ExtraMode,
@@ -373,7 +373,7 @@ export function planPayment(input: PaymentInput): PaymentPlan {
     messages.push(
       info(
         'OVERDUE_FIRST',
-        `Primero se ${plural(overdueCovered, 'paga la cuota vencida', `pagan las ${overdueCovered} cuotas vencidas`)}: el banco cobra primero lo que ya se debe.`,
+        `Primero se ${overdueCovered === 1 ? 'paga la cuota vencida' : `pagan las ${overdueCovered} cuotas vencidas`}: el banco cobra primero lo que ya se debe.`,
       ),
     );
   const unfinished = installments.find((e) => !e.completes);

@@ -842,7 +842,43 @@ describe('conciliar: la próxima cuota y su fecha', () => {
       first,
     );
     expect(line(r, 'NEXT_PAYMENT').ours).toBe('709000.00');
+    expect(codes(r)).toEqual(['NEXT_FIRST_DIFFERENT']);
+    const c = cause(r, 'NEXT_FIRST_DIFFERENT');
+    expect(c.text).toContain('suma $ 9.000 de cargos');
+    // No es una diferencia de forma: la cuota de FerFinance quedó más alta y la corrección la arregla.
+    expect(c.harmless).toBe(false);
+    expect(c.action).toBe('CORRECT');
+    everythingExplained(r);
+  });
+
+  it('el banco muestra la cuota sin los seguros que cobra todos los meses', () => {
+    const loan: LoanSpec = {
+      ...LOAN,
+      charges: [
+        {
+          name: 'Seguro de vida',
+          type: 'LIFE_INSURANCE',
+          calc: 'FIXED',
+          value: 9_000,
+          frequency: 'EVERY_PERIOD',
+          included: false,
+        },
+      ],
+    };
+    const first = history([], loan);
+    const mine = dec(
+      buildSchedule(loan).rows.find((x) => x.kind === 'INSTALLMENT')!.payment,
+    );
+    const r = compare(
+      {
+        date: '2026-10-20',
+        principal: 12_000_000,
+        nextPayment: mine.minus(9_000),
+      },
+      first,
+    );
     expect(codes(r)).toEqual(['NEXT_WITHOUT_CHARGES']);
+    expect(cause(r, 'NEXT_WITHOUT_CHARGES').action).toBe('NONE');
     everythingExplained(r);
   });
 
