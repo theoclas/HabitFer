@@ -1023,7 +1023,7 @@ function checkOf(
   };
 }
 
-/** Por qué no se puede corregir con este extracto (o no hace falta). */
+/** Lanza `CANNOT_CORRECT` si no se puede corregir con este extracto (o si no hace falta). */
 function assertCorrectable(
   s: ReadStatement,
   history: LoanHistory,
@@ -1077,9 +1077,10 @@ function assertCorrectable(
       'Para corregir hace falta el capital que dice el extracto.',
       'principal',
     );
+  // Solo si lo que falta es del total. Un concepto sin explicación no estorba: el valor del banco ya está escrito.
   if (
     result.causes.some(
-      (c) => c.code === 'UNKNOWN' && c.concepts.includes('TOTAL'),
+      (c) => c.code === 'UNKNOWN' && c.concepts.every((k) => k === 'TOTAL'),
     )
   )
     throw cannot(
@@ -1096,10 +1097,13 @@ function assertCorrectable(
  * Las condiciones corregidas con un extracto, sin revisar si hacía falta. Solo para el motor y sus pruebas: la
  * aplicación usa `planCorrection`.
  */
-export function correctLoan(input: CorrectionInput): CorrectionPlan {
+export function correctLoan(
+  input: CorrectionInput,
+  compared?: ReconcileResult,
+): CorrectionPlan {
   const s = readStatement(input.statement);
   const state = input.state ?? stateAt(input.history, s.date);
-  const result = reconcile({ ...input, state });
+  const result = compared ?? reconcile({ ...input, state });
   try {
     const corrector = new Corrector(
       s,
@@ -1138,11 +1142,34 @@ export function correctLoan(input: CorrectionInput): CorrectionPlan {
 
 /**
  * El antes y el después de corregir un crédito con el extracto. Lanza `CANNOT_CORRECT`, con lo que hay que hacer, si no
- * hace falta o si falta un dato.
+ * hace falta o si falta un dato. `compared`: la comparación de ese mismo extracto, si ya se hizo.
  */
-export function planCorrection(input: CorrectionInput): CorrectionPlan {
+export function planCorrection(
+  input: CorrectionInput,
+  compared?: ReconcileResult,
+): CorrectionPlan {
   const s = readStatement(input.statement);
   const state = input.state ?? stateAt(input.history, s.date);
-  assertCorrectable(s, input.history, state, reconcile({ ...input, state }));
-  return correctLoan({ ...input, state });
+  const result = compared ?? reconcile({ ...input, state });
+  assertCorrectable(s, input.history, state, result);
+  return correctLoan({ ...input, state }, result);
+}
+
+/**
+ * Por qué no se puede corregir con este extracto, sin armar la corrección. null = se puede pedir (al armarla todavía
+ * puede faltar un dato).
+ */
+export function whyNotCorrect(
+  input: CorrectionInput,
+  compared: ReconcileResult,
+): EngineError | null {
+  const s = readStatement(input.statement);
+  const state = input.state ?? stateAt(input.history, s.date);
+  try {
+    assertCorrectable(s, input.history, state, compared);
+    return null;
+  } catch (e) {
+    if (e instanceof EngineError) return e;
+    throw e;
+  }
 }

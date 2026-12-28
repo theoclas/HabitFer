@@ -686,6 +686,7 @@ describe('«Tu camino» y los créditos en otra moneda', () => {
       overdueTotal: 0,
       nextDue: null,
       installments: [],
+      carriedInstallments: [],
       ...over,
     }) as unknown as OverviewCredit;
 

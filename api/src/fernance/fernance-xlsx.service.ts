@@ -165,7 +165,14 @@ export class FernanceXlsxService {
     add('Cuenta', c.account.name);
     if (sched && c.terms) {
       const s = sched.stats;
-      add('Capital original', money(c.originalPrincipal ?? c.terms.principal));
+      add(
+        'Capital original',
+        money(
+          c.originalPrincipal ??
+            c.terms.referencePrincipal ??
+            c.terms.principal,
+        ),
+      );
       add('Capital pendiente', money(s.principalOutstanding));
       add('Sistema', SYSTEM[c.terms.system] ?? c.terms.system);
       add(
@@ -386,7 +393,10 @@ export class FernanceXlsxService {
         c.kind ? (KIND[c.kind] ?? c.kind) : null,
         STATUS[c.status] ?? c.status,
         c.currency,
-        c.originalPrincipal ?? c.terms?.principal ?? c.totalAmount,
+        c.originalPrincipal ??
+          c.terms?.referencePrincipal ??
+          c.terms?.principal ??
+          c.totalAmount,
         c.principalOutstanding ?? c.pendingTotal,
         c.pendingTotal,
         ea === null ? null : Number(ea),

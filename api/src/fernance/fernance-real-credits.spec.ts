@@ -1,12 +1,22 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { CreditPaymentStatus, InstallmentStatus, Prisma } from '@prisma/client';
-import { dec } from './engine';
-import { FernanceCreditFinanceService } from './fernance-credit-finance.service';
+import { dec, planCorrection, reconcile } from './engine';
+import {
+  creditPosition,
+  FernanceCreditFinanceService,
+  paymentContext,
+} from './fernance-credit-finance.service';
 import { serializeCredit } from './fernance-credits.service';
 import { FernanceForecastService } from './fernance-forecast.service';
 import { FernanceFxService } from './fernance-fx.service';
 import { FernancePlansService } from './fernance-plans.service';
+import {
+  correctedTerms,
+  loanHistoryOf,
+  scheduleFromSaved,
+  storedStateOf,
+} from './fernance-reconcile.utils';
 
 /**
  * Los créditos de la persona, de verdad: una copia de solo lectura que vive en su carpeta privada, fuera de git (el
@@ -59,6 +69,18 @@ function revive(value: unknown): unknown {
   return value;
 }
 
+/** Las columnas de las correcciones con el banco: una copia de antes no las trae. */
+const NOT_CORRECTED = {
+  dueDay: null,
+  principalPart: null,
+  firstInstallment: null,
+  referencePrincipal: null,
+  accruedSince: null,
+  balanceDate: null,
+  arrears: null,
+  undoneAt: null,
+};
+
 const time = (v: unknown) => (v instanceof Date ? v.getTime() : 0);
 
 /** Cada crédito como lo trae Prisma con CREDIT_INCLUDE (y la cuenta con su moneda, como lo pide Planear). */
@@ -80,7 +102,8 @@ function creditRows(copy: Copy) {
         (t) => t.creditId === id && t.supersededAt === null,
       )
         .sort((a, b) => (b.version as number) - (a.version as number))
-        .slice(0, 1),
+        .slice(0, 1)
+        .map((t) => ({ ...NOT_CORRECTED, ...t })),
       charges: copy.CreditCharge.filter(
         (ch) => ch.creditId === id && ch.archivedAt === null,
       ).sort((a, b) => time(a.createdAt) - time(b.createdAt)),
@@ -244,6 +267,69 @@ function check(value: unknown, e: Expectation): boolean {
         .minus(all.projectedTotal);
       if (total.abs().gt('0.05')) gaps.push(`total: ${total.toFixed(2)}`);
       expect(gaps).toEqual([]);
+    });
+
+    it('«Conciliar con el banco»: la columna de FerFinance es la deuda de hoy, y lo corregido se guarda tal como se ve', () => {
+      const problems: string[] = [];
+      let compared = 0;
+      let corrected = 0;
+      for (const row of creditRows(copy)) {
+        const credit = row as unknown as Parameters<typeof paymentContext>[0];
+        if (credit.status !== 'ACTIVE' || credit.mode !== 'FINANCIAL') continue;
+        const ctx = paymentContext(credit);
+        const history = loanHistoryOf(credit, ctx);
+        const state = storedStateOf(ctx, history, copy.hoy);
+        const position = creditPosition(credit, copy.hoy);
+        const compare = (
+          statement: Parameters<typeof reconcile>[0]['statement'],
+        ) => reconcile({ statement, history, state });
+        const ours = Object.fromEntries(
+          compare({ date: copy.hoy, total: 1 }).rows.map((r) => [
+            r.concept,
+            r.ours ?? '0',
+          ]),
+        );
+        compared++;
+        if (!dec(ours.TOTAL).eq(position.currentDebt))
+          problems.push(`${credit.name}: la deuda no es la misma`);
+        const same = {
+          date: copy.hoy,
+          principal: ours.PRINCIPAL,
+          interest: ours.INTEREST,
+          lateInterest: ours.LATE_INTEREST,
+          insurance: ours.INSURANCE,
+          fees: ours.FEES,
+          total: ours.TOTAL,
+        };
+        if (compare(same).status !== 'MATCH')
+          problems.push(`${credit.name}: lo mismo no cuadra`);
+        const statement = {
+          ...same,
+          principal: dec(ours.PRINCIPAL).plus('1234.56').toFixed(2),
+          total: dec(ours.TOTAL).plus('1234.56').toFixed(2),
+        };
+        try {
+          const plan = planCorrection({ statement, history, state });
+          const { terms, charges } = correctedTerms(plan, ctx.terms, null);
+          const saved = scheduleFromSaved(
+            terms,
+            charges,
+            credit.originalPrincipal?.toString() ?? null,
+          );
+          corrected++;
+          if (JSON.stringify(saved.rows) !== JSON.stringify(plan.schedule.rows))
+            problems.push(`${credit.name}: la tabla guardada cambia`);
+          if (!dec(plan.after.currentDebt).eq(statement.total))
+            problems.push(`${credit.name}: no queda con el saldo del banco`);
+        } catch (e) {
+          // Una cuota pagada en parte pide la fecha de la próxima cuota: es lo que se espera.
+          if (!/pagada en parte/.test((e as Error).message))
+            problems.push(`${credit.name}: ${(e as Error).message}`);
+        }
+      }
+      expect(problems).toEqual([]);
+      expect(compared).toBeGreaterThan(0);
+      expect(corrected).toBeGreaterThan(0);
     });
 
     it('cada cifra da lo que se calculó a mano', async () => {

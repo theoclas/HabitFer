@@ -25,6 +25,10 @@ import {
 import { parseDateKey } from '../common/date.utils';
 import { cleanText, validDateKey } from '../export/export.utils';
 import { looksLikeCardNumber } from './dto/validators';
+import {
+  reconciliationsFrom,
+  type ReconciliationImport,
+} from './finance-backup-reconcile';
 import { MAX_AMOUNT } from './fernance.utils';
 import {
   coverageByInstallment,
@@ -33,7 +37,7 @@ import {
 } from './fernance-credit-payments.utils';
 
 /**
- * Lectura de los créditos de un respaldo v3 o v4: los datos generales y, para los que tienen tabla, sus condiciones,
+ * Lectura de los créditos de un respaldo v3 o posterior: los datos generales y, para los que tienen tabla, sus condiciones,
  * cargos, cuotas y (v4) pagos con su reparto. Todo se revisa campo por campo; lo que no sirve se descarta (y si las condiciones no sirven, el
  * crédito entra como uno sencillo con sus cuotas). Nunca guarda un número de tarjeta.
  */
@@ -162,6 +166,29 @@ function manualRowsFrom(v: unknown) {
   return rows.length ? rows : null;
 }
 
+function arrearsFrom(v: unknown) {
+  if (!Array.isArray(v)) return null;
+  const rows = v
+    .filter(isObj)
+    .flatMap((a) => {
+      const d = dateKey(a.dueDate);
+      const principal = moneyText(a.principal);
+      if (!d || principal === null) return [];
+      return [
+        {
+          dueDate: d,
+          principal,
+          interest: moneyText(a.interest) ?? '0.00',
+          insurance: moneyText(a.insurance) ?? '0.00',
+          fees: moneyText(a.fees) ?? '0.00',
+          late: moneyText(a.late) ?? '0.00',
+        },
+      ];
+    })
+    .slice(0, MAX_PERIODS);
+  return rows.length ? rows : null;
+}
+
 type TermsImport = Omit<Prisma.CreditTermsUncheckedCreateInput, 'creditId'> & {
   backupId: string | null;
 };
@@ -216,6 +243,14 @@ function termsFrom(t: Obj): TermsImport | null {
     customPlan: customPlan ?? Prisma.JsonNull,
     manualRows: manualRows ?? Prisma.JsonNull,
     note: cleanText(t.note, 300),
+    dueDay: int(t.dueDay, 1, 31),
+    principalPart: positive(t.principalPart),
+    firstInstallment: nonNeg(t.firstInstallment),
+    referencePrincipal: positive(t.referencePrincipal),
+    accruedSince: dateOrNull(t.accruedSince),
+    balanceDate: dateOrNull(t.balanceDate),
+    arrears: arrearsFrom(t.arrears) ?? Prisma.JsonNull,
+    undoneAt: instant(t.undoneAt),
     supersededAt: instant(t.supersededAt),
   };
 }
@@ -466,6 +501,8 @@ export interface ImportedFinancial {
   installments: InstallmentImport[];
   /** Los pagos que cuadran (v4), con lo que se repartió a cada cuota. */
   payments: PaymentImport[];
+  /** Las conciliaciones con el banco (v8). */
+  reconciliations: ReconciliationImport[];
 }
 
 /** Lo financiero de un crédito del respaldo, o null si no tiene (o si sus condiciones no sirven). */
@@ -485,12 +522,16 @@ export function importedFinancial(
     })
     .sort((a, b) => a.version - b.version);
   if (!terms.length) return null;
-  // Solo la última queda vigente.
+  // Solo una queda vigente: la última, salvo que una corrección con el banco se haya deshecho (vuelve la de antes).
   const now = new Date();
-  terms.forEach((t, k) => {
-    if (k < terms.length - 1 && !t.supersededAt) t.supersededAt = now;
-  });
-  terms[terms.length - 1].supersededAt = null;
+  const kept = terms.filter((t) => !t.undoneAt);
+  const current =
+    kept.filter((t) => !t.supersededAt).at(-1) ??
+    kept.at(-1) ??
+    terms[terms.length - 1];
+  for (const t of terms) if (t !== current) t.supersededAt ??= now;
+  current.supersededAt = null;
+  current.undoneAt = null;
   const installments = (Array.isArray(r.installments) ? r.installments : [])
     .filter(isObj)
     .map((i) => installmentFrom(i, accountMap))
@@ -516,5 +557,11 @@ export function importedFinancial(
       seenPayments.add(p.backupId);
       return true;
     });
-  return { terms, charges, installments, payments };
+  return {
+    terms,
+    charges,
+    installments,
+    payments,
+    reconciliations: reconciliationsFrom(r.reconciliations),
+  };
 }

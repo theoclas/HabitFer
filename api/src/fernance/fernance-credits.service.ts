@@ -9,6 +9,7 @@ import {
   CreditPaymentStatus,
   CreditStatus,
   InstallmentStatus,
+  InstallmentSupersededReason,
   type FinanceAccountType,
   type Prisma,
 } from '@prisma/client';
@@ -30,6 +31,7 @@ import {
   fmtEM,
   maxDec,
   ZERO,
+  type Dec,
 } from './engine';
 import {
   daysBetween,
@@ -82,13 +84,17 @@ type InstallmentRow = {
 export const CREDIT_INCLUDE = {
   account: { select: { id: true, name: true, color: true, archivedAt: true } },
   // Las cuotas que un pago rehízo (abono, cancelación o pago reversado) se guardan, pero no se cargan aquí: su rastro
-  // está en el pago y en el historial.
+  // está en el pago y en el historial. Tampoco las de una corrección con el banco que se deshizo.
   installments: {
     where: {
       OR: [
         { supersededCause: null },
         { status: { not: InstallmentStatus.SKIPPED } },
       ],
+      NOT: {
+        status: InstallmentStatus.SKIPPED,
+        terms: { is: { undoneAt: { not: null } } },
+      },
     },
     orderBy: [{ dueDate: 'asc' }, { seq: 'asc' }],
   },
@@ -158,6 +164,8 @@ export function serializeInstallment(row: InstallmentRow) {
     supersededReason: row.supersededReason ?? null,
     supersededCause: row.supersededCause ?? null,
     supersededPaymentId: row.supersededPaymentId ?? null,
+    /** Lo que le faltaba a una cuota que el banco ya da por pagada (una corrección con el extracto la cerró). */
+    notCharged: null as number | null,
     /** Pagada con «Registrar pago» (y no con «Pagar» de antes). */
     paidByPayments: row.paidByPayments ?? false,
     /** Lo que los pagos ya cubrieron (si va pagada en parte). */
@@ -212,11 +220,96 @@ export function serializeTerms(t: TermsRow) {
     customPlan: t.customPlan ?? null,
     manualRows: t.manualRows ?? null,
     note: t.note,
+    /** Corregidas con el extracto de ese día (null en las demás). */
+    balanceDate: dateKeyOrNull(t.balanceDate),
+    /** El capital del que salen los cargos que son % del original y el avance, si el crédito no dice el suyo. */
+    referencePrincipal: num(t.referencePrincipal),
+    /** La primera cuota, si el banco cobra otra solo esa vez. */
+    firstInstallment: num(t.firstInstallment),
+    principalPart: num(t.principalPart),
+    /** Cuotas de antes que seguían sin pagar al corregir. */
+    arrearsCount: Array.isArray(t.arrears) ? t.arrears.length : 0,
     createdAt: t.createdAt.toISOString(),
   };
 }
 
 type SerializedInstallment = ReturnType<typeof serializeInstallment>;
+
+/**
+ * Lo pagado de una cuota que después reemplazó una corrección con el banco: la cuota ya no está, pero esa plata sí se
+ * pagó. Se muestra como una cuota pagada con lo que de verdad cubrieron los pagos de cada concepto.
+ * - `settled`: el banco la da por pagada. Cuenta como una cuota más.
+ * - `carried`: sigue por pagar en una cuota nueva, con lo que le falta. Solo cuenta su plata.
+ */
+export function paidBeforeCorrection(
+  row: Pick<CreditRow, 'accountId' | 'installments' | 'payments'>,
+) {
+  const settled: SerializedInstallment[] = [];
+  const carried: SerializedInstallment[] = [];
+  const replaced = row.installments.filter(
+    (i) =>
+      i.status === InstallmentStatus.SKIPPED &&
+      dec(i.coveredAmount.toString()).gt(0),
+  );
+  if (!replaced.length) return { settled, carried };
+  const cov = coverageByInstallment(row.payments);
+  for (const i of replaced) {
+    const c = cov.get(i.id);
+    if (!c || c.money.lte(0)) continue;
+    const last = row.payments
+      .filter((p) => p.allocations.some((a) => a.installmentId === i.id))
+      .sort(
+        (a, b) =>
+          a.date.getTime() - b.date.getTime() ||
+          a.createdAt.getTime() - b.createdAt.getTime(),
+      )
+      .at(-1);
+    const closed =
+      i.supersededReason === InstallmentSupersededReason.INCLUDED_IN_BALANCE;
+    const part = (v: Dec) => Number(v.toFixed(2));
+    (closed ? settled : carried).push({
+      ...serializeInstallment(i),
+      status: InstallmentStatus.PAID,
+      amount: part(c.money),
+      coveredAmount: part(c.money),
+      principalPart: part(c.parts.PRINCIPAL),
+      interestPart: part(c.parts.INTEREST),
+      insurancePart: part(c.parts.INSURANCE),
+      feesPart: part(c.parts.FEES),
+      lateInterestPart: part(c.parts.LATE_INTEREST),
+      paidDate: last ? toDateKey(last.date) : null,
+      paidAccountId:
+        last && last.accountId !== row.accountId ? last.accountId : null,
+      paidByPayments: true,
+      supersededAt: null,
+      supersededReason: null,
+      notCharged: closed
+        ? part(maxDec(dec(i.amount.toString()).minus(c.money), ZERO))
+        : null,
+    });
+  }
+  return { settled, carried };
+}
+
+/**
+ * Las cuotas del crédito, pagadas y pendientes, sin las reemplazadas. La que una corrección con el banco dio por pagada
+ * va como pagada.
+ */
+export function currentInstallments(
+  row: Pick<CreditRow, 'accountId' | 'installments' | 'payments'>,
+): SerializedInstallment[] {
+  const own = row.installments
+    .filter((i) => i.status !== InstallmentStatus.SKIPPED)
+    .map(serializeInstallment);
+  const { settled } = paidBeforeCorrection(row);
+  if (!settled.length) return own;
+  return [...settled, ...own].sort(
+    (a, b) =>
+      a.dueDate.localeCompare(b.dueDate) ||
+      Number(b.status === InstallmentStatus.PAID) -
+        Number(a.status === InstallmentStatus.PAID),
+  );
+}
 
 /** Totales de un crédito para la lista: cuánto se pagó, cuánto falta, la próxima cuota y las vencidas. */
 export function creditStats(
@@ -335,20 +428,22 @@ export function requiredPaymentOf(
 }
 
 export function serializeCredit(row: CreditRow, todayKey: string) {
-  const all = row.installments.map(serializeInstallment);
   // Las cuotas reemplazadas (SKIPPED) se guardan, pero van aparte: ya no son parte del plan.
-  const installments = all.filter(
-    (i) => i.status !== InstallmentStatus.SKIPPED,
-  );
-  const replacedInstallments = all.filter(
-    (i) => i.status === InstallmentStatus.SKIPPED,
-  );
+  const installments = currentInstallments(row);
+  const shown = new Set(installments.map((i) => i.id));
+  const replacedInstallments = row.installments
+    .filter((i) => i.status === InstallmentStatus.SKIPPED && !shown.has(i.id))
+    .map(serializeInstallment);
   const terms = row.terms[0] ? serializeTerms(row.terms[0]) : null;
   const outstanding =
     row.mode === CreditMode.FINANCIAL
       ? principalOutstanding(installments, coverageByInstallment(row.payments))
       : null;
-  const original = num(row.originalPrincipal) ?? terms?.principal ?? null;
+  const original =
+    num(row.originalPrincipal) ??
+    terms?.referencePrincipal ??
+    terms?.principal ??
+    null;
   const stats = creditStats(installments, todayKey);
   const payments = creditPaymentStats(row.payments);
   return {
@@ -401,6 +496,8 @@ export function serializeCredit(row: CreditRow, todayKey: string) {
         : capitalProgress(original, outstanding),
     installments,
     replacedInstallments,
+    /** Lo ya pagado de cuotas que una corrección con el banco volvió a armar con lo que les falta. */
+    carriedInstallments: paidBeforeCorrection(row).carried,
     ...stats,
     paidTotal: roundMoney(stats.paidTotal + payments.paymentsTotal),
     ...payments,
@@ -704,20 +801,37 @@ export class FernanceCreditsService {
   }
 
   /**
-   * Total = suma de las cuotas vigentes (las reemplazadas no cuentan); estado según lo que falte (un crédito cancelado
-   * sigue cancelado).
+   * Total = suma de las cuotas vigentes (de las reemplazadas, solo lo que ya se había pagado de ellas); estado según lo
+   * que falte (un crédito cancelado sigue cancelado).
    */
   async refresh(tx: Tx, creditId: string) {
     const [credit, installments] = await Promise.all([
       tx.credit.findUniqueOrThrow({ where: { id: creditId } }),
       tx.creditInstallment.findMany({
-        where: { creditId, status: { not: InstallmentStatus.SKIPPED } },
-        select: { amount: true, status: true },
+        where: {
+          creditId,
+          OR: [
+            { status: { not: InstallmentStatus.SKIPPED } },
+            { coveredAmount: { gt: 0 } },
+          ],
+        },
+        select: { amount: true, status: true, coveredAmount: true },
       }),
     ]);
     const total = roundMoney(
       installments
-        .reduce((s, i) => s.plus(dec(i.amount.toString())), ZERO)
+        .reduce(
+          (s, i) =>
+            s.plus(
+              dec(
+                (i.status === InstallmentStatus.SKIPPED
+                  ? i.coveredAmount
+                  : i.amount
+                ).toString(),
+              ),
+            ),
+          ZERO,
+        )
         .toNumber(),
     );
     const pending = installments.filter(

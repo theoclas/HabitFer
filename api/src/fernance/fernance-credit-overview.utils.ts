@@ -210,7 +210,8 @@ export function buildCreditsOverview(
         pesos(c, c.principalOutstanding),
       );
     }
-    for (const i of c.installments) {
+    // Con lo ya pagado de las cuotas que corrigió una conciliación con el banco.
+    for (const i of [...c.installments, ...c.carriedInstallments]) {
       if (!i.dueDate.startsWith(month)) continue;
       if (i.status === 'PAID') {
         monthTotal = monthTotal.plus(pesos(c, i.amount));

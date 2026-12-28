@@ -88,6 +88,8 @@ model User {
   credits               Credit[]
   creditPayments        CreditPayment[]
   financeAudits         FinanceAudit[]
+  creditReconciliations CreditReconciliation[]
+  creditAdjustments     CreditAdjustment[]
   financeCategories     FinanceCategory[]
   financeTransactions   FinanceTransaction[]
   financeKeywords       FinanceKeyword[]
@@ -1009,6 +1011,22 @@ enum CreditTermsReason {
   OTHER
 }
 
+/// Cómo salió una conciliación con el banco.
+enum CreditReconciliationStatus {
+  /// Todo cuadra (hasta un peso).
+  MATCH
+  /// Hay diferencias, pero son normales: el banco cuenta distinto y la deuda es la misma.
+  EXPECTED
+  /// Hay algo por revisar o corregir.
+  DIFFERENT
+}
+
+enum CreditAdjustmentStatus {
+  APPLIED
+  /// Deshecha: volvieron las condiciones y las cuotas de antes.
+  UNDONE
+}
+
 /// Lo que queda en el rastro de FerFinance (auditoría).
 enum FinanceAuditAction {
   PAYMENT_CREATED
@@ -1286,6 +1304,9 @@ model Credit {
   payments                 CreditPayment[]
   /// Cómo piensas pagarlo (fase 3, solo proyección).
   paymentPlan              FinancePaymentPlan?
+  /// «Conciliar con el banco»: las comparaciones guardadas y las correcciones aplicadas.
+  reconciliations          CreditReconciliation[]
+  adjustments              CreditAdjustment[]
 
   @@index([userId, accountId])
 }
@@ -1340,6 +1361,28 @@ model CreditTerms {
   installments       CreditInstallment[]
   /// Pagos hechos mientras regían estas condiciones (sus abonos son parte de esta tabla).
   payments           CreditPayment[]
+
+  /// Lo que sigue solo lo llenan las correcciones con el extracto del banco, para que la tabla no cambie en nada más.
+  /// Día en que vencen las cuotas (29 a 31), cuando la primera cae en un mes más corto.
+  dueDay             Int?
+  /// Cuota decreciente: el abono fijo a capital. null = el capital dividido por el número de cuotas.
+  principalPart      Decimal?                 @db.Decimal(14, 2)
+  /// La primera cuota, cuando es distinta de las demás.
+  firstInstallment   Decimal?                 @db.Decimal(14, 2)
+  /// El capital con que se calculan los cargos que son % del capital original, si el crédito no lo dice.
+  referencePrincipal Decimal?                 @db.Decimal(14, 2)
+  /// Desde qué día corren los intereses causados (el saldo se corrigió a mitad de un periodo).
+  accruedSince       DateTime?                @db.Date
+  /// La fecha del extracto. Puede ser antes de `startDate`, si la cuota de ese periodo ya estaba pagada.
+  balanceDate        DateTime?                @db.Date
+  /// Cuotas de antes que siguen sin pagar: [{ dueDate, principal, interest, insurance, fees, late }]. Su capital
+  /// hace parte de `principal`.
+  arrears            Json?
+  /// Cuándo se deshizo esta corrección. La que estaba antes volvió a ser la vigente.
+  undoneAt           DateTime?
+  reconciliations    CreditReconciliation[]
+  correctedFrom      CreditAdjustment[]       @relation("AdjustmentFromTerms")
+  correctedTo        CreditAdjustment[]       @relation("AdjustmentToTerms")
 
   @@unique([creditId, version])
 }
@@ -1471,6 +1514,74 @@ model CreditPaymentAllocation {
 
   @@index([paymentId])
   @@index([installmentId])
+}
+
+/// Una conciliación guardada: lo que decía el extracto y la comparación con FerFinance, como se vio ese día. Es
+/// historial: no cambia el crédito ni se edita.
+model CreditReconciliation {
+  id               String                     @id @default(cuid())
+  userId           String
+  user             User                       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  creditId         String
+  credit           Credit                     @relation(fields: [creditId], references: [id], onDelete: Cascade)
+  /// Las condiciones con que se comparó.
+  termsId          String?
+  terms            CreditTerms?               @relation(fields: [termsId], references: [id], onDelete: SetNull)
+  statementDate    DateTime                   @db.Date
+  /// Lo que se escribió del extracto. null = el extracto no lo dice.
+  bankPrincipal    Decimal?                   @db.Decimal(14, 2)
+  bankInterest     Decimal?                   @db.Decimal(14, 2)
+  bankLateInterest Decimal?                   @db.Decimal(14, 2)
+  bankInsurance    Decimal?                   @db.Decimal(14, 2)
+  bankFees         Decimal?                   @db.Decimal(14, 2)
+  bankTotal        Decimal?                   @db.Decimal(14, 2)
+  bankNextPayment  Decimal?                   @db.Decimal(14, 2)
+  bankNextDueDate  DateTime?                  @db.Date
+  status           CreditReconciliationStatus
+  /// La tabla de diferencias y sus causas, como se mostraron.
+  result           Json
+  note             String?                    @db.VarChar(300)
+  /// La pone la web al abrir el formulario: guardar dos veces lo mismo (doble clic, red) deja una sola.
+  idempotencyKey   String                     @db.VarChar(64)
+  createdAt        DateTime                   @default(now())
+  /// La corrección que se aplicó con ella, si hubo.
+  adjustment       CreditAdjustment?
+
+  @@unique([userId, idempotencyKey])
+  @@index([creditId, statementDate])
+  @@index([termsId])
+}
+
+/// Una corrección aplicada con un extracto: de qué condiciones a cuáles, con su antes y después. Nunca toca pagos ni
+/// movimientos, y se puede deshacer mientras no haya pagos nuevos. Nunca se borra.
+model CreditAdjustment {
+  id               String                 @id @default(cuid())
+  userId           String
+  user             User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  creditId         String
+  credit           Credit                 @relation(fields: [creditId], references: [id], onDelete: Cascade)
+  reconciliationId String?                @unique
+  reconciliation   CreditReconciliation?  @relation(fields: [reconciliationId], references: [id], onDelete: SetNull)
+  fromTermsId      String?
+  fromTerms        CreditTerms?           @relation("AdjustmentFromTerms", fields: [fromTermsId], references: [id], onDelete: SetNull)
+  toTermsId        String?
+  toTerms          CreditTerms?           @relation("AdjustmentToTerms", fields: [toTermsId], references: [id], onDelete: SetNull)
+  status           CreditAdjustmentStatus @default(APPLIED)
+  /// Lo que se escogió: la próxima cuota y la forma de contar los días.
+  options          Json?
+  /// El antes y el después, como se mostraron al confirmar.
+  summary          Json
+  /// Lo que hace falta para deshacer: las cuotas reemplazadas, los seguros archivados y lo que cambió del crédito.
+  /// null = vino de un respaldo y ya no se puede deshacer.
+  snapshot         Json?
+  createdAt        DateTime               @default(now())
+  undoneAt         DateTime?
+  undoReason       String?                @db.VarChar(300)
+
+  @@index([creditId, createdAt])
+  @@index([userId])
+  @@index([fromTermsId])
+  @@index([toTermsId])
 }
 
 /// Rastro de lo que cambia la plata o la deuda de un crédito: pagos, reversiones, cambios de un pago y de

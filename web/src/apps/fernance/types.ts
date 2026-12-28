@@ -946,6 +946,8 @@ export type FinanceImportReport = {
   installments: number;
   /** Pagos de créditos con su reparto (respaldo v4). */
   creditPayments?: number;
+  /** Desde el respaldo v8. */
+  reconciliations?: number;
   /** Respaldo v5: tarjetas, tasas de cambio, fijos y planes. */
   cardProfiles?: number;
   cardStatements?: number;

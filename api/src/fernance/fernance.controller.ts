@@ -67,6 +67,11 @@ import {
   ListMovementsQuery,
   UpdateTransactionDto,
 } from './dto/transaction.dto';
+import {
+  ReconcilePreviewDto,
+  SaveReconciliationDto,
+  UndoAdjustmentDto,
+} from './dto/credit-reconcile.dto';
 import { FernanceAccountsService } from './fernance-accounts.service';
 import { FernanceCategoriesService } from './fernance-categories.service';
 import {
@@ -79,6 +84,7 @@ import { FernanceCreditFinanceService } from './fernance-credit-finance.service'
 import { FernanceCreditPaymentsService } from './fernance-credit-payments.service';
 import { FernanceCreditsService } from './fernance-credits.service';
 import { FernanceIncomesService } from './fernance-incomes.service';
+import { FernanceReconcileService } from './fernance-reconcile.service';
 import { FernanceQuickService } from './fernance-quick.service';
 import { FernanceSummaryService } from './fernance-summary.service';
 import { FernanceTransactionsService } from './fernance-transactions.service';
@@ -214,6 +220,7 @@ export class FernanceCreditsController {
     private finance: FernanceCreditFinanceService,
     private payments: FernanceCreditPaymentsService,
     private plans: FernancePlansService,
+    private reconciles: FernanceReconcileService,
   ) {}
 
   @Get()
@@ -348,6 +355,36 @@ export class FernanceCreditsController {
     return this.payments.list(user.userId, id);
   }
 
+  /** «Conciliar con el banco»: compara con el extracto y, si se pide, muestra cómo quedaría corregido. No guarda. */
+  @Post(':id/reconcile/preview')
+  @Throttle(ENGINE_LIMIT)
+  previewReconcile(
+    @CurrentUser() user: AuthUserPayload,
+    @Param('id') id: string,
+    @Body() dto: ReconcilePreviewDto,
+  ) {
+    return this.reconciles.preview(user.userId, id, dto);
+  }
+
+  /** Guarda la comparación en el historial y, solo con `apply`, aplica la corrección que se vio. */
+  @Post(':id/reconciliations')
+  saveReconciliation(
+    @CurrentUser() user: AuthUserPayload,
+    @Param('id') id: string,
+    @Body() dto: SaveReconciliationDto,
+  ) {
+    return this.reconciles.save(user.userId, id, dto);
+  }
+
+  /** El historial de conciliaciones y correcciones del crédito. */
+  @Get(':id/reconciliations')
+  listReconciliations(
+    @CurrentUser() user: AuthUserPayload,
+    @Param('id') id: string,
+  ) {
+    return this.reconciles.list(user.userId, id);
+  }
+
   @Patch(':id')
   update(
     @CurrentUser() user: AuthUserPayload,
@@ -395,6 +432,22 @@ export class FernanceEngineController {
   @Throttle(ENGINE_LIMIT)
   schedule(@Body() dto: EngineScheduleDto) {
     return this.finance.schedule(dto);
+  }
+}
+
+/** Una corrección aplicada con un extracto del banco: deshacerla. */
+@Controller('fernance/credit-adjustments')
+@UseGuards(JwtAuthGuard)
+export class FernanceCreditAdjustmentsController {
+  constructor(private reconciles: FernanceReconcileService) {}
+
+  @Post(':id/undo')
+  undo(
+    @CurrentUser() user: AuthUserPayload,
+    @Param('id') id: string,
+    @Body() dto: UndoAdjustmentDto,
+  ) {
+    return this.reconciles.undo(user.userId, id, dto);
   }
 }
 

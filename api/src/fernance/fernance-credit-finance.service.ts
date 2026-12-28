@@ -93,9 +93,10 @@ import {
   FernanceCreditsService,
   generalInfoData,
   principalOutstanding,
+  currentInstallments,
+  paidBeforeCorrection,
   serializeCharge,
   serializeCredit,
-  serializeInstallment,
   serializeTerms,
 } from './fernance-credits.service';
 import { FernanceAccountsService } from './fernance-accounts.service';
@@ -104,9 +105,9 @@ import { decimalToNumber, roundMoney } from './fernance.utils';
 
 type CreditRow = Prisma.CreditGetPayload<{ include: typeof CREDIT_INCLUDE }>;
 
-const NOT_FINANCIAL =
+export const NOT_FINANCIAL =
   'Este crédito todavía no tiene tasa ni tabla: completa su información financiera.';
-const VERSION_CHANGED =
+export const VERSION_CHANGED =
   'Las condiciones de este crédito cambiaron mientras tanto (quizá en otra pestaña). Vuelve a abrirlo para ver lo último.';
 
 /** Filas de muestra para la vista previa mientras se escribe: las tres primeras y la última. */
@@ -143,6 +144,13 @@ export function termsDataFromRow(t: CreditTerms): TermsData {
     customPlan: (t.customPlan ?? null) as TermsData['customPlan'],
     manualRows: (t.manualRows ?? null) as TermsData['manualRows'],
     note: t.note,
+    dueDay: t.dueDay,
+    principalPart: money(t.principalPart),
+    firstInstallment: money(t.firstInstallment),
+    referencePrincipal: money(t.referencePrincipal),
+    accruedSince: t.accruedSince ? toDateKey(t.accruedSince) : null,
+    balanceDate: t.balanceDate ? toDateKey(t.balanceDate) : null,
+    arrears: (t.arrears ?? null) as TermsData['arrears'],
   };
 }
 
@@ -163,7 +171,7 @@ export function chargeDataFromRow(c: CreditCharge): ChargeData {
   };
 }
 
-function termsCreateData(
+export function termsCreateData(
   creditId: string,
   version: number,
   t: TermsData,
@@ -196,10 +204,19 @@ function termsCreateData(
     customPlan: t.customPlan ?? Prisma.JsonNull,
     manualRows: t.manualRows ?? Prisma.JsonNull,
     note: t.note,
+    dueDay: t.dueDay,
+    principalPart: t.principalPart,
+    firstInstallment: t.firstInstallment,
+    referencePrincipal: t.referencePrincipal,
+    accruedSince: t.accruedSince ? parseDateKey(t.accruedSince) : null,
+    balanceDate: t.balanceDate ? parseDateKey(t.balanceDate) : null,
+    arrears: t.arrears
+      ? (t.arrears as unknown as Prisma.InputJsonValue)
+      : Prisma.JsonNull,
   };
 }
 
-function chargeCreateData(
+export function chargeCreateData(
   creditId: string,
   c: ChargeData,
 ): Prisma.CreditChargeCreateManyInput {
@@ -911,16 +928,16 @@ export class FernanceCreditFinanceService {
     const { termsRow, terms, base, spec } = this.financialParts(credit);
     const today = localTodayKey();
     const contract = runEngine(() => buildSchedule(spec));
-    const installments = credit.installments
-      .filter((i) => i.status !== InstallmentStatus.SKIPPED)
-      .map(serializeInstallment);
+    const installments = currentInstallments(credit);
     const current = installments.filter((i) => i.termsId === termsRow.id);
     const pending = installments.filter(
       (i) => i.status === InstallmentStatus.PENDING,
     );
-    const paid = installments.filter(
-      (i) => i.status === InstallmentStatus.PAID,
-    );
+    // Lo pagado incluye lo que ya se había pagado de cuotas que corrigió una conciliación con el banco.
+    const paid = [
+      ...installments.filter((i) => i.status === InstallmentStatus.PAID),
+      ...paidBeforeCorrection(credit).carried,
+    ];
     const sum = (
       list: typeof installments,
       pick: (i: (typeof installments)[number]) => number | null,
@@ -1014,9 +1031,7 @@ export class FernanceCreditFinanceService {
     const credit = await this.load(userId, id);
     const today = localTodayKey();
     const cur = credit.currency;
-    const installments = credit.installments
-      .filter((i) => i.status !== InstallmentStatus.SKIPPED)
-      .map(serializeInstallment);
+    const installments = currentInstallments(credit);
     const pending = installments.filter(
       (i) => i.status === InstallmentStatus.PENDING,
     );
@@ -1039,7 +1054,11 @@ export class FernanceCreditFinanceService {
     const vsPoints = runEngine(() =>
       paidVsExpected({
         today,
-        expected: installments.map((i) => ({
+        // Lo ya pagado de una cuota que corrigió una conciliación con el banco también tocaba.
+        expected: [
+          ...installments,
+          ...paidBeforeCorrection(credit).carried,
+        ].map((i) => ({
           date: i.dueDate,
           amount: i.amount,
         })),
@@ -1136,8 +1155,9 @@ export class FernanceCreditFinanceService {
     const principalNow = pending.length
       ? (principalOutstanding(pending, cov) ?? decimalToNumber(terms.principal))
       : 0;
+    // El saldo del que parten las condiciones ya cuenta con los pagos hechos antes con otras.
     const reductions: { date: string; amount: string | number }[] = [];
-    for (const p of credit.payments)
+    for (const p of credit.payments.filter((x) => x.termsId === termsRow.id))
       for (const a of p.allocations)
         if (a.part === 'PRINCIPAL')
           reductions.push({
@@ -1341,9 +1361,12 @@ export class FernanceCreditFinanceService {
         )
         .map((i) => i.seq),
     );
+    // Las cuotas de antes que siguen sin pagar (una corrección con el banco) ya van aparte en las condiciones.
+    const old = spec.arrears?.length ?? 0;
     const asContract = contract.rows.filter(
       (r) =>
         r.kind === 'INSTALLMENT' &&
+        (r.seq ?? 0) > old &&
         (r.date < todayKey || (r.seq !== null && paidSeqs.has(r.seq))),
     );
     const planSpec: LoanSpec = {
@@ -1351,6 +1374,7 @@ export class FernanceCreditFinanceService {
       system: 'CUSTOM',
       periods: null,
       installment: null,
+      firstInstallment: null,
       customPayments: asContract.map((r) => ({
         dueDate: r.date,
         amount: r.payment,

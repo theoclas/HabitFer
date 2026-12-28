@@ -427,6 +427,7 @@ describe('Tu camino con tarjetas y planes', () => {
           paidAmount: null,
         },
       ],
+      carriedInstallments: [],
       ...over,
     }) as unknown as OverviewCredit;
 

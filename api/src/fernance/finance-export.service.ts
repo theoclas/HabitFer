@@ -39,6 +39,10 @@ import {
   referencedTxIds,
 } from './finance-backup-planning';
 import { exportForecast, importForecast } from './finance-backup-forecast';
+import {
+  exportReconciliation,
+  RECONCILE_BACKUP_INCLUDE,
+} from './finance-backup-reconcile';
 import { crossCurrency } from './fernance-transactions.service';
 import { FernanceCategoriesService } from './fernance-categories.service';
 import { paymentTotals } from './fernance-credit-payments.utils';
@@ -59,10 +63,11 @@ export const FINANCE_BACKUP_APP = 'FerFinance';
  * cuotas), tasas de cambio, lo que llegó en otra moneda en cada transferencia, lo que se repite (con cada vez confirmada
  * o saltada) y los planes de pago. 6 = planear: los ajustes (rangos de la carga, valores del mes y la estrategia), los
  * escenarios guardados, las metas y qué fijos son responsabilidad familiar. 7 = las compras guardadas y los días y la
- * hora de los avisos (los canales de los avisos no se copian prendidos).
+ * hora de los avisos (los canales de los avisos no se copian prendidos). 8 = las conciliaciones con el banco, sus
+ * correcciones (como historia: ya no se deshacen) y lo que ellas agregan a las condiciones.
  */
-export const FINANCE_BACKUP_VERSION = 7;
-const ACCEPTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7];
+export const FINANCE_BACKUP_VERSION = 8;
+const ACCEPTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8];
 const HEX = /^#[0-9A-Fa-f]{6}$/;
 
 export type FinanceImportReport = {
@@ -77,6 +82,8 @@ export type FinanceImportReport = {
   installments: number;
   /** Pagos de créditos con su reparto (respaldo v4). */
   creditPayments: number;
+  /** Conciliaciones con el banco (respaldo v8). */
+  reconciliations: number;
   /** Respaldo v5: tarjetas, tasas de cambio, lo que se repite y los planes. */
   cardProfiles: number;
   cardStatements: number;
@@ -159,6 +166,7 @@ export class FinanceExportService {
             orderBy: { createdAt: 'asc' },
             include: { allocations: true },
           },
+          reconciliations: RECONCILE_BACKUP_INCLUDE,
         },
       }),
       exportPlanning(this.prisma, userId),
@@ -288,6 +296,14 @@ export class FinanceExportService {
           customPlan: t.customPlan ?? null,
           manualRows: t.manualRows ?? null,
           note: t.note,
+          dueDay: t.dueDay,
+          principalPart: num(t.principalPart),
+          firstInstallment: num(t.firstInstallment),
+          referencePrincipal: num(t.referencePrincipal),
+          accruedSince: t.accruedSince ? toDateKey(t.accruedSince) : null,
+          balanceDate: t.balanceDate ? toDateKey(t.balanceDate) : null,
+          arrears: t.arrears ?? null,
+          undoneAt: t.undoneAt?.toISOString() ?? null,
           createdAt: t.createdAt.toISOString(),
           supersededAt: t.supersededAt?.toISOString() ?? null,
         })),
@@ -350,6 +366,7 @@ export class FinanceExportService {
             amount: decimalToNumber(a.amount),
           })),
         })),
+        reconciliations: c.reconciliations.map(exportReconciliation),
       })),
       ...planning,
       ...forecast,
@@ -546,6 +563,7 @@ export class FinanceExportService {
       credits: 0,
       installments: 0,
       creditPayments: 0,
+      reconciliations: 0,
       cardProfiles: 0,
       cardStatements: 0,
       cardPurchases: 0,
@@ -1113,6 +1131,7 @@ export class FinanceExportService {
         report.credits++;
         report.installments += financial.installments.length;
         report.creditPayments += financial.payments.length;
+        report.reconciliations += financial.reconciliations.length;
         continue;
       }
       const total = installments.reduce((s, i) => s + i.amount, 0);
@@ -1162,7 +1181,15 @@ export class FinanceExportService {
     const visible = f.installments.filter(
       (i) => i.status !== InstallmentStatus.SKIPPED,
     );
-    const total = visible.reduce((s, i) => s + Number(i.amount), 0);
+    // De una cuota que corrigió una conciliación con el banco cuenta lo que ya se había pagado.
+    const total = f.installments.reduce(
+      (s, i) =>
+        s +
+        Number(
+          i.status === InstallmentStatus.SKIPPED ? i.coveredAmount : i.amount,
+        ),
+      0,
+    );
     const pending = visible.some((i) => i.status === InstallmentStatus.PENDING);
     const status =
       r.status === CreditStatus.CANCELLED
@@ -1272,6 +1299,31 @@ export class FinanceExportService {
           where: { id: { in: ids } },
           data: { supersededPaymentId: paymentId },
         });
+      const termsId = (id: string | null) =>
+        id ? (termsIds.get(id) ?? null) : null;
+      for (const r of f.reconciliations) {
+        const saved = await tx.creditReconciliation.create({
+          data: {
+            ...r.data,
+            userId,
+            creditId: credit.id,
+            termsId: termsId(r.backupTermsId),
+            idempotencyKey: `import-${randomUUID()}`,
+          },
+        });
+        const a = r.adjustment;
+        if (a)
+          await tx.creditAdjustment.create({
+            data: {
+              ...a.data,
+              userId,
+              creditId: credit.id,
+              reconciliationId: saved.id,
+              fromTermsId: termsId(a.backupFromTermsId),
+              toTermsId: termsId(a.backupToTermsId),
+            },
+          });
+      }
       return credit.id;
     });
   }

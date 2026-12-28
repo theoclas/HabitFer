@@ -301,16 +301,19 @@ export function notBeforeOf(
 
 /**
  * Desde qué día se puede anotar un pago con estas condiciones: desde que rigen, o desde el día en que se anotaron si
- * empiezan más adelante (se cambiaron después de pagar por adelantado la cuota del periodo). Un pago de antes ya está
- * incluido en ellas: lo que debías al anotarlas.
+ * empiezan más adelante (se cambiaron después de pagar por adelantado la cuota del periodo). Si se corrigieron con un
+ * extracto, el día que cuenta es el del extracto. Un pago de antes ya está incluido en ellas: lo que debías ese día.
  */
 export function paymentsFromOf(terms: {
   effectiveFrom: Date;
   createdAt: Date;
+  balanceDate: Date | null;
 }): DateKey {
   const from = toDateKey(terms.effectiveFrom);
-  const recorded = localDateKey(terms.createdAt);
-  return recorded < from ? recorded : from;
+  const known = terms.balanceDate
+    ? toDateKey(terms.balanceDate)
+    : localDateKey(terms.createdAt);
+  return known < from ? known : from;
 }
 
 /**

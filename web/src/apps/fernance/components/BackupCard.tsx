@@ -40,6 +40,7 @@ export function BackupCard({ onImported }: { onImported: () => void }) {
           [r.credits, "créditos"],
           [r.installments, "cuotas"],
           [r.creditPayments ?? 0, "pagos de créditos"],
+          [r.reconciliations ?? 0, "conciliaciones con el banco"],
           [r.cardProfiles ?? 0, "tarjetas con sus datos"],
           [r.cardStatements ?? 0, "extractos"],
           [r.cardPurchases ?? 0, "compras a cuotas"],

@@ -219,6 +219,7 @@ describe('«Tu camino hacia una vida sin deudas»', () => {
           paidAmount: null,
         },
       ],
+      carriedInstallments: [],
       ...over,
     }) as unknown as OverviewCredit;
 
@@ -613,7 +614,7 @@ describe('Servicio de créditos de siempre (Prisma simulado)', () => {
     });
   });
 
-  it('el total no suma las cuotas reemplazadas', async () => {
+  it('el total no suma las cuotas reemplazadas, solo lo que ya se había pagado de ellas', async () => {
     const { prisma, service } = setup();
     prisma.credit.findUniqueOrThrow.mockResolvedValue({
       status: CreditStatus.ACTIVE,
@@ -621,14 +622,22 @@ describe('Servicio de créditos de siempre (Prisma simulado)', () => {
     prisma.creditInstallment.findMany.mockResolvedValue([
       { amount: D(100_000.5), status: InstallmentStatus.PAID },
       { amount: D(100_000.5), status: InstallmentStatus.PENDING },
+      {
+        amount: D(90_000),
+        status: InstallmentStatus.SKIPPED,
+        coveredAmount: D(20_000),
+      },
     ]);
     await service.refresh(prisma as never, 'c1');
     expect(arg(prisma.creditInstallment.findMany).where).toEqual({
       creditId: 'c1',
-      status: { not: InstallmentStatus.SKIPPED },
+      OR: [
+        { status: { not: InstallmentStatus.SKIPPED } },
+        { coveredAmount: { gt: 0 } },
+      ],
     });
     expect(arg(prisma.credit.update).data).toEqual({
-      totalAmount: 200_001,
+      totalAmount: 220_001,
       status: CreditStatus.ACTIVE,
     });
   });

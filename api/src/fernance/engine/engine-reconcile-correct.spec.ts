@@ -1189,3 +1189,31 @@ describe('corregir: créditos al azar (propiedades)', () => {
     expect(corrected).toBeGreaterThan(20);
   }, 60_000);
 });
+
+describe('Un interés que no se pudo explicar', () => {
+  it('no impide corregir si el extracto ya lo trae: se usa el del banco', () => {
+    const p = correct(
+      {
+        date: '2026-12-10',
+        principal: 11_000_000,
+        interest: 40_000,
+        total: 11_040_000,
+      },
+      hist(),
+    );
+    expect(p.after).toMatchObject({
+      principal: '11000000.00',
+      interest: '40000.00',
+      currentDebt: '11040000.00',
+    });
+  });
+
+  it('si falta saber en qué está la diferencia del total, lo pide', () => {
+    expect(
+      blocked(
+        { date: '2026-12-10', principal: 11_000_000, total: 11_040_000 },
+        hist(),
+      ).text,
+    ).toContain('escribe también los intereses');
+  });
+});

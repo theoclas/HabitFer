@@ -553,7 +553,9 @@ export class FernanceCreditPaymentsService {
         orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
         include: {
           allocations: true,
-          terms: { select: { effectiveFrom: true, createdAt: true } },
+          terms: {
+            select: { effectiveFrom: true, createdAt: true, balanceDate: true },
+          },
         },
       }),
       this.prisma.creditInstallment.findMany({
@@ -767,7 +769,9 @@ export class FernanceCreditPaymentsService {
       const current = credit.terms[0];
       if (!current || payment.termsId !== current.id)
         throw new BadRequestException(
-          'Este pago es de antes de cambiar las condiciones del crédito, y las condiciones nuevas ya cuentan con él. Si algo quedó mal, corrige las condiciones.',
+          current?.balanceDate
+            ? `Este pago es de antes de corregir el crédito con el extracto del ${longDateEs(toDateKey(current.balanceDate))}, y ese saldo ya cuenta con él. Para reversarlo, primero deshaz la corrección en «Condiciones».`
+            : 'Este pago es de antes de cambiar las condiciones del crédito, y las condiciones nuevas ya cuentan con él. Si algo quedó mal, corrige las condiciones.',
         );
       const latest = [...credit.payments].sort(
         (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),

@@ -81,7 +81,38 @@ export interface TermsData {
       }[]
     | null;
   note: string | null;
+  /** Lo que sigue solo lo tienen las condiciones corregidas con el extracto del banco (en las demás, null). */
+  dueDay: number | null;
+  principalPart: string | null;
+  firstInstallment: string | null;
+  /** El capital de los cargos que son % del capital original, si el crédito no dice cuánto te prestaron. */
+  referencePrincipal: string | null;
+  accruedSince: DateKey | null;
+  /** La fecha del extracto. */
+  balanceDate: DateKey | null;
+  arrears: ArrearsData[] | null;
 }
+
+/** Una cuota de antes que seguía sin pagar al corregir, con lo que le faltaba. */
+export interface ArrearsData {
+  dueDate: DateKey;
+  principal: string;
+  interest: string;
+  insurance: string;
+  fees: string;
+  late: string;
+}
+
+/** Lo que solo tienen las condiciones corregidas con un extracto, vacío. */
+const NOT_CORRECTED = {
+  dueDay: null,
+  principalPart: null,
+  firstInstallment: null,
+  referencePrincipal: null,
+  accruedSince: null,
+  balanceDate: null,
+  arrears: null,
+} as const;
 
 /** Un seguro o cargo tal como se guarda. */
 export interface ChargeData {
@@ -415,10 +446,14 @@ export function termsDataFrom(
           }))
         : null,
     note: dto.note?.trim() || null,
+    ...NOT_CORRECTED,
   };
 }
 
-/** Las condiciones guardadas → lo que necesita el motor para volver a armar la tabla. */
+/**
+ * Las condiciones guardadas → lo que necesita el motor para volver a armar la tabla. `originalPrincipal`: lo que te
+ * prestaron, si el crédito lo dice.
+ */
 export function termsToSpec(
   t: TermsData,
   charges: ChargeData[],
@@ -440,12 +475,17 @@ export function termsToSpec(
     dayCount: t.dayCount,
     startDate: t.startDate,
     firstDueDate: t.firstDueDate,
+    dueDay: t.dueDay,
     periods: t.periods,
     installment: t.installment,
-    originalPrincipal,
+    principalPart: t.principalPart,
+    firstInstallment: t.firstInstallment,
+    arrears: t.arrears,
+    originalPrincipal: originalPrincipal ?? t.referencePrincipal,
     charges: chargesToSpec(charges),
     accrued: {
       interest: t.accruedInterest,
+      since: t.accruedSince,
       late: t.lateInterest,
       other: t.otherAccrued,
     },
@@ -504,7 +544,7 @@ export function pastRowsNotice(
 
 /** El día en que empiezan a regir unas condiciones: el inicio que se dio o un periodo antes de la primera cuota. */
 export function effectiveFrom(t: TermsData): DateKey {
-  return t.startDate ?? addMonthsKey(t.firstDueDate, -t.periodMonths);
+  return t.startDate ?? addMonthsKey(t.firstDueDate, -t.periodMonths, t.dueDay);
 }
 
 /** Totales de unas cuotas guardadas o por guardar (dinero en texto). */

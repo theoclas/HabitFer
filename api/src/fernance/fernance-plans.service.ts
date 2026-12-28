@@ -240,7 +240,8 @@ export class FernancePlansService {
         name: c.name,
         currency: row.account.currency,
         share: ownShare(c),
-        installments: c.installments
+        // Con lo que ya se había pagado de las cuotas que corrigió una conciliación con el banco.
+        installments: [...c.installments, ...c.carriedInstallments]
           .filter((i) => i.status === 'PENDING' || i.status === 'PAID')
           .map((i) => ({
             seq: i.seq,
