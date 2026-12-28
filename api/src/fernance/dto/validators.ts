@@ -16,6 +16,21 @@ export function IsDateKey(options?: ValidationOptions): PropertyDecorator {
   );
 }
 
+/** La clave de una sola vez que pone la app: lo mismo enviado dos veces se guarda una sola vez. */
+export function IsRequestKey(options?: ValidationOptions): PropertyDecorator {
+  return ValidateBy(
+    {
+      name: 'isRequestKey',
+      validator: {
+        validate: (value: unknown) =>
+          typeof value === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(value),
+        defaultMessage: () => 'La clave de este registro no es válida.',
+      },
+    },
+    options,
+  );
+}
+
 /** Un saldo en pesos: puede ser cero o negativo (una tarjeta de crédito debe plata). */
 export function IsBalance(
   label = 'El saldo',

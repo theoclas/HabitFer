@@ -196,6 +196,7 @@ export async function exportPlanning(prisma: PrismaService, userId: string) {
         dueDate: toDateKey(o.dueDate),
         status: o.status,
         transactionId: o.transactionId,
+        linked: o.linked,
       })),
     })),
     paymentPlans: plans.map((p) => ({
@@ -695,6 +696,7 @@ async function importRecurrings(
         dueDate: parseDateKey(due),
         status,
         transactionId,
+        linked: transactionId !== null && o.linked === true,
       });
     }
   }

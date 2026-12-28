@@ -1,5 +1,6 @@
 import { FinanceAccountKind, FinanceAccountType } from '@prisma/client';
 import {
+  IsBoolean,
   IsEnum,
   IsIn,
   IsOptional,
@@ -8,7 +9,7 @@ import {
   MaxLength,
   ValidateIf,
 } from 'class-validator';
-import { IsBalance, IsDateKey } from './validators';
+import { IsBalance, IsDateKey, IsRequestKey } from './validators';
 
 const NAME_MSG = { message: 'El nombre no puede quedar vacío.' };
 const TYPE_MSG = {
@@ -57,6 +58,12 @@ export class CreateFinanceAccountDto {
   @IsBalance('El saldo inicial')
   openingBalance?: number;
 
+  /** El día en que tenía ese saldo (al empezar el día): lo anotado antes es historia. null = sin fecha. */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsDateKey({ message: 'La fecha del saldo inicial no es válida.' })
+  openingDate?: string | null;
+
   /** Pesos por defecto. */
   @IsOptional()
   @IsIn(CURRENCIES, CURRENCY_MSG)
@@ -98,6 +105,17 @@ export class UpdateFinanceAccountDto {
   @IsBalance('El saldo inicial')
   openingBalance?: number;
 
+  /** El día en que tenía ese saldo (al empezar el día): lo anotado antes es historia. null = sin fecha. */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsDateKey({ message: 'La fecha del saldo inicial no es válida.' })
+  openingDate?: string | null;
+
+  /** Vio cómo queda el saldo y aceptó cambiar el saldo inicial. */
+  @IsOptional()
+  @IsBoolean({ message: 'confirmOpening debe ser verdadero o falso.' })
+  confirmOpening?: boolean;
+
   /** Solo si la cuenta todavía no tiene movimientos ni créditos. */
   @IsOptional()
   @IsIn(CURRENCIES, CURRENCY_MSG)
@@ -113,6 +131,11 @@ export class ReconcileAccountDto {
   @IsOptional()
   @IsDateKey({ message: 'La fecha del saldo no es válida.' })
   date?: string;
+
+  /** La pone la app: lo mismo enviado dos veces (doble toque, reintento) se guarda una sola vez. */
+  @IsOptional()
+  @IsRequestKey()
+  idempotencyKey?: string;
 }
 
 export class ListAccountsQuery {

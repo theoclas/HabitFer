@@ -11,15 +11,18 @@ import {
   createTransaction,
   deleteTransaction,
   fetchQuick,
+  linkRecurring,
   parseMoneyText,
   teachKeyword,
   updateTransaction,
 } from "../api";
 import { useFinanceContext, type QuickAddRequest } from "../context/FinanceContext";
-import { currencyHasCents, formatCop, formatMoneyIn, formatThousands } from "../money";
+import { newPaymentKey } from "../credit-payments";
+import { currencyHasCents, formatCop, formatMoneyIn, formatThousands, fullDate } from "../money";
 import { keypadAmount, keypadDigits, keypadPress } from "../movements";
 import {
   ENTRY_TYPE_LABELS,
+  type CreatedMovement,
   type EntryType,
   type FinanceAccount,
   type FinanceAccountType,
@@ -32,6 +35,7 @@ import { AccountChips } from "./AccountChips";
 import { CategoryChips, CategoryPickerModal } from "./CategoryPicker";
 import { Keypad } from "./Keypad";
 import { MoneyInput } from "./MoneyInput";
+import { useCreateTransaction } from "./useCreateTransaction";
 
 type Draft = {
   type: EntryType;
@@ -162,6 +166,7 @@ function QuickAddBody({ request }: { request: QuickAddRequest }) {
   const [quick, setQuick] = useState<QuickData | null>(null);
   const [showMerchant, setShowMerchant] = useState(Boolean(edit?.merchant));
   const [saving, setSaving] = useState(false);
+  const create = useCreateTransaction();
   const today = todayKey();
 
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
@@ -175,6 +180,10 @@ function QuickAddBody({ request }: { request: QuickAddRequest }) {
   const cents = currencyHasCents(fromCur);
   const toAmount = crossCurrency ? keypadAmount(draft.toDigits) : 0;
   const kind = draft.type === "INCOME" ? "INCOME" : "EXPENSE";
+  // De antes del saldo inicial: queda como historia (ese saldo ya lo tiene en cuenta).
+  const beforeOpening = [draft.accountId, transfer ? draft.toAccountId : null]
+    .map((id) => accounts.find((a) => a.id === id))
+    .filter((a) => a?.openingDate && draft.date < a.openingDate);
 
   // «Lo de siempre» (solo al anotar algo nuevo).
   useEffect(() => {
@@ -230,31 +239,58 @@ function QuickAddBody({ request }: { request: QuickAddRequest }) {
 
   const close = () => closeQuickAdd();
 
-  const afterCreate = (item: MovementItem) => {
+  const afterCreate = (item: CreatedMovement) => {
     close();
     bumpData();
     const key = `tx-${item.id}`;
+    const duty = item.responsibility;
     notification.open({
       key,
-      title: `Anotado: ${formatMoneyIn(item.amount, item.currency)}`,
-      description: describe(item),
+      title: item.duplicate ? "Ya estaba anotado: no se repitió" : `Anotado: ${formatMoneyIn(item.amount, item.currency)}`,
+      description: duty ? (
+        <>
+          {describe(item)} ¿Es el pago de «{duty.name}» del {fullDate(duty.dueDate)}? Márcalo para que no salga como pendiente.
+        </>
+      ) : (
+        describe(item)
+      ),
       placement: isMobile ? "top" : "bottomRight",
-      duration: 6,
+      duration: duty ? 15 : 6,
       actions: (
-        <Button
-          size="small"
-          onClick={() => {
-            notification.destroy(key);
-            void deleteTransaction(item.id)
-              .then(() => {
-                bumpData();
-                message.success("Listo, se quitó");
-              })
-              .catch((err: unknown) => message.error(apiErrorMessage(err, "No se pudo deshacer")));
-          }}
-        >
-          Deshacer
-        </Button>
+        <div className="ff-actions" style={{ justifyContent: "flex-end" }}>
+          <Button
+            size="small"
+            onClick={() => {
+              notification.destroy(key);
+              void deleteTransaction(item.id)
+                .then(() => {
+                  bumpData();
+                  message.success("Listo, se quitó");
+                })
+                .catch((err: unknown) => message.error(apiErrorMessage(err, "No se pudo deshacer")));
+            }}
+          >
+            Deshacer
+          </Button>
+          {duty && (
+            <Button
+              size="small"
+              type="primary"
+              onClick={() => {
+                notification.destroy(key);
+                void linkRecurring(duty.recurringId, duty.dueDate, item.id)
+                  .then((r) => {
+                    bumpData();
+                    if (r.alreadyConfirmed) message.info(`«${duty.name}» ya estaba pagada`);
+                    else message.success(`«${duty.name}» quedó pagada con este gasto`);
+                  })
+                  .catch((err: unknown) => message.error(apiErrorMessage(err, "No se pudo marcar")));
+              }}
+            >
+              Sí, marcarla pagada
+            </Button>
+          )}
+        </div>
       ),
     });
   };
@@ -304,7 +340,8 @@ function QuickAddBody({ request }: { request: QuickAddRequest }) {
           source: raw ? "TEXT" : "MANUAL",
           ...(raw ? { rawText: raw } : {}),
         };
-        const item = await createTransaction(payload);
+        const item = await create(payload);
+        if (!item) return;
         rememberAccount(draft.type, draft.accountId);
         afterCreate(item);
       }
@@ -318,7 +355,7 @@ function QuickAddBody({ request }: { request: QuickAddRequest }) {
   const saveShortcut = async (s: { type: "INCOME" | "EXPENSE"; accountId: string; amount: number; categoryId: string | null; merchant: string | null; label: string | null }) => {
     setSaving(true);
     try {
-      const item = await createTransaction({
+      const item = await create({
         type: s.type,
         accountId: s.accountId,
         amount: s.amount,
@@ -328,7 +365,7 @@ function QuickAddBody({ request }: { request: QuickAddRequest }) {
         ...(s.merchant ? { merchant: s.merchant } : {}),
         source: "SHORTCUT",
       });
-      afterCreate(item);
+      if (item) afterCreate(item);
     } catch (err) {
       message.error(apiErrorMessage(err, "No se pudo anotar"));
     } finally {
@@ -390,6 +427,7 @@ function QuickAddBody({ request }: { request: QuickAddRequest }) {
             return;
           }
           const key = `del-${edit.id}`;
+          const undoKey = newPaymentKey();
           notification.open({
             key,
             title: "Movimiento borrado",
@@ -406,7 +444,10 @@ function QuickAddBody({ request }: { request: QuickAddRequest }) {
                     accountId: edit.accountId,
                     ...(edit.toAccountId ? { toAccountId: edit.toAccountId } : {}),
                     amount: edit.amount,
+                    ...(edit.toAmount ? { toAmount: edit.toAmount } : {}),
                     date: edit.date,
+                    idempotencyKey: undoKey,
+                    confirmDuplicate: true,
                     ...(edit.type === "TRANSFER" ? {} : { categoryId: edit.categoryId }),
                     ...(edit.note ? { note: edit.note } : {}),
                     ...(edit.merchant && edit.type !== "TRANSFER" ? { merchant: edit.merchant } : {}),
@@ -666,6 +707,14 @@ function QuickAddBody({ request }: { request: QuickAddRequest }) {
               style={{ width: 150 }}
             />
           </div>
+          {beforeOpening.map(
+            (a) =>
+              a && (
+                <p key={a.id} className="ff-note ff-note--info">
+                  El saldo inicial de {a.name} es del {fullDate(a.openingDate!)}: esto queda como historia y no cambia su saldo.
+                </p>
+              ),
+          )}
         </section>
 
         <section className="ff-qa__section">

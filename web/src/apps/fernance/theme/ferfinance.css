@@ -909,6 +909,35 @@ button.ff-row:focus-visible { outline: 2px solid var(--ff-oro-fill); outline-off
 .ff-note--error { background: var(--ff-cobre-soft); border-left-color: var(--ff-cobre); color: var(--ff-ink); }
 .ff-note .ff-chip { margin-right: 4px; }
 
+/* Datos guardados en el teléfono: no son los de ahora */
+.ff-saved {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-bottom: 14px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border-left: 3px solid var(--ff-oro-fill);
+  background: var(--ff-oro-soft);
+  color: var(--ff-ink);
+  font-size: 0.86rem;
+  line-height: 1.4;
+}
+.ff-saved .ff-linkbtn { margin-left: -4px; }
+
+/* «Ya lo anotaste»: los movimientos que pueden ser este pago */
+.ff-matches { display: grid; gap: 8px; }
+.ff-matches ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.ff-matches li { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ff-matches li > span { min-width: 0; overflow-wrap: anywhere; }
+
+/* Cambios del saldo inicial de una cuenta */
+.ff-changes { font-size: 0.86rem; color: var(--ff-body); margin-bottom: 18px; }
+.ff-changes summary { cursor: pointer; font-weight: 600; }
+.ff-changes ul { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 6px; }
+
 /* Tasa */
 .ff-rate { display: grid; gap: 8px; }
 .ff-rate__row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 8px; }

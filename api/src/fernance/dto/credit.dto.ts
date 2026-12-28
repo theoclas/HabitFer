@@ -41,6 +41,18 @@ export class CreateCreditDto {
   firstDueDate!: string;
 }
 
+/** Lo que hace falta para ver las cuotas de un crédito sin tasa antes de guardarlo. */
+export class SimplePlanPreviewDto {
+  @IsMoney('El valor total')
+  totalAmount!: number;
+
+  @IsMoney('La cuota')
+  installmentAmount!: number;
+
+  @IsDateKey({ message: 'La fecha de la primera cuota no es válida.' })
+  firstDueDate!: string;
+}
+
 /** Nombre, cuenta, estado y cuota, y los datos generales (tipo, entidad, número de la obligación…). */
 export class UpdateCreditDto extends GeneralInfoDto {
   @IsOptional()

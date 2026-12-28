@@ -24,10 +24,18 @@ const inst = (
   dueKey,
   amount,
   status: 'PENDING',
-  paidKey: null,
-  paidAmount: null,
-  paidAccountId: null,
   ...extra,
+});
+
+/** Una cuota pagada con «Pagar»: el día, y si hace falta el valor y la cuenta de donde salió. */
+const paidOn = (
+  id: string,
+  dateKey: string,
+  amount: number,
+  accountId = 'per',
+): Partial<SummaryInstallment> => ({
+  status: 'PAID',
+  paid: { id, dateKey, amount, accountId, markedAt: null, breakdown: null },
 });
 
 const credit = (
@@ -135,12 +143,12 @@ describe('buildSummary', () => {
   });
 
   it('lo pagado cuenta el día real, por el valor real y en la cuenta de donde salió', () => {
-    const paid = inst('p', '2026-10-31', 300_000, {
-      status: 'PAID',
-      paidKey: '2026-11-03',
-      paidAmount: 310_000,
-      paidAccountId: 'neg',
-    });
+    const paid = inst(
+      'p',
+      '2026-10-31',
+      300_000,
+      paidOn('p', '2026-11-03', 310_000, 'neg'),
+    );
     const s = buildSummary({
       ...base,
       range: NOV,
@@ -189,10 +197,12 @@ describe('buildSummary', () => {
         credit(
           'tv',
           [
-            inst('p', '2026-11-02', 100_000, {
-              status: 'PAID',
-              paidKey: '2026-11-02',
-            }),
+            inst(
+              'p',
+              '2026-11-02',
+              100_000,
+              paidOn('p', '2026-11-02', 100_000),
+            ),
             inst('o', '2026-10-31', 100_000),
             inst('f', '2026-12-31', 100_000),
           ],
@@ -231,10 +241,7 @@ describe('buildSummary', () => {
     ];
     const credits = [
       credit('moto', [
-        inst('p', '2026-11-05', 600_000, {
-          status: 'PAID',
-          paidKey: '2026-11-05',
-        }),
+        inst('p', '2026-11-05', 600_000, paidOn('p', '2026-11-05', 600_000)),
       ]),
     ];
     const s = buildSummary({ ...base, range: NOV, transactions, credits });
@@ -364,8 +371,7 @@ describe('buildSummary', () => {
             // Pagada por el pago de abajo: no cuenta otra vez.
             inst('a', '2026-11-05', 600_000, {
               status: 'PAID',
-              paidKey: '2026-11-05',
-              paidByPayments: true,
+              paid: null,
             }),
             // La siguiente quedó pagada en parte (200.000 de 600.000).
             inst('b', '2026-11-20', 600_000, { covered: 200_000 }),

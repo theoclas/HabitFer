@@ -21,7 +21,6 @@ import {
   parseMoneyCents,
   parseMoneyInput,
   parsePercentInput,
-  previewInstallments,
 } from "./money.ts";
 
 test("formatCop: pesos sin centavos y con punto de miles", () => {
@@ -62,12 +61,6 @@ test("addMonthsKey: del 31 al último día del mes, sin saltarse meses", () => {
   assert.equal(addMonthsKey("2027-01-31", 1), "2027-02-28");
   assert.equal(addMonthsKey("2028-01-31", 1), "2028-02-29");
   assert.equal(addMonthsKey("2026-12-15", 2), "2027-02-15");
-});
-
-test("previewInstallments: igual que la API", () => {
-  assert.deepEqual(previewInstallments(1000000, 333333, "2026-12-05"), { count: 4, last: 1, lastKey: "2027-03-05" });
-  assert.deepEqual(previewInstallments(1200000, 300000, "2026-10-31"), { count: 4, last: 300000, lastKey: "2027-01-31" });
-  assert.equal(previewInstallments(100, 200, "2026-01-01"), null);
 });
 
 test("dueLabel", () => {

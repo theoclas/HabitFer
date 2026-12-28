@@ -35,6 +35,7 @@ import {
 import {
   ConfirmRecurringDto,
   CreateRecurringDto,
+  LinkRecurringDto,
   ListRecurringQuery,
   OccurrenceDto,
   UpdateRecurringDto,
@@ -264,6 +265,26 @@ export class FernanceRecurringController {
     return this.recurring.confirm(user.userId, id, dto);
   }
 
+  /** Los movimientos ya anotados que pueden ser el pago de esa vez. */
+  @Get(':id/matches')
+  matches(
+    @CurrentUser() user: AuthUserPayload,
+    @Param('id') id: string,
+    @Query() q: OccurrenceDto,
+  ) {
+    return this.recurring.matches(user.userId, id, q.dueDate);
+  }
+
+  /** Marca esa vez con un movimiento que ya estaba anotado (no crea otro). */
+  @Post(':id/link')
+  link(
+    @CurrentUser() user: AuthUserPayload,
+    @Param('id') id: string,
+    @Body() dto: LinkRecurringDto,
+  ) {
+    return this.recurring.link(user.userId, id, dto);
+  }
+
   @Post(':id/skip')
   skip(
     @CurrentUser() user: AuthUserPayload,
@@ -273,7 +294,7 @@ export class FernanceRecurringController {
     return this.recurring.skip(user.userId, id, dto);
   }
 
-  /** Deshace la confirmación (borra su movimiento) o el «saltar». */
+  /** Deshace la confirmación (borra el movimiento que ella creó) o el «saltar». */
   @Post(':id/unconfirm')
   unconfirm(
     @CurrentUser() user: AuthUserPayload,

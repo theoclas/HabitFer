@@ -20,6 +20,7 @@ import { useIsMobile } from "../../../hooks/useIsMobile";
 import { AppSwitcher } from "../../../platform/AppSwitcher";
 import { setLastApp } from "../../../platform/apps";
 import { QuickAddSheet } from "../components/QuickAddSheet";
+import { SavedDataNotice } from "../components/SavedDataNotice";
 import { FinanceProvider, useFinanceContext } from "../context/FinanceContext";
 import { tumbagaThemeFor } from "../theme/tumbagaTheme";
 import { useFfTheme, type FfThemePref } from "../theme/useFfTheme";
@@ -180,6 +181,7 @@ function ShellBody({ pref, setPref }: { pref: FfThemePref; setPref: (p: FfThemeP
       </header>
 
       <main className="ff-main">
+        <SavedDataNotice />
         <Outlet />
       </main>
 

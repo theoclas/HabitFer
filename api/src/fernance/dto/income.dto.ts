@@ -1,5 +1,5 @@
 import { IsOptional, IsString, Matches, MaxLength } from 'class-validator';
-import { IsDateKey, IsMoney } from './validators';
+import { IsDateKey, IsMoney, IsRequestKey } from './validators';
 
 const ACCOUNT_MSG = { message: 'Elige una cuenta.' };
 
@@ -20,6 +20,11 @@ export class CreateIncomeDto {
     message: 'La descripción es demasiado larga (máximo 200 letras).',
   })
   description?: string;
+
+  /** La pone la app: lo mismo enviado dos veces (doble toque, reintento) se guarda una sola vez. */
+  @IsOptional()
+  @IsRequestKey()
+  idempotencyKey?: string;
 }
 
 export class UpdateIncomeDto {

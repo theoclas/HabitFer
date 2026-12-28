@@ -71,15 +71,6 @@ export function addMonthsKey(key: string, months: number): string {
   return `${yy}-${String(mm + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
-/** Cómo quedarían las cuotas de un crédito nuevo (igual que la API): todas iguales y la última con lo que falte. */
-export function previewInstallments(total: number, cuota: number, firstKey: string): { count: number; last: number; lastKey: string } | null {
-  const t = Math.round(total);
-  const c = Math.round(cuota);
-  if (!(t >= 1) || !(c >= 1) || c > t || !firstKey) return null;
-  const count = Math.ceil(t / c);
-  return { count, last: t - c * (count - 1), lastKey: addMonthsKey(firstKey, count - 1) };
-}
-
 /* ---------- Créditos con tasa: centavos, tasas y fechas largas ---------- */
 
 const MONTHS_LONG = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];

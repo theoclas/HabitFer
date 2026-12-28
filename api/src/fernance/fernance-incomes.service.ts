@@ -1,10 +1,15 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { FinanceTxSource, FinanceTxType, type Prisma } from '@prisma/client';
 import { parseDateKey, toDateKey } from '../common/date.utils';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateIncomeDto, UpdateIncomeDto } from './dto/income.dto';
 import { decimalToNumber, roundPesos } from './fernance.utils';
 import { FernanceAccountsService } from './fernance-accounts.service';
+import { FernanceRequestKeysService } from './fernance-request-keys.service';
 
 const ACCOUNT_SELECT = {
   select: { id: true, name: true, color: true },
@@ -41,6 +46,7 @@ export class FernanceIncomesService {
   constructor(
     private prisma: PrismaService,
     private accounts: FernanceAccountsService,
+    private keys: FernanceRequestKeysService,
   ) {}
 
   async list(userId: string, accountId?: string, from?: string, to?: string) {
@@ -70,19 +76,41 @@ export class FernanceIncomesService {
   }
 
   async create(userId: string, dto: CreateIncomeDto) {
-    await this.accounts.assertActiveAccount(userId, dto.accountId);
-    const row = await this.prisma.financeTransaction.create({
-      data: {
-        userId,
-        type: FinanceTxType.INCOME,
-        accountId: dto.accountId,
-        amount: roundPesos(dto.amount),
-        date: parseDateKey(dto.date),
-        note: dto.description?.trim() || null,
-        source: FinanceTxSource.MANUAL,
-      },
-      include: { account: ACCOUNT_SELECT },
-    });
+    const { idempotencyKey, ...body } = dto;
+    const request = {
+      userId,
+      kind: 'INCOME' as const,
+      key: idempotencyKey,
+      body,
+    };
+    let saved = await this.keys.prior(request);
+    if (!saved) {
+      await this.accounts.assertActiveAccount(userId, dto.accountId);
+      saved = await this.keys.once(request, async (tx) => {
+        const row = await tx.financeTransaction.create({
+          data: {
+            userId,
+            type: FinanceTxType.INCOME,
+            accountId: dto.accountId,
+            amount: roundPesos(dto.amount),
+            date: parseDateKey(dto.date),
+            note: dto.description?.trim() || null,
+            source: FinanceTxSource.MANUAL,
+          },
+        });
+        return row.id;
+      });
+    }
+    const row = saved.id
+      ? await this.prisma.financeTransaction.findFirst({
+          where: { id: saved.id, userId },
+          include: { account: ACCOUNT_SELECT },
+        })
+      : null;
+    if (!row)
+      throw new ConflictException(
+        'Ese ingreso ya se había guardado y después se borró. Si hace falta, anótalo otra vez.',
+      );
     return serializeIncome(row);
   }
 

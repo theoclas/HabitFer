@@ -20,6 +20,7 @@ import {
   IsMoneyOrZero,
   IsNotCardNumber,
   IsPaymentAmount,
+  IsRequestKey,
 } from './validators';
 
 /** De dónde sale la tasa de una tarjeta o de una compra: del extracto o el contrato, o supuesta por ti. */
@@ -306,6 +307,11 @@ export class CreateCardPurchaseDto extends CardPurchaseDto {
   @ValidateIf(notNull)
   @IsString({ message: 'La categoría no es válida.' })
   categoryId?: string | null;
+
+  /** La pone la app: lo mismo enviado dos veces (doble toque, reintento) se guarda una sola vez. */
+  @IsOptional()
+  @IsRequestKey()
+  idempotencyKey?: string;
 }
 
 export class UpdateCardPurchaseDto {

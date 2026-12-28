@@ -118,7 +118,9 @@ export function ResponsibilitiesPage() {
   const undoPaid = (r: Responsibility, dueDate: string) =>
     modal.confirm({
       title: `¿Deshacer el pago de «${r.name}»?`,
-      content: "Se borra el movimiento que se anotó al pagarla y vuelve a quedar por pagar.",
+      content: r.occurrences.some((o) => o.dueDate === dueDate && o.linked)
+        ? "Vuelve a quedar por pagar. El gasto con que la marcaste se queda en tus movimientos."
+        : "Se borra el movimiento que se anotó al pagarla y vuelve a quedar por pagar.",
       okText: "Deshacer",
       okButtonProps: { danger: true },
       cancelText: "Cancelar",

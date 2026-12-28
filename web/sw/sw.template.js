@@ -45,6 +45,15 @@ function timeout(ms) {
   return new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), ms));
 }
 
+/** La copia guardada, con el momento en que el servidor la mando: la pantalla dice de cuando son los datos. */
+function withSavedAt(cached) {
+  const at = Date.parse(cached.headers.get("Date") || "");
+  if (!Number.isFinite(at)) return cached;
+  const headers = new Headers(cached.headers);
+  headers.set("x-hf-saved-at", new Date(at).toISOString());
+  return new Response(cached.body, { status: cached.status, statusText: cached.statusText, headers });
+}
+
 /** Red primero (para tener datos frescos) y, sin señal, lo ultimo que se vio. */
 async function networkFirst(request, cacheName, ms) {
   const cache = await caches.open(cacheName);
@@ -56,7 +65,7 @@ async function networkFirst(request, cacheName, ms) {
     return response;
   } catch (err) {
     const cached = await cache.match(request);
-    if (cached) return cached;
+    if (cached) return withSavedAt(cached);
     throw err;
   }
 }

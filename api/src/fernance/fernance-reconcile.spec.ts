@@ -3,12 +3,17 @@ import {
   ConflictException,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
 import { FinanceExportService } from './finance-export.service';
 import { FernanceCreditFinanceService } from './fernance-credit-finance.service';
 import { FernanceCreditPaymentsService } from './fernance-credit-payments.service';
 import { FernanceCreditsService } from './fernance-credits.service';
 import { FernanceReconcileService } from './fernance-reconcile.service';
+import {
+  fromJson,
+  isPlain,
+  memoryPrisma,
+  type Row,
+} from './testing/memory-prisma';
 
 /**
  * «Conciliar con el banco», el servicio completo sobre una base en memoria: comparar, guardar, corregir y deshacer.
@@ -21,270 +26,6 @@ beforeEach(() => {
 afterEach(() => {
   jest.useRealTimers();
 });
-
-// ---------------------------------------------------------------- una base en memoria, con las tablas del esquema
-
-type Row = Record<string, unknown>;
-type Args = {
-  where?: Row;
-  data?: Row | Row[];
-  include?: Row;
-  select?: Row;
-  orderBy?: Row | Row[];
-  take?: number;
-};
-const MODELS = new Map(Prisma.dmmf.datamodel.models.map((m) => [m.name, m]));
-type Field = Prisma.DMMF.Field;
-
-/** Lo que quedaría de pasar algo por JSON (como sale en la respuesta). */
-const fromJson = (text: string) => JSON.parse(text) as Row;
-const isPlain = (v: unknown): v is Row =>
-  typeof v === 'object' &&
-  v !== null &&
-  !Array.isArray(v) &&
-  !(v instanceof Date) &&
-  !Prisma.Decimal.isDecimal(v);
-const comparable = (v: unknown): string | number | boolean | null => {
-  if (v === null || v === undefined) return null;
-  if (v instanceof Date) return v.getTime();
-  if (Prisma.Decimal.isDecimal(v)) return v.toNumber();
-  return v as string | number | boolean;
-};
-
-/** Hace lo que haría MySQL con estas tablas: centavos, claves únicas, relaciones y deshacer si algo falla. */
-function memoryPrisma() {
-  let tables = new Map<string, Row[]>();
-  let made = 0;
-  const rowsOf = (model: string) => {
-    if (!tables.has(model)) tables.set(model, []);
-    return tables.get(model)!;
-  };
-  const fieldsOf = (model: string) => MODELS.get(model)!.fields;
-  const field = (model: string, name: string): Field => {
-    const f = fieldsOf(model).find((x) => x.name === name);
-    if (!f) throw new Error(`${model} no tiene «${name}»`);
-    return f;
-  };
-  const store = (f: Field, v: unknown): unknown => {
-    if (v === undefined || v === null) return null;
-    if (f.type === 'Json')
-      return v === Prisma.JsonNull ? null : fromJson(JSON.stringify(v));
-    if (f.type === 'Decimal') {
-      const scale = Number((f.nativeType?.[1] as string[] | undefined)?.[1]);
-      const d = new Prisma.Decimal((v as { toString(): string }).toString());
-      return Number.isFinite(scale) ? d.toDecimalPlaces(scale) : d;
-    }
-    return v;
-  };
-  const related = (row: Row, f: Field): Row[] => {
-    if (f.relationFromFields?.length)
-      return rowsOf(f.type).filter((r) =>
-        f.relationFromFields!.every(
-          (from, k) =>
-            row[from] !== null && row[from] === r[f.relationToFields![k]],
-        ),
-      );
-    const back = fieldsOf(f.type).find(
-      (x) => x.relationName === f.relationName && x.relationFromFields?.length,
-    )!;
-    return rowsOf(f.type).filter((r) =>
-      back.relationFromFields!.every(
-        (from, k) => r[from] === row[back.relationToFields![k]],
-      ),
-    );
-  };
-  const test = (value: unknown, cond: unknown): boolean => {
-    const v = comparable(value);
-    if (!isPlain(cond)) return v === comparable(cond);
-    return Object.entries(cond).every(([op, x]) => {
-      if (op === 'in') return (x as unknown[]).map(comparable).includes(v);
-      if (op === 'not') return isPlain(x) ? !test(v, x) : v !== comparable(x);
-      const other = comparable(x);
-      if (v === null || other === null) return false;
-      if (op === 'gt') return v > other;
-      if (op === 'gte') return v >= other;
-      if (op === 'lt') return v < other;
-      if (op === 'lte') return v <= other;
-      throw new Error(`Filtro sin soporte: ${op}`);
-    });
-  };
-  const match = (model: string, row: Row, where: Row = {}): boolean =>
-    Object.entries(where).every(([key, cond]) => {
-      if (cond === undefined) return true;
-      if (key === 'OR')
-        return (cond as Row[]).some((w) => match(model, row, w));
-      if (key === 'NOT') return !match(model, row, cond as Row);
-      if (key.includes('_') && isPlain(cond)) return match(model, row, cond);
-      const f = field(model, key);
-      if (f.kind !== 'object') return test(row[key], cond);
-      const rows = related(row, f);
-      const { some, is } = cond as { some?: Row; is?: Row };
-      return rows.some((r) => match(f.type, r, some ?? is));
-    });
-  const sorted = (rows: Row[], orderBy?: Row | Row[]) => {
-    const keys = (
-      Array.isArray(orderBy) ? orderBy : orderBy ? [orderBy] : []
-    ).map((o) => Object.entries(o)[0] as [string, 'asc' | 'desc']);
-    return [...rows].sort((a, b) => {
-      for (const [k, dir] of keys) {
-        const x = comparable(a[k]) ?? -Infinity;
-        const y = comparable(b[k]) ?? -Infinity;
-        if (x !== y) return (x < y ? -1 : 1) * (dir === 'asc' ? 1 : -1);
-      }
-      return 0;
-    });
-  };
-  const read = (model: string, row: Row, args: Args): Row => {
-    const own = fieldsOf(model).filter((f) => f.kind !== 'object');
-    const pick = args.select ?? args.include ?? {};
-    const out: Row = {};
-    for (const f of own)
-      if (!args.select || args.select[f.name]) out[f.name] = row[f.name];
-    for (const [name, sub] of Object.entries(pick)) {
-      const f = field(model, name);
-      if (f.kind !== 'object' || !sub) continue;
-      const a: Args = isPlain(sub) ? sub : {};
-      const list = sorted(
-        related(row, f).filter((r) => match(f.type, r, a.where)),
-        a.orderBy,
-      )
-        .slice(0, a.take)
-        .map((r) => read(f.type, r, a));
-      out[name] = f.isList ? list : (list[0] ?? null);
-    }
-    return out;
-  };
-  const insert = (model: string, data: Row): Row => {
-    made++;
-    const row: Row = {};
-    const nested: [Field, Row[]][] = [];
-    for (const key of Object.keys(data)) {
-      const f = field(model, key);
-      if (f.kind === 'object')
-        nested.push([f, (data[key] as { create: Row[] }).create]);
-    }
-    for (const f of fieldsOf(model)) {
-      if (f.kind === 'object') continue;
-      let v = data[f.name];
-      if (v === undefined) {
-        if (f.isId) v = `${model}-${made}`;
-        else if (f.type === 'DateTime' && (f.isUpdatedAt || f.hasDefaultValue))
-          v = new Date(Date.now() + made);
-        else if (f.hasDefaultValue) v = f.default;
-      }
-      row[f.name] = store(f, v);
-      if (row[f.name] === null && f.isRequired)
-        throw new Error(`Falta ${model}.${f.name}`);
-    }
-    const uniques = [
-      ...MODELS.get(model)!.uniqueFields,
-      ...fieldsOf(model)
-        .filter((f) => f.isUnique)
-        .map((f) => [f.name]),
-    ];
-    for (const keys of uniques)
-      if (
-        keys.every((k) => row[k] !== null) &&
-        rowsOf(model).some((r) => keys.every((k) => r[k] === row[k]))
-      )
-        throw new Prisma.PrismaClientKnownRequestError('repetido', {
-          code: 'P2002',
-          clientVersion: 'test',
-        });
-    rowsOf(model).push(row);
-    for (const [f, list] of nested) {
-      const back = fieldsOf(f.type).find(
-        (x) =>
-          x.relationName === f.relationName && x.relationFromFields?.length,
-      )!;
-      for (const child of list)
-        insert(f.type, { ...child, [back.relationFromFields![0]]: row.id });
-    }
-    return row;
-  };
-  const change = (model: string, row: Row, data: Row) => {
-    for (const [k, v] of Object.entries(data))
-      if (v !== undefined) row[k] = store(field(model, k), v);
-  };
-  const delegate = (model: string) => {
-    const find = (args: Args) =>
-      sorted(
-        rowsOf(model).filter((r) => match(model, r, args.where)),
-        args.orderBy,
-      ).slice(0, args.take);
-    const one = (args: Args) => {
-      const [row] = find(args);
-      return row ? read(model, row, args) : null;
-    };
-    const must = (args: Args) => {
-      const row = one(args);
-      if (!row) throw new Error(`No está: ${model}`);
-      return row;
-    };
-    const wrap =
-      <T>(fn: (args: Args) => T) =>
-      (args: Args = {}) =>
-        new Promise<T>((resolve) => resolve(fn(args)));
-    return {
-      findFirst: wrap(one),
-      findUnique: wrap(one),
-      findFirstOrThrow: wrap(must),
-      findUniqueOrThrow: wrap(must),
-      findMany: wrap((a) => find(a).map((r) => read(model, r, a))),
-      count: wrap((a) => find(a).length),
-      aggregate: wrap((a) => ({
-        _max: {
-          version: find(a).reduce<number | null>(
-            (m, r) => Math.max(m ?? 0, r.version as number),
-            null,
-          ),
-        },
-      })),
-      create: wrap((a) => read(model, insert(model, a.data as Row), a)),
-      createMany: wrap((a) => {
-        const list = a.data as Row[];
-        list.forEach((d) => insert(model, d));
-        return { count: list.length };
-      }),
-      update: wrap((a) => {
-        const [row] = find({ where: a.where });
-        if (!row) throw new Error(`No está: ${model}`);
-        change(model, row, a.data as Row);
-        return read(model, row, a);
-      }),
-      updateMany: wrap((a) => {
-        const list = find({ where: a.where });
-        list.forEach((r) => change(model, r, a.data as Row));
-        return { count: list.length };
-      }),
-    };
-  };
-  const delegates = Object.fromEntries(
-    [...MODELS.keys()].map((m) => [
-      m[0].toLowerCase() + m.slice(1),
-      delegate(m),
-    ]),
-  );
-  const client = {
-    ...delegates,
-    $queryRaw: (_sql: TemplateStringsArray, id: string, userId: string) =>
-      Promise.resolve(
-        rowsOf('Credit').filter((c) => c.id === id && c.userId === userId),
-      ),
-    $transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
-      const before = new Map(
-        [...tables].map(([k, rows]) => [k, rows.map((r) => ({ ...r }))]),
-      );
-      try {
-        return await fn(client);
-      } catch (e) {
-        tables = before;
-        throw e;
-      }
-    },
-  };
-  return { client, rowsOf, insert };
-}
 
 // ---------------------------------------------------------------- un crédito de mentiras
 
@@ -785,7 +526,7 @@ describe('Aplicar y deshacer con créditos distintos', () => {
   });
 });
 
-describe('Respaldo de las conciliaciones (v8)', () => {
+describe('Respaldo de las conciliaciones', () => {
   /** Lo mismo sin los datos que cambian al importar: los ids y cuándo se guardó. */
   const plain = (v: unknown): unknown => {
     if (Array.isArray(v)) return v.map(plain);
@@ -821,7 +562,7 @@ describe('Respaldo de las conciliaciones (v8)', () => {
     const file = fromJson(
       JSON.stringify(await service(w.client).exportJson('u1')),
     );
-    expect(file.version).toBe(8);
+    expect(file.version).toBe(9);
 
     const { client } = memoryPrisma();
     const report = await service(client).importJson('u1', file);

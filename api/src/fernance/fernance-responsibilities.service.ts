@@ -54,7 +54,12 @@ const INCLUDE = {
     },
   },
   occurrences: {
-    select: { dueDate: true, status: true, transactionId: true },
+    select: {
+      dueDate: true,
+      status: true,
+      transactionId: true,
+      linked: true,
+    },
     orderBy: { dueDate: 'desc' },
     take: 60,
   },

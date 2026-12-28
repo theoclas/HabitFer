@@ -1,10 +1,14 @@
 import { api } from "../../api/client";
 import type {
   AccountPayload,
+  OpeningChange,
+  PlanDraft,
+  RecurringTxMatch,
   BulkPayload,
   CategoryPayload,
   CategoryUpdate,
   CompleteFinancialPayload,
+  CreatedMovement,
   CreateFinancialPayload,
   Credit,
   CreditPayload,
@@ -105,8 +109,20 @@ export async function fetchFinanceAccounts(opts: { archived?: boolean } = {}) {
   return data;
 }
 
+/** Un 409 que pide confirmar (no un error): su mensaje, si es de ese tipo. */
+export function conflictOf(err: unknown, code: string): { message: string } | null {
+  const res = (err as { response?: { status?: number; data?: { code?: unknown; message?: unknown } } })?.response;
+  return res?.status === 409 && res.data?.code === code ? { message: String(res.data.message ?? "") } : null;
+}
+
 export async function createFinanceAccount(payload: AccountPayload) {
   const { data } = await api.post<FinanceAccount>("/fernance/accounts", payload);
+  return data;
+}
+
+/** Los cambios del saldo inicial de una cuenta, el último primero. */
+export async function fetchOpeningChanges(id: string) {
+  const { data } = await api.get<OpeningChange[]>("/fernance/accounts/" + id + "/opening-changes");
   return data;
 }
 
@@ -132,8 +148,8 @@ export async function purgeFinanceAccount(id: string) {
 }
 
 /** Cuadrar con el banco: el saldo que dice el banco (y su fecha, por defecto hoy). */
-export async function reconcileAccount(id: string, balance: number, date?: string) {
-  const { data } = await api.post<ReconcileResult>("/fernance/accounts/" + id + "/reconcile", { balance, ...(date ? { date } : {}) });
+export async function reconcileAccount(id: string, payload: { balance: number; date?: string; idempotencyKey?: string }) {
+  const { data } = await api.post<ReconcileResult>("/fernance/accounts/" + id + "/reconcile", payload);
   return data;
 }
 
@@ -145,7 +161,7 @@ export async function fetchMovements(params: MovementsQuery) {
 }
 
 export async function createTransaction(payload: TransactionPayload) {
-  const { data } = await api.post<MovementItem>("/fernance/transactions", payload);
+  const { data } = await api.post<CreatedMovement>("/fernance/transactions", payload);
   return data;
 }
 
@@ -247,6 +263,18 @@ export async function createCredit(payload: CreditPayload) {
 
 export async function updateCredit(id: string, payload: CreditUpdate) {
   const { data } = await api.patch<Credit>("/fernance/credits/" + id, payload);
+  return data;
+}
+
+/** Cuántas cuotas salen de un total y una cuota (sin tasa), y cuándo termina. No guarda. */
+export async function previewSimpleCredit(payload: { totalAmount: number; installmentAmount: number; firstDueDate: string }, signal?: AbortSignal) {
+  const { data } = await api.post<PlanDraft>("/fernance/credits/simple/preview", payload, { signal });
+  return data;
+}
+
+/** Cómo quedarían las cuotas que faltan al rehacerlas. No guarda. */
+export async function previewReplan(payload: ReplanPayload, signal?: AbortSignal) {
+  const { data } = await api.post<PlanDraft>("/fernance/credits/plan/preview", payload, { signal });
   return data;
 }
 
@@ -498,7 +526,7 @@ export async function previewCardPurchase(payload: CardPurchasePayload & { accou
   return data;
 }
 
-export async function createCardPurchase(accountId: string, payload: CardPurchasePayload) {
+export async function createCardPurchase(accountId: string, payload: CardPurchasePayload & { idempotencyKey?: string }) {
   const { data } = await api.post<CardPurchase>("/fernance/cards/" + accountId + "/purchases", payload);
   return data;
 }
@@ -564,12 +592,24 @@ export async function confirmRecurring(id: string, payload: ConfirmRecurringPayl
   return data;
 }
 
+/** Los movimientos ya anotados que pueden ser el pago de esa vez. */
+export async function fetchRecurringMatches(id: string, dueDate: string, signal?: AbortSignal) {
+  const { data } = await api.get<RecurringTxMatch[]>("/fernance/recurring/" + id + "/matches", { params: { dueDate }, signal });
+  return data;
+}
+
+/** Marca una vez con un movimiento que ya estaba anotado (no crea otro). */
+export async function linkRecurring(id: string, dueDate: string, transactionId: string) {
+  const { data } = await api.post<ConfirmRecurringResult>("/fernance/recurring/" + id + "/link", { dueDate, transactionId });
+  return data;
+}
+
 export async function skipRecurring(id: string, dueDate: string) {
   const { data } = await api.post<Recurring>("/fernance/recurring/" + id + "/skip", { dueDate });
   return data;
 }
 
-/** Deshace lo confirmado o saltado de una vez (borra su movimiento). */
+/** Deshace lo confirmado o saltado de una vez (borra el movimiento que creó; si ya estaba anotado, se queda). */
 export async function unconfirmRecurring(id: string, dueDate: string) {
   const { data } = await api.post<Recurring>("/fernance/recurring/" + id + "/unconfirm", { dueDate });
   return data;

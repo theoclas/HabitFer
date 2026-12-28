@@ -1,4 +1,5 @@
-import { daysBetween, isDateInRange } from './fernance.utils';
+import type { PaidInstallment } from './fernance-credit-outflows';
+import { daysBetween, isDateInRange, roundMoney } from './fernance.utils';
 import {
   installmentToItem,
   movementTotals,
@@ -16,14 +17,11 @@ export type SummaryInstallment = {
   dueKey: string;
   amount: number;
   status: 'PENDING' | 'PAID' | 'SKIPPED';
-  /** Día real del pago (o el día en que se marcó, en pagos viejos). */
-  paidKey: string | null;
-  /** Valor pagado de verdad; null = el de la cuota. */
-  paidAmount: number | null;
-  /** Cuenta de donde salió; null = la del crédito. */
-  paidAccountId: string | null;
-  /** Pagada con «Registrar pago»: cuenta por el pago, no por la cuota. */
-  paidByPayments?: boolean;
+  /**
+   * Lo que salió por ella si se pagó con «Pagar» (`paidWithPagar`). En una pagada con «Registrar pago» va null: cuenta
+   * por el pago, no por la cuota.
+   */
+  paid?: PaidInstallment | null;
   /** Lo que los pagos ya cubrieron de una cuota pendiente (pagada en parte). */
   covered?: number;
 };
@@ -106,7 +104,7 @@ export type SummaryInput = {
 
 const UPCOMING_LIMIT = 6;
 const RECENT_LIMIT = 8;
-const add = (a: number, b: number) => Math.round((a + b) * 100) / 100;
+const add = (a: number, b: number) => roundMoney(a + b);
 
 /**
  * Resumen de un periodo. Reglas:
@@ -185,13 +183,11 @@ export function buildSummary(input: SummaryInput) {
       });
     }
     for (const inst of credit.installments) {
-      if (inst.status === 'PAID' && inst.paidByPayments) continue;
       if (inst.status === 'PAID') {
-        const payAccount = inst.paidAccountId ?? credit.accountId;
+        if (!inst.paid) continue;
+        const { accountId: payAccount, dateKey: key, amount } = inst.paid;
         if (!scope.has(payAccount)) continue;
-        const key = inst.paidKey ?? inst.dueKey;
         if (!isDateInRange(key, range.from, range.to)) continue;
-        const amount = inst.paidAmount ?? inst.amount;
         items.push(
           installmentToItem(
             {
@@ -201,6 +197,7 @@ export function buildSummary(input: SummaryInput) {
               dateKey: key,
               amount,
               accountId: payAccount,
+              breakdown: inst.paid.breakdown,
             },
             lookups,
             scope,

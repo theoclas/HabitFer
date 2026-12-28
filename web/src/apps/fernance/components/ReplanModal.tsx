@@ -2,10 +2,11 @@ import { App, DatePicker, Form, InputNumber, Modal } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
 import { useEffect, useState } from "react";
 import { apiErrorMessage } from "../../habitfer/format";
-import { replanCredit } from "../api";
-import { addMonthsKey, formatCop } from "../money";
+import { previewReplan, replanCredit } from "../api";
+import { formatCop } from "../money";
 import type { Credit } from "../types";
 import { longDate } from "./bits";
+import { useLiveApi } from "./credit/useLiveApi";
 import { MoneyInput } from "./MoneyInput";
 
 type Props = {
@@ -38,13 +39,15 @@ export function ReplanModal({ credit, open, onClose, onDone }: Props) {
   }, [open, credit, form]);
 
   const n = typeof count === "number" && count >= 1 ? Math.trunc(count) : 0;
-  const summary =
-    n && amount && first
-      ? {
-          lastKey: addMonthsKey(first.format("YYYY-MM-DD"), n - 1),
-          total: amount * (n - 1) + (lastAmount ?? amount),
-        }
-      : null;
+  // Las cuotas las calcula la API, con la misma regla con que se guardan.
+  const live = useLiveApi(
+    open && n && n <= 600 && amount && first
+      ? { count: n, amount, firstDueDate: first.format("YYYY-MM-DD"), ...(lastAmount ? { lastAmount } : {}) }
+      : null,
+    previewReplan,
+    300,
+  );
+  const summary = live.data;
 
   const submit = async () => {
     if (!credit) return;
@@ -95,10 +98,16 @@ export function ReplanModal({ credit, open, onClose, onDone }: Props) {
           <MoneyInput placeholder="Igual a las demás" />
         </Form.Item>
       </Form>
-      {summary && (
-        <p className="ff-preview" role="status">
-          {n === 1 ? "Una cuota" : `${n} cuotas`} hasta el {longDate(summary.lastKey)}: faltarían {formatCop(summary.total)}.
+      {live.error ? (
+        <p className="ff-note ff-note--error" role="alert">
+          {live.error}
         </p>
+      ) : (
+        summary?.lastKey && (
+          <p className="ff-preview" role="status">
+            {summary.count === 1 ? "Una cuota" : `${summary.count} cuotas`} hasta el {longDate(summary.lastKey)}: faltarían {formatCop(summary.total)}.
+          </p>
+        )
       )}
     </Modal>
   );

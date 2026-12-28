@@ -1,14 +1,17 @@
 import { Injectable } from '@nestjs/common';
 import {
   CreditMode,
-  CreditPaymentStatus,
   InstallmentStatus,
   type FinanceAccountType,
 } from '@prisma/client';
 import { localTodayKey, parseDateKey, toDateKey } from '../common/date.utils';
 import { PrismaService } from '../prisma/prisma.service';
-import { decimalToNumber, paidKeyOf, parseRange } from './fernance.utils';
-import { paymentTotals } from './fernance-credit-payments.utils';
+import { decimalToNumber, parseRange, roundMoney } from './fernance.utils';
+import {
+  ACTIVE_PAYMENT,
+  paidWithPagar,
+  paymentOutflow,
+} from './fernance-credit-outflows';
 import { FernanceFxService } from './fernance-fx.service';
 import { FernanceLedgerService } from './fernance-ledger.service';
 import { buildSummary } from './fernance-summary.utils';
@@ -62,7 +65,7 @@ export class FernanceSummaryService {
             where: { status: { not: InstallmentStatus.SKIPPED } },
           },
           payments: {
-            where: { status: CreditPaymentStatus.ACTIVE },
+            where: ACTIVE_PAYMENT,
             include: { allocations: true },
           },
         },
@@ -92,34 +95,10 @@ export class FernanceSummaryService {
           dueKey: toDateKey(i.dueDate),
           amount: decimalToNumber(i.amount),
           status: i.status,
-          paidKey: paidKeyOf(i),
-          paidAmount:
-            i.paidAmount === null ? null : decimalToNumber(i.paidAmount),
-          paidAccountId: i.paidAccountId,
-          paidByPayments: i.paidByPayments,
+          paid: paidWithPagar(i, c.accountId),
           covered: decimalToNumber(i.coveredAmount),
         })),
-        payments: c.payments.map((p) => {
-          const t = paymentTotals(p.allocations);
-          return {
-            id: p.id,
-            dateKey: toDateKey(p.date),
-            amount: decimalToNumber(p.amount),
-            accountId: p.accountId,
-            kind: p.kind,
-            extraAmount: decimalToNumber(p.extraAmount),
-            note: p.note,
-            createdAt: p.createdAt.toISOString(),
-            breakdown: {
-              principal:
-                Math.round((t.principal + t.extraPrincipal) * 100) / 100,
-              interest: t.interest,
-              charges: t.charges,
-              other: t.other,
-              waived: t.waived,
-            },
-          };
-        }),
+        payments: c.payments.map(paymentOutflow),
       })),
     });
 
@@ -141,9 +120,10 @@ export class FernanceSummaryService {
           : (balances.get(a.id) ?? 0),
         reconciledAt: a.reconciledAt ? toDateKey(a.reconciledAt) : null,
       }));
-    const total =
-      Math.round(accounts.reduce((s, a) => s + (a.baseBalance ?? 0), 0) * 100) /
-      100;
+    const total = accounts.reduce(
+      (s, a) => roundMoney(s + (a.baseBalance ?? 0)),
+      0,
+    );
     return {
       ...summary,
       /** La moneda de los totales: la de las cuentas, o pesos si se mezclan. */

@@ -4,7 +4,7 @@ import dayjs from "dayjs";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useIsMobile } from "../../../../hooks/useIsMobile";
 import { apiErrorMessage } from "../../../habitfer/format";
-import { createCredit, createFinancialCredit, engineSolve, updateCredit } from "../../api";
+import { createCredit, createFinancialCredit, engineSolve, previewSimpleCredit, updateCredit } from "../../api";
 import { useFinanceContext } from "../../context/FinanceContext";
 import {
   buildTermsPayload,
@@ -15,8 +15,8 @@ import {
   type GeneralForm,
   type TermsForm,
 } from "../../credit-form";
-import { formatCop, formatMoney, fullDate, previewInstallments } from "../../money";
-import type { Credit, CreditKind, LoanTermsPayload, SolveResponse } from "../../types";
+import { formatCop, formatMoney, fullDate } from "../../money";
+import type { Credit, CreditKind, LoanTermsPayload, PlanDraft, SolveResponse } from "../../types";
 import { MoneyInput } from "../MoneyInput";
 import { Field } from "./Field";
 import { GeneralFields, referenceError } from "./GeneralFields";
@@ -102,7 +102,15 @@ function WizardBody({ onClose, onDone }: { onClose: () => void; onDone: (credit:
   const payload = useMemo(() => buildTermsPayload(terms), [terms]);
   const live = useLiveApi(!simple && step >= 1 && hasTermsData(payload) ? payload : null, engineSolve, 450);
   const result = live.data;
-  const simplePreview = simple && simpleTotal && simpleCuota && simpleFirst ? previewInstallments(simpleTotal, simpleCuota, simpleFirst) : null;
+  // Las cuotas las calcula la API, con la misma regla con que se guardan.
+  const simpleLive = useLiveApi(
+    simple && simpleTotal && simpleCuota && simpleFirst && simpleCuota <= simpleTotal
+      ? { totalAmount: simpleTotal, installmentAmount: simpleCuota, firstDueDate: simpleFirst }
+      : null,
+    previewSimpleCredit,
+    300,
+  );
+  const simplePreview = simpleLive.error ? null : simpleLive.data;
   const refError = referenceError(general.reference);
 
   const pickKind = (k: CreditKind) => {
@@ -128,7 +136,7 @@ function WizardBody({ onClose, onDone }: { onClose: () => void; onDone: (credit:
               : null
       : null;
 
-  const step1Ready = Boolean(name.trim() && account && !refError && (simple ? simplePreview && simpleCuota! <= simpleTotal! : true));
+  const step1Ready = Boolean(name.trim() && account && !refError && (simple ? simplePreview && !simpleLive.loading : true));
   const canSave = simple ? Boolean(step1Ready && simplePreview) : Boolean(step1Ready && result?.status === "OK" && !live.error && !live.loading);
 
   const next = () => {
@@ -268,7 +276,12 @@ function WizardBody({ onClose, onDone }: { onClose: () => void; onDone: (credit:
                     {simpleError}
                   </p>
                 )}
-                {simplePreview && <SimpleSummary total={simpleTotal!} cuota={simpleCuota!} preview={simplePreview} />}
+                {simpleLive.error && (
+                  <p className="ff-note ff-note--error" role="alert">
+                    {simpleLive.error}
+                  </p>
+                )}
+                {simplePreview && <SimpleSummary preview={simplePreview} />}
               </div>
             ) : (
               <>
@@ -302,7 +315,7 @@ function WizardBody({ onClose, onDone }: { onClose: () => void; onDone: (credit:
             </p>
             {simple ? (
               simplePreview ? (
-                <SimpleSummary total={simpleTotal!} cuota={simpleCuota!} preview={simplePreview} />
+                <SimpleSummary preview={simplePreview} />
               ) : (
                 <p className="ff-note ff-note--error">Faltan datos: vuelve al paso anterior.</p>
               )
@@ -338,14 +351,16 @@ function WizardBody({ onClose, onDone }: { onClose: () => void; onDone: (credit:
 }
 
 /** El resumen de un crédito «como antes» (total y cuota, sin tasa). */
-function SimpleSummary({ total, cuota, preview }: { total: number; cuota: number; preview: { count: number; last: number; lastKey: string } }) {
+function SimpleSummary({ preview }: { preview: PlanDraft }) {
+  const { count, amount, last, total } = preview;
+  const end = fullDate(preview.lastKey ?? "");
   return (
     <p className="ff-preview" role="status">
-      {preview.count === 1
-        ? `Una sola cuota de ${formatCop(total)}, el ${fullDate(preview.lastKey)}.`
-        : preview.last === Math.round(cuota)
-          ? `Quedan ${preview.count} cuotas de ${formatCop(cuota)}; la última el ${fullDate(preview.lastKey)}.`
-          : `Quedan ${preview.count} cuotas: ${preview.count - 1} de ${formatCop(cuota)} y la última de ${formatCop(preview.last)}, el ${fullDate(preview.lastKey)}.`}
+      {count === 1
+        ? `Una sola cuota de ${formatCop(total)}, el ${end}.`
+        : last === amount
+          ? `Quedan ${count} cuotas de ${formatCop(amount)}; la última el ${end}.`
+          : `Quedan ${count} cuotas: ${count - 1} de ${formatCop(amount)} y la última de ${formatCop(last)}, el ${end}.`}
     </p>
   );
 }

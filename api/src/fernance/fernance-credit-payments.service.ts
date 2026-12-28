@@ -61,12 +61,12 @@ import {
   CREDIT_INCLUDE,
   FernanceCreditsService,
 } from './fernance-credits.service';
+import { paidWithPagar } from './fernance-credit-outflows';
 import { FernanceAccountsService } from './fernance-accounts.service';
 import {
   currentMonthRange,
   daysBetween,
   decimalToNumber,
-  paidKeyOf,
   roundMoney,
 } from './fernance.utils';
 
@@ -570,9 +570,10 @@ export class FernanceCreditPaymentsService {
     const lastActive = [...payments]
       .filter(isActivePayment)
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
-    const legacy = credit.installments.filter(
-      (i) => i.status === InstallmentStatus.PAID && !i.paidByPayments,
-    );
+    const legacy = credit.installments.flatMap((i) => {
+      const paid = paidWithPagar(i, credit.accountId);
+      return paid ? [{ i, paid }] : [];
+    });
     const month = currentMonthRange(today);
     const inMonth = (k: string | null) =>
       !!k && k >= month.from && k <= month.to;
@@ -580,11 +581,9 @@ export class FernanceCreditPaymentsService {
     for (const p of payments)
       if (isActivePayment(p) && inMonth(toDateKey(p.date)))
         paidThisMonth = roundMoney(paidThisMonth + decimalToNumber(p.amount));
-    for (const i of legacy)
-      if (inMonth(paidKeyOf(i)))
-        paidThisMonth = roundMoney(
-          paidThisMonth + decimalToNumber(i.paidAmount ?? i.amount),
-        );
+    for (const { paid } of legacy)
+      if (inMonth(paid.dateKey))
+        paidThisMonth = roundMoney(paidThisMonth + paid.amount);
     const open = credit.installments.filter(
       (i) => i.status === InstallmentStatus.PENDING,
     );
@@ -617,13 +616,13 @@ export class FernanceCreditPaymentsService {
         /** Desde qué día puede ir su fecha: el de las condiciones con que se repartió. */
         dateFrom: p.terms ? paymentsFromOf(p.terms) : null,
       })),
-      legacy: legacy.map((i) => ({
+      legacy: legacy.map(({ i, paid }) => ({
         installmentId: i.id,
         seq: i.seq,
         dueDate: toDateKey(i.dueDate),
-        date: paidKeyOf(i),
-        amount: decimalToNumber(i.paidAmount ?? i.amount),
-        accountId: i.paidAccountId ?? credit.accountId,
+        date: paid.dateKey,
+        amount: paid.amount,
+        accountId: paid.accountId,
         principalPart:
           i.principalPart === null ? null : decimalToNumber(i.principalPart),
         interestPart:

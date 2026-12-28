@@ -21,6 +21,8 @@ export type FinanceAccount = {
   currency: string;
   color: string | null;
   openingBalance: number;
+  /** El día en que tenía ese saldo: lo anotado antes es historia. null = va antes de todo lo anotado. */
+  openingDate: string | null;
   /** Último cuadre con el banco (AAAA-MM-DD). */
   reconciledAt: string | null;
   reconciledBalance: number | null;
@@ -92,7 +94,33 @@ export type MovementItem = {
   toCurrency?: string | null;
   /** Pesos por unidad de la otra moneda en esa transferencia. */
   fxRate?: number | null;
+  /** Es de antes del saldo inicial de su cuenta: ya está dentro de ese saldo y no lo cambia. */
+  history?: boolean;
 };
+
+/** Una responsabilidad por pagar que este gasto puede estar pagando. */
+export type ResponsibilityMatch = { recurringId: string; name: string; amount: number; dueDate: string; date: string };
+
+/** Lo que devuelve anotar: el movimiento, si ya estaba guardado y la responsabilidad que puede estar pagando. */
+export type CreatedMovement = MovementItem & { duplicate: boolean; responsibility: ResponsibilityMatch | null };
+
+/** Un movimiento ya anotado que puede ser el pago de una vez de un fijo. */
+export type RecurringTxMatch = { id: string; title: string; date: string; amount: number; currency: string; accountName: string };
+
+/** Un cambio del saldo inicial, con lo que le hizo al saldo de ese día. */
+export type OpeningChange = {
+  id: string;
+  previousBalance: number;
+  previousDate: string | null;
+  newBalance: number;
+  newDate: string | null;
+  todayBefore: number;
+  todayAfter: number;
+  createdAt: string;
+};
+
+/** Las cuotas de un crédito sin tasa, calculadas por la API antes de guardar. */
+export type PlanDraft = { count: number; amount: number; last: number; firstKey: string | null; lastKey: string | null; total: number };
 
 export type MovementTotals = {
   income: number;
@@ -1006,6 +1034,10 @@ export type AccountPayload = {
   institution?: string;
   last4?: string;
   openingBalance?: number;
+  /** El día de ese saldo (null = sin fecha: todo lo anotado cuenta). */
+  openingDate?: string | null;
+  /** Vio cómo queda el saldo de hoy y aceptó el cambio. */
+  confirmOpening?: boolean;
   /** COP, USD o EUR. Solo se cambia si la cuenta no tiene movimientos. */
   currency?: string;
 };
@@ -1022,6 +1054,10 @@ export type TransactionPayload = {
   rawText?: string;
   /** Transferencia entre monedas: lo que llegó. */
   toAmount?: number;
+  /** Clave de una sola vez: lo mismo enviado dos veces se guarda una sola vez. */
+  idempotencyKey?: string;
+  /** La persona confirmó que no es el pago que se le parece. */
+  confirmDuplicate?: boolean;
 };
 export type TransactionUpdate = {
   type?: EntryType;
@@ -1051,7 +1087,7 @@ export type CreditUpdate = GeneralInfoPayload & { name?: string; accountId?: str
 export type ReplanPayload = { count: number; amount: number; firstDueDate: string; lastAmount?: number };
 export type PayPayload = { paidDate?: string; paidAmount?: number; accountId?: string };
 export type InstallmentUpdate = { dueDate?: string; amount?: number };
-export type ReconcileResult = { account: FinanceAccount; adjustment: number; previousBalance: number };
+export type ReconcileResult = { account: FinanceAccount; adjustment: number; previousBalance: number; duplicate: boolean };
 export type FinanceImportReport = {
   accounts: number;
   categories: number;
@@ -1606,8 +1642,9 @@ export type Recurring = {
   monthly: number;
   next: Occurrence | null;
   pending: Occurrence[];
-  lastConfirmed: { dueDate: string; transactionId: string | null } | null;
-  occurrences: { dueDate: string; status: "CONFIRMED" | "SKIPPED"; transactionId: string | null }[];
+  /** `linked`: se marcó con un movimiento que ya estaba anotado; al deshacer, ese movimiento se queda. */
+  lastConfirmed: { dueDate: string; transactionId: string | null; linked: boolean } | null;
+  occurrences: { dueDate: string; status: "CONFIRMED" | "SKIPPED"; transactionId: string | null; linked: boolean }[];
 };
 
 export type RecurringPayload = {

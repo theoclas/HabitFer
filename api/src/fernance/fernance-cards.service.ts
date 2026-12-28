@@ -58,6 +58,7 @@ import {
 import { runEngine } from './fernance-credit-finance.utils';
 import { decimalToNumber, roundIn, roundMoney } from './fernance.utils';
 import { FernanceAccountsService } from './fernance-accounts.service';
+import { FernanceRequestKeysService } from './fernance-request-keys.service';
 import { FernanceLedgerService } from './fernance-ledger.service';
 import {
   clean,
@@ -156,6 +157,7 @@ export class FernanceCardsService {
     private accounts: FernanceAccountsService,
     private ledger: FernanceLedgerService,
     private transactions: FernanceTransactionsService,
+    private keys: FernanceRequestKeysService,
   ) {}
 
   private async assertCard(userId: string, accountId: string) {
@@ -755,6 +757,15 @@ export class FernanceCardsService {
     accountId: string,
     dto: CreateCardPurchaseDto,
   ) {
+    const { idempotencyKey, ...body } = dto;
+    const request = {
+      userId,
+      kind: 'CARD_PURCHASE' as const,
+      key: idempotencyKey,
+      body: { ...body, accountId },
+    };
+    const prior = await this.keys.prior(request);
+    if (prior) return this.createdPurchase(userId, prior.id);
     const { account, profile } = await this.assertActiveCard(userId, accountId);
     let amount = dto.amount;
     let linked: { id: string; amount: number; date: string } | null = null;
@@ -802,7 +813,7 @@ export class FernanceCardsService {
         FinanceTxType.EXPENSE,
       );
 
-    const created = await this.prisma.$transaction(async (tx) => {
+    const saved = await this.keys.once(request, async (tx) => {
       let transactionId: string | null = linked?.id ?? null;
       if (dto.ledger === 'NEW_MOVEMENT') {
         const movement = await tx.financeTransaction.create({
@@ -823,7 +834,7 @@ export class FernanceCardsService {
         });
         transactionId = movement.id;
       }
-      return tx.creditCardPurchase.create({
+      const purchase = await tx.creditCardPurchase.create({
         data: {
           ...data,
           userId,
@@ -832,8 +843,23 @@ export class FernanceCardsService {
           transactionId,
         },
       });
+      return purchase.id;
     });
-    return this.purchaseView(userId, created.id);
+    return this.createdPurchase(userId, saved.id);
+  }
+
+  private async createdPurchase(userId: string, id: string | null) {
+    const row = id
+      ? await this.prisma.creditCardPurchase.findFirst({
+          where: { id, userId },
+          select: { id: true },
+        })
+      : null;
+    if (!row)
+      throw new ConflictException(
+        'Esa compra ya se había guardado y después se borró. Si hace falta, anótala otra vez.',
+      );
+    return this.purchaseView(userId, row.id);
   }
 
   private async assertPurchase(userId: string, id: string) {

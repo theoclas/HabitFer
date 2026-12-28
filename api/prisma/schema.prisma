@@ -105,6 +105,8 @@ model User {
   financeScenarios      FinanceScenario[]
   financeGoals          FinanceGoal[]
   financeAlertStates    FinanceAlertState[]
+  financeOpeningChanges FinanceOpeningChange[]
+  financeRequestKeys    FinanceRequestKey[]
   financePurchases      FinancePurchase[]
   dayMoods              DayMood[]
   pushSubscriptions     PushSubscription[]
@@ -1094,6 +1096,10 @@ model FinanceAccount {
   last4               String?               @db.VarChar(4)
   /// Lo que tenía antes de todo lo anotado aquí (en una tarjeta de crédito, negativo = lo que debía).
   openingBalance      Decimal               @default(0) @db.Decimal(14, 2)
+  /// El día en que tenía ese saldo (al empezar el día). Lo anotado antes es historia: ya está dentro del saldo inicial y
+  /// no se cuenta otra vez. null = como siempre: el saldo inicial va antes de todo lo anotado.
+  openingDate         DateTime?             @db.Date
+  openingChanges      FinanceOpeningChange[]
   /// Último cuadre con el banco: hasta ese día todo cuadra («revisado hasta aquí»), con el saldo que dijo el banco.
   reconciledAt        DateTime?             @db.Date
   reconciledBalance   Decimal?              @db.Decimal(14, 2)
@@ -1126,6 +1132,44 @@ model FinanceAccount {
   archivedAt          DateTime?
 
   @@index([userId])
+}
+
+/// Cada cambio del saldo inicial de una cuenta: cómo estaba, cómo quedó y qué le hizo al saldo de ese día. Solo se
+/// agrega; nunca se edita.
+model FinanceOpeningChange {
+  id              String         @id @default(cuid())
+  userId          String
+  user            User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accountId       String
+  account         FinanceAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  previousBalance Decimal        @db.Decimal(14, 2)
+  previousDate    DateTime?      @db.Date
+  newBalance      Decimal        @db.Decimal(14, 2)
+  newDate         DateTime?      @db.Date
+  /// El saldo del día del cambio, antes y después.
+  todayBefore     Decimal        @db.Decimal(14, 2)
+  todayAfter      Decimal        @db.Decimal(14, 2)
+  createdAt       DateTime       @default(now())
+
+  @@index([accountId, createdAt])
+  @@index([userId])
+}
+
+/// Claves de una sola vez: lo mismo enviado dos veces (doble toque, reintento sin señal) se guarda una sola vez.
+model FinanceRequestKey {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  key         String   @db.VarChar(64)
+  /// Qué se guardó: TRANSACTION, CARD_PURCHASE, RECONCILE o INCOME.
+  kind        String   @db.VarChar(20)
+  /// Huella de lo que se envió: con la misma clave no se puede guardar algo distinto.
+  fingerprint String   @db.VarChar(64)
+  /// Lo que se creó.
+  resultId    String?  @db.VarChar(30)
+  createdAt   DateTime @default(now())
+
+  @@unique([userId, key])
 }
 
 /// Ingresos de antes de la fase 1. Desde la fase 1 viven en FinanceTransaction (tipo INCOME, con el mismo id); esta
@@ -1875,6 +1919,8 @@ model FinanceRecurringOccurrence {
   /// El movimiento real. Si se borra el movimiento, esa vez vuelve a quedar por confirmar.
   transactionId String?                 @unique
   transaction   FinanceTransaction?     @relation("RecurringTx", fields: [transactionId], references: [id], onDelete: Cascade)
+  /// El gasto ya estaba anotado y solo se marcó con él: al deshacer, el gasto se queda.
+  linked        Boolean                 @default(false)
   createdAt     DateTime                @default(now())
 
   @@unique([recurringId, dueDate])

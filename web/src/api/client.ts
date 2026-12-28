@@ -1,5 +1,6 @@
 import axios from "axios";
 import { todayKey } from "../utils/dates";
+import { SAVED_AT_HEADER, trackResponse } from "./savedData";
 import { clearSession, getToken, setToken, tokenNeedsRenewal } from "./session";
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:4001/api";
@@ -25,7 +26,10 @@ let authRedirectPending = false;
 const NO_LOGIN_REDIRECT = ["/login", "/register", "/accion", "/a/", "/oauth/"];
 
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    if (response.config.method === "get") trackResponse(String(response.config.url ?? ""), response.headers[SAVED_AT_HEADER]);
+    return response;
+  },
   (error) => {
     const status = error.response?.status;
     const url = String(error.config?.url ?? "");

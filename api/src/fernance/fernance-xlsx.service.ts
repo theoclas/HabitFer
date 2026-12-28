@@ -9,6 +9,7 @@ import {
 import type { ProjectionQuery } from './dto/forecast.dto';
 import type { ListMovementsQuery } from './dto/transaction.dto';
 import { dec, fmtMoney, longDateEs, PROJECTION_LINES } from './engine';
+import { breakdownCost } from './fernance-credit-outflows';
 import { FernanceCreditFinanceService } from './fernance-credit-finance.service';
 import { FernanceCreditPaymentsService } from './fernance-credit-payments.service';
 import { FernanceCreditsService } from './fernance-credits.service';
@@ -511,14 +512,7 @@ export class FernanceXlsxService {
               m.currency,
               m.effect,
               m.breakdown ? m.breakdown.principal : null,
-              m.breakdown
-                ? Math.round(
-                    (m.breakdown.interest +
-                      m.breakdown.charges +
-                      m.breakdown.other) *
-                      100,
-                  ) / 100
-                : null,
+              m.breakdown ? breakdownCost(m.breakdown) : null,
               m.merchant,
               m.note,
             ]),

@@ -1,9 +1,10 @@
 import { App, Checkbox, DatePicker, Input, InputNumber, Modal, Segmented, Select } from "antd";
 import dayjs from "dayjs";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { todayKey } from "../../../../utils/dates";
 import { apiErrorMessage } from "../../../habitfer/format";
 import { createCardPurchase, previewCardPurchase, updateCardPurchase } from "../../api";
+import { keyFor } from "../../credit-payments";
 import { currencyHasCents, formatMoneyIn, fullDate } from "../../money";
 import type { CardDetail, CardPurchase, CardPurchaseLedger, CardPurchasePayload, CardRateSource, RateKind, RateTiming } from "../../types";
 import { CategoryChips } from "../CategoryPicker";
@@ -138,6 +139,7 @@ export function PurchaseModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [intent]);
 
+  const last = useRef<{ body: string; key: string } | null>(null);
   const set = (patch: Partial<Draft>) => setD((x) => ({ ...x, ...patch }));
   const linked = d.ledger === "LINKED" ? card.unlinkedExpenses.find((e) => e.id === d.transactionId) : undefined;
 
@@ -178,12 +180,16 @@ export function PurchaseModal({
         await updateCardPurchase(editing.id, body);
         message.success("Compra actualizada");
       } else {
-        await createCardPurchase(card.id, {
+        const body = {
           ...toPayload(d),
           ledger: d.ledger,
           ...(d.ledger === "LINKED" ? { transactionId: d.transactionId ?? undefined } : {}),
           ...(d.ledger === "NEW_MOVEMENT" ? { categoryId: d.categoryId } : {}),
-        });
+        };
+        // La misma compra enviada dos veces lleva la misma clave: se guarda una sola vez.
+        last.current = keyFor(last.current, { card: card.id, ...body });
+        await createCardPurchase(card.id, { ...body, idempotencyKey: last.current.key });
+        last.current = null;
         message.success(d.ledger === "NEW_MOVEMENT" ? "Compra anotada: también quedó el gasto en la tarjeta" : "Compra detallada");
       }
       onSaved();

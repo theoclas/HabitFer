@@ -21,7 +21,12 @@ import {
   validDateKey,
 } from '../export/export.utils';
 import { PrismaService } from '../prisma/prisma.service';
-import { decimalToNumber, paidKeyOf, roundPesos } from './fernance.utils';
+import {
+  decimalToNumber,
+  paidKeyOf,
+  roundMoney,
+  roundPesos,
+} from './fernance.utils';
 import {
   instant,
   isObj,
@@ -45,7 +50,13 @@ import {
 } from './finance-backup-reconcile';
 import { crossCurrency } from './fernance-transactions.service';
 import { FernanceCategoriesService } from './fernance-categories.service';
-import { paymentTotals } from './fernance-credit-payments.utils';
+import {
+  breakdownCost,
+  paidWithPagar,
+  paymentOutflow,
+} from './fernance-credit-outflows';
+import type { MovementBreakdown } from './fernance-movements.utils';
+import { serializeOpeningChange } from './fernance-opening.utils';
 import {
   importedCreditFields,
   reconcileImportedPayments,
@@ -64,10 +75,11 @@ export const FINANCE_BACKUP_APP = 'FerFinance';
  * o saltada) y los planes de pago. 6 = planear: los ajustes (rangos de la carga, valores del mes y la estrategia), los
  * escenarios guardados, las metas y qué fijos son responsabilidad familiar. 7 = las compras guardadas y los días y la
  * hora de los avisos (los canales de los avisos no se copian prendidos). 8 = las conciliaciones con el banco, sus
- * correcciones (como historia: ya no se deshacen) y lo que ellas agregan a las condiciones.
+ * correcciones (como historia: ya no se deshacen) y lo que ellas agregan a las condiciones. 9 = la fecha del saldo
+ * inicial de cada cuenta, con sus cambios, y qué veces de un fijo se marcaron con un gasto que ya estaba anotado.
  */
-export const FINANCE_BACKUP_VERSION = 8;
-const ACCEPTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8];
+export const FINANCE_BACKUP_VERSION = 9;
+const ACCEPTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 const HEX = /^#[0-9A-Fa-f]{6}$/;
 
 export type FinanceImportReport = {
@@ -138,6 +150,7 @@ export class FinanceExportService {
       this.prisma.financeAccount.findMany({
         where: { userId },
         orderBy: { createdAt: 'asc' },
+        include: { openingChanges: { orderBy: { createdAt: 'asc' } } },
       }),
       this.prisma.financeCategory.findMany({
         where: { userId },
@@ -186,6 +199,10 @@ export class FinanceExportService {
         currency: a.currency,
         color: a.color,
         openingBalance: decimalToNumber(a.openingBalance),
+        /** El día del saldo inicial: lo de antes es historia (null = va antes de todo). */
+        openingDate: a.openingDate ? toDateKey(a.openingDate) : null,
+        /** Cada cambio del saldo inicial, con lo que le hizo al saldo de ese día. */
+        openingChanges: a.openingChanges.map(serializeOpeningChange),
         reconciledAt: a.reconciledAt ? toDateKey(a.reconciledAt) : null,
         reconciledBalance:
           a.reconciledBalance === null
@@ -375,18 +392,28 @@ export class FinanceExportService {
 
   /**
    * Movimientos en CSV: ingresos, gastos, transferencias, ajustes, cuotas (pagadas y pendientes) y pagos de créditos.
-   * Lo pagado a un crédito con reparto conocido trae aparte lo que fue a capital y lo que costó.
+   *
+   * «monto» es lo que cada movimiento le hizo a su cuenta (+ entró, − salió), en la moneda de esa cuenta; en una
+   * transferencia, «llegó» es lo que entró a la cuenta destino, en la suya. Así la suma por cuenta da lo mismo que en
+   * FerFinance. Lo que falta por pagar no es un movimiento: va aparte, en «por pagar», y no entra en «monto».
+   * Lo pagado a un crédito con reparto conocido trae lo que fue a capital y lo que costó.
    */
   async exportCsv(userId: string): Promise<string> {
     const data = await this.exportJson(userId);
     const today = localTodayKey();
-    const accountName = new Map(
-      data.accounts.map((a) => [
-        a.id,
-        `${a.name}${a.currency && a.currency !== 'COP' ? ` (${a.currency})` : ''}${a.archivedAt ? ' (archivada)' : ''}`,
-      ]),
-    );
-    const currencyOf = new Map(data.accounts.map((a) => [a.id, a.currency]));
+    const accounts = new Map(data.accounts.map((a) => [a.id, a]));
+    const accountName = (id: string | null) => {
+      const a = id ? accounts.get(id) : undefined;
+      return a ? `${a.name}${a.archivedAt ? ' (archivada)' : ''}` : '';
+    };
+    const currency = (id: string | null) =>
+      (id ? accounts.get(id)?.currency : undefined) ?? 'COP';
+    /** Lo anotado antes del saldo inicial es historia: ya está dentro de ese saldo. */
+    const history = (id: string | null, date: string) => {
+      const opening = id ? accounts.get(id)?.openingDate : null;
+      return !!opening && date < opening;
+    };
+    const HISTORY = 'antes del saldo inicial';
     const byId = new Map(data.categories.map((c) => [c.id, c]));
     const categoryName = (id: string | null) => {
       const c = id ? byId.get(id) : undefined;
@@ -394,36 +421,39 @@ export class FinanceExportService {
       const parent = c.parentId ? byId.get(c.parentId) : undefined;
       return parent ? `${parent.name} › ${c.name}` : c.name;
     };
-    const rows: { date: string; cells: (string | number | null)[] }[] = [];
+    type CsvRow = {
+      date: string;
+      type: string;
+      title: string;
+      category?: string;
+      accountId: string;
+      toAccountId?: string | null;
+      amount?: number;
+      arrived?: number;
+      credit?: string;
+      status?: string;
+      breakdown?: MovementBreakdown | null;
+      due?: number;
+    };
+    const rows: CsvRow[] = [];
     for (const t of data.transactions) {
       const category = categoryName(t.categoryId);
-      const arrived =
-        t.toAmount !== null && t.toAccountId
-          ? ` (llegaron ${t.toAmount} ${currencyOf.get(t.toAccountId) ?? ''})`
-          : '';
-      const title =
-        (t.note || t.merchant || category || TX_TYPE_LABEL[t.type]) + arrived;
-      const signed =
-        t.type === FinanceTxType.INCOME || t.type === FinanceTxType.ADJUSTMENT
-          ? t.amount
-          : t.type === FinanceTxType.EXPENSE
-            ? -t.amount
-            : t.amount;
+      const out =
+        t.type === FinanceTxType.EXPENSE || t.type === FinanceTxType.TRANSFER;
+      const legs = [t.accountId, t.toAccountId].filter((id) => id !== null);
       rows.push({
         date: t.date,
-        cells: [
-          t.date,
-          TX_TYPE_LABEL[t.type],
-          title,
-          category,
-          accountName.get(t.accountId) ?? '',
-          t.toAccountId ? (accountName.get(t.toAccountId) ?? '') : '',
-          signed,
-          '',
-          '',
-          '',
-          '',
-        ],
+        type: TX_TYPE_LABEL[t.type],
+        title: t.note || t.merchant || category || TX_TYPE_LABEL[t.type],
+        category,
+        accountId: t.accountId,
+        toAccountId: t.toAccountId,
+        amount: out ? -t.amount : t.amount,
+        arrived:
+          t.type === FinanceTxType.TRANSFER
+            ? (t.toAmount ?? t.amount)
+            : undefined,
+        status: legs.every((id) => history(id, t.date)) ? HISTORY : '',
       });
     }
     const PAYMENT_LABEL = {
@@ -431,92 +461,77 @@ export class FinanceExportService {
       EXTRA: 'Abono a capital',
       PAYOFF: 'Cancelación del crédito',
     } as const;
+    const paidStatus = (word: string, accountId: string, date: string) =>
+      history(accountId, date) ? `${word} (${HISTORY})` : word;
     for (const c of data.credits) {
-      for (const p of c.payments) {
-        if (p.status !== CreditPaymentStatus.ACTIVE) continue;
-        const t = paymentTotals(p.allocations);
+      for (const row of c.payments) {
+        if (row.status !== CreditPaymentStatus.ACTIVE) continue;
+        const p = paymentOutflow({
+          ...row,
+          date: parseDateKey(row.date),
+          createdAt: new Date(row.createdAt),
+        });
         rows.push({
-          date: p.date,
-          cells: [
-            p.date,
-            'pago de crédito',
+          date: p.dateKey,
+          type: 'pago de crédito',
+          title:
             p.kind === 'INSTALLMENT' && p.extraAmount > 0
               ? 'Cuota y abono a capital'
               : PAYMENT_LABEL[p.kind],
-            '',
-            accountName.get(p.accountId) ?? '',
-            '',
-            -p.amount,
-            c.name,
-            'pagado',
-            Math.round((t.principal + t.extraPrincipal) * 100) / 100,
-            Math.round((t.interest + t.charges + t.other) * 100) / 100,
-          ],
+          accountId: p.accountId,
+          amount: -p.amount,
+          credit: c.name,
+          status: paidStatus('pagado', p.accountId, p.dateKey),
+          breakdown: p.breakdown,
         });
       }
       // Las cuotas reemplazadas por condiciones nuevas no se pagan: no salen en el CSV ni cuentan al numerar.
       const visible = c.installments.filter(
         (i) => i.status !== InstallmentStatus.SKIPPED,
       );
-      const n = visible.length;
       visible.forEach((i, k) => {
-        const label = `Cuota ${k + 1} de ${n}`;
-        // Las pagadas con «Registrar pago» ya salen en su pago.
-        if (i.status === InstallmentStatus.PAID && i.paidByPayments) return;
+        const title = `Cuota ${k + 1} de ${visible.length}`;
         if (i.status === InstallmentStatus.PAID) {
-          const date = i.paidDate ?? i.dueDate;
-          const exact = i.paidAmount === null || i.paidAmount === i.amount;
-          const split = exact && i.principalPart !== null;
-          rows.push({
-            date,
-            cells: [
-              date,
-              'cuota pagada',
-              label,
-              '',
-              accountName.get(i.paidAccountId ?? c.accountId) ?? '',
-              '',
-              -(i.paidAmount ?? i.amount),
-              c.name,
-              'pagada',
-              split ? i.principalPart : '',
-              split
-                ? Math.round(
-                    ((i.interestPart ?? 0) +
-                      (i.lateInterestPart ?? 0) +
-                      (i.insurancePart ?? 0) +
-                      (i.feesPart ?? 0)) *
-                      100,
-                  ) / 100
-                : '',
-            ],
-          });
-        } else if (i.status === InstallmentStatus.PENDING) {
-          const left = Math.round((i.amount - i.coveredAmount) * 100) / 100;
-          const estado =
-            (c.status === CreditStatus.CANCELLED
+          // Las que cubrió un pago de «Registrar pago» ya salieron en ese pago.
+          const p = paidWithPagar(
+            {
+              ...i,
+              dueDate: parseDateKey(i.dueDate),
+              paidAt: null,
+              paidDate: i.paidDate ? parseDateKey(i.paidDate) : null,
+            },
+            c.accountId,
+          );
+          if (p)
+            rows.push({
+              date: p.dateKey,
+              type: 'cuota pagada',
+              title,
+              accountId: p.accountId,
+              amount: -p.amount,
+              credit: c.name,
+              status: paidStatus('pagada', p.accountId, p.dateKey),
+              breakdown: p.breakdown,
+            });
+          return;
+        }
+        // Un crédito cancelado ya no pide sus cuotas.
+        const cancelled = c.status === CreditStatus.CANCELLED;
+        rows.push({
+          date: i.dueDate,
+          type: 'cuota pendiente',
+          title,
+          accountId: c.accountId,
+          credit: c.name,
+          status:
+            (cancelled
               ? 'cancelada'
               : i.dueDate < today
                 ? 'vencida'
                 : 'pendiente') +
-            (i.coveredAmount > 0 ? ' (pagada en parte)' : '');
-          rows.push({
-            date: i.dueDate,
-            cells: [
-              i.dueDate,
-              'cuota pendiente',
-              label,
-              '',
-              accountName.get(c.accountId) ?? '',
-              '',
-              -left,
-              c.name,
-              estado,
-              '',
-              '',
-            ],
-          });
-        }
+            (i.coveredAmount > 0 ? ' (pagada en parte)' : ''),
+          due: cancelled ? undefined : roundMoney(i.amount - i.coveredAmount),
+        });
       });
     }
     rows.sort((a, b) => a.date.localeCompare(b.date));
@@ -529,12 +544,32 @@ export class FinanceExportService {
         'cuenta',
         'cuenta destino',
         'monto',
+        'moneda',
+        'llegó',
+        'moneda de llegada',
         'crédito',
         'estado',
         'capital',
         'intereses y cargos',
+        'por pagar',
       ],
-      ...rows.map((r) => r.cells),
+      ...rows.map((r) => [
+        r.date,
+        r.type,
+        r.title,
+        r.category ?? '',
+        accountName(r.accountId),
+        accountName(r.toAccountId ?? null),
+        r.amount ?? '',
+        currency(r.accountId),
+        r.arrived ?? '',
+        r.arrived === undefined ? '' : currency(r.toAccountId ?? null),
+        r.credit ?? '',
+        r.status ?? '',
+        r.breakdown ? r.breakdown.principal : '',
+        r.breakdown ? breakdownCost(r.breakdown) : '',
+        r.due ?? '',
+      ]),
     ]);
   }
 
@@ -651,6 +686,7 @@ export class FinanceExportService {
       }
       const reconciledAt = validDateKey(r.reconciledAt, MAX_DATE);
       const reconciledBalance = signedMoney(r.reconciledBalance);
+      const openingDate = validDateKey(r.openingDate, MAX_DATE);
       const created = await this.prisma.financeAccount.create({
         data: {
           userId,
@@ -683,6 +719,32 @@ export class FinanceExportService {
               ? r.color
               : '#D4AF37',
           openingBalance: signedMoney(r.openingBalance) ?? 0,
+          openingDate: openingDate ? parseDateKey(openingDate) : null,
+          openingChanges: {
+            create: list(r.openingChanges)
+              .filter(isObj)
+              .flatMap((c) => {
+                const createdAt = instant(c.createdAt);
+                const previousDate = validDateKey(c.previousDate, MAX_DATE);
+                const newDate = validDateKey(c.newDate, MAX_DATE);
+                return createdAt
+                  ? [
+                      {
+                        userId,
+                        previousBalance: signedMoney(c.previousBalance) ?? 0,
+                        previousDate: previousDate
+                          ? parseDateKey(previousDate)
+                          : null,
+                        newBalance: signedMoney(c.newBalance) ?? 0,
+                        newDate: newDate ? parseDateKey(newDate) : null,
+                        todayBefore: signedMoney(c.todayBefore) ?? 0,
+                        todayAfter: signedMoney(c.todayAfter) ?? 0,
+                        createdAt,
+                      },
+                    ]
+                  : [];
+              }),
+          },
           reconciledAt:
             reconciledAt && reconciledBalance !== null
               ? parseDateKey(reconciledAt)

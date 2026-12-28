@@ -38,6 +38,7 @@ import {
   ListCreditsQuery,
   PayInstallmentDto,
   ReplanCreditDto,
+  SimplePlanPreviewDto,
   SummaryQuery,
   UpdateCreditDto,
   UpdateInstallmentDto,
@@ -154,7 +155,16 @@ export class FernanceAccountsController {
     return this.accounts.reconcile(user.userId, id, dto);
   }
 
-  /** Borra para siempre una cuenta archivada, con sus movimientos y créditos. */
+  /** Los cambios del saldo inicial, con lo que le hicieron al saldo. */
+  @Get(':id/opening-changes')
+  openingChanges(
+    @CurrentUser() user: AuthUserPayload,
+    @Param('id') id: string,
+  ) {
+    return this.accounts.openingChanges(user.userId, id);
+  }
+
+  /** Borra para siempre una cuenta archivada, con sus movimientos. */
   @Delete(':id/permanent')
   purge(@CurrentUser() user: AuthUserPayload, @Param('id') id: string) {
     return this.accounts.purge(user.userId, id);
@@ -282,6 +292,20 @@ export class FernanceCreditsController {
       user.userId,
       await validateBody(CreateCreditDto, simple),
     );
+  }
+
+  /** Cuántas cuotas salen de un total y una cuota, y cuándo termina. No guarda. */
+  @Post('simple/preview')
+  @Throttle(ENGINE_LIMIT)
+  previewSimple(@Body() dto: SimplePlanPreviewDto) {
+    return this.credits.previewSimple(dto);
+  }
+
+  /** Cómo quedarían las cuotas que faltan al rehacerlas. No guarda. */
+  @Post('plan/preview')
+  @Throttle(ENGINE_LIMIT)
+  previewReplan(@Body() dto: ReplanCreditDto) {
+    return this.credits.previewReplan(dto);
   }
 
   /** Las 6 gráficas del crédito (calculadas aquí, nunca en la pantalla). */

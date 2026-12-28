@@ -1,9 +1,10 @@
 import { App, DatePicker, Form, Modal } from "antd";
 import dayjs from "dayjs";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { todayKey } from "../../../utils/dates";
 import { apiErrorMessage } from "../../habitfer/format";
 import { reconcileAccount } from "../api";
+import { keyFor } from "../credit-payments";
 import { currencyHasCents, formatMoneyIn, formatMoneyInSigned } from "../money";
 import type { FinanceAccount } from "../types";
 import { MoneyInput } from "./MoneyInput";
@@ -21,6 +22,7 @@ export function ReconcileModal({ account, onClose, onDone }: Props) {
   const [value, setValue] = useState<number | null>(null);
   const [date, setDate] = useState(today);
   const [saving, setSaving] = useState(false);
+  const last = useRef<{ body: string; key: string } | null>(null);
   const isCard = account?.kind === "CREDIT_CARD";
   const cur = account?.currency ?? "COP";
   const cents = currencyHasCents(cur);
@@ -28,6 +30,7 @@ export function ReconcileModal({ account, onClose, onDone }: Props) {
 
   useEffect(() => {
     if (!account) return;
+    last.current = null;
     setValue(null);
     setDate(todayKey());
   }, [account]);
@@ -40,7 +43,10 @@ export function ReconcileModal({ account, onClose, onDone }: Props) {
     if (!account || bank === null) return;
     setSaving(true);
     try {
-      const r = await reconcileAccount(account.id, bank, date === today ? undefined : date);
+      const body = { balance: bank, ...(date === today ? {} : { date }) };
+      last.current = keyFor(last.current, { id: account.id, ...body });
+      const r = await reconcileAccount(account.id, { ...body, idempotencyKey: last.current.key });
+      last.current = null;
       message.success(
         r.adjustment === 0
           ? `«${account.name}» ya cuadraba con el banco`
@@ -93,7 +99,7 @@ export function ReconcileModal({ account, onClose, onDone }: Props) {
             onChange={(d) => d && setDate(d.format("YYYY-MM-DD"))}
             format="D MMM YYYY"
             allowClear={false}
-            disabledDate={(d) => d.isAfter(dayjs(today), "day")}
+            disabledDate={(d) => d.isAfter(dayjs(today), "day") || Boolean(account?.openingDate && d.isBefore(dayjs(account.openingDate), "day"))}
           />
         </Form.Item>
       </Form>

@@ -19,6 +19,7 @@ import {
   CreateCreditDto,
   PayInstallmentDto,
   ReplanCreditDto,
+  SimplePlanPreviewDto,
   UpdateCreditDto,
   UpdateInstallmentDto,
 } from './dto/credit.dto';
@@ -589,6 +590,16 @@ export function generalInfoData(dto: GeneralInfoDto) {
   };
 }
 
+/** Las cuotas de un plan, resumidas: cuántas, de cuánto, la última y cuándo empieza y termina. */
+const draftsSummary = (drafts: { dueDate: Date; amount: number }[]) => ({
+  count: drafts.length,
+  amount: drafts[0]?.amount ?? 0,
+  last: drafts[drafts.length - 1]?.amount ?? 0,
+  firstKey: drafts.length ? toDateKey(drafts[0].dueDate) : null,
+  lastKey: drafts.length ? toDateKey(drafts[drafts.length - 1].dueDate) : null,
+  total: roundMoney(drafts.reduce((s, d) => s + d.amount, 0)),
+});
+
 /** Texto opcional: vacío = borrar (null); undefined = no cambiar. */
 function cleanOptional(
   v: string | null | undefined,
@@ -635,6 +646,29 @@ export class FernanceCreditsService {
     });
     if (!row) throw new NotFoundException('No encontré ese crédito.');
     return serializeCredit(row, localTodayKey());
+  }
+
+  /** Las cuotas de un crédito sin tasa, con la misma regla con que se guardan. */
+  previewSimple(dto: SimplePlanPreviewDto) {
+    return draftsSummary(
+      generateInstallmentDrafts(
+        dto.totalAmount,
+        dto.installmentAmount,
+        parseDateKey(dto.firstDueDate),
+      ),
+    );
+  }
+
+  /** Las cuotas que quedarían al rehacer el plan, con la misma regla con que se guardan. */
+  previewReplan(dto: ReplanCreditDto) {
+    return draftsSummary(
+      planDrafts(
+        dto.count,
+        dto.amount,
+        parseDateKey(dto.firstDueDate),
+        dto.lastAmount,
+      ),
+    );
   }
 
   async create(userId: string, dto: CreateCreditDto) {

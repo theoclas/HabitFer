@@ -1,6 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import {
-  CreditPaymentStatus,
   CreditStatus,
   FinanceTxType,
   InstallmentStatus,
@@ -18,39 +17,23 @@ import {
   type BalanceRecurring,
   type DebtParts,
 } from './fernance-balance.utils';
-import { paymentTotals } from './fernance-credit-payments.utils';
+import {
+  ACTIVE_PAYMENT,
+  breakdownCost,
+  installmentBreakdown,
+  PAID_INSTALLMENT_SELECT,
+  paidWithPagar,
+  paymentOutflow,
+} from './fernance-credit-outflows';
+import type { MovementBreakdown } from './fernance-movements.utils';
 import { FernanceFxService } from './fernance-fx.service';
 import { FernanceLedgerService } from './fernance-ledger.service';
 import { ruleOf } from './fernance-recurring.service';
-import {
-  decimalToNumber,
-  paidKeyOf,
-  parseRange,
-  roundMoney,
-} from './fernance.utils';
+import { decimalToNumber, parseRange } from './fernance.utils';
 
-type Money = { toString(): string } | null;
-const num = (v: Money) => (v === null ? 0 : decimalToNumber(v));
-
-/** Las partes de una cuota según la tabla del crédito (null si el crédito no tiene tasa). */
-function installmentParts(i: {
-  principalPart: Money;
-  interestPart: Money;
-  lateInterestPart: Money;
-  insurancePart: Money;
-  feesPart: Money;
-}): DebtParts | null {
-  if (i.principalPart === null || i.interestPart === null) return null;
-  return {
-    capital: num(i.principalPart),
-    costs: roundMoney(
-      num(i.interestPart) +
-        num(i.lateInterestPart) +
-        num(i.insurancePart) +
-        num(i.feesPart),
-    ),
-  };
-}
+/** El reparto como lo mira el Balance: lo que bajó la deuda y lo que costó. */
+const debtParts = (b: MovementBreakdown | null): DebtParts | null =>
+  b && { capital: b.principal, costs: breakdownCost(b) };
 
 /**
  * El balance: lo que entra y lo que sale, cuándo y de qué, con lo que se espera hasta el final del periodo. Solo lee:
@@ -118,7 +101,7 @@ export class FernanceBalanceService {
         ? this.prisma.creditPayment.findMany({
             where: {
               userId,
-              status: CreditPaymentStatus.ACTIVE,
+              ...ACTIVE_PAYMENT,
               accountId: { in: ids },
               date: { gte: from, lte: to },
             },
@@ -140,21 +123,8 @@ export class FernanceBalanceService {
               },
             },
             select: {
-              id: true,
-              dueDate: true,
-              amount: true,
-              status: true,
-              paidDate: true,
-              paidAt: true,
-              paidAmount: true,
-              paidAccountId: true,
-              paidByPayments: true,
+              ...PAID_INSTALLMENT_SELECT,
               coveredAmount: true,
-              principalPart: true,
-              interestPart: true,
-              lateInterestPart: true,
-              insurancePart: true,
-              feesPart: true,
             },
           },
         },
@@ -195,21 +165,18 @@ export class FernanceBalanceService {
       view.mixed ? this.fx.converter(userId) : Promise.resolve(null),
     ]);
 
-    const debtPayments: BalanceDebtPayment[] = paymentRows.map((p) => {
-      const t = paymentTotals(p.allocations);
+    const debtPayments: BalanceDebtPayment[] = paymentRows.map((row) => {
+      const p = paymentOutflow(row);
       return {
         id: p.id,
         kind: 'payment',
-        creditId: p.creditId,
-        creditName: p.credit.name,
-        dateKey: toDateKey(p.date),
-        amount: decimalToNumber(p.amount),
+        creditId: row.creditId,
+        creditName: row.credit.name,
+        dateKey: p.dateKey,
+        amount: p.amount,
         accountId: p.accountId,
-        parts: {
-          capital: roundMoney(t.principal + t.extraPrincipal),
-          costs: roundMoney(t.interest + t.charges + t.other),
-        },
-        createdAt: p.createdAt.toISOString(),
+        parts: debtParts(p.breakdown),
+        createdAt: p.createdAt,
       };
     });
     const pendingInstallments: BalancePendingInstallment[] = [];
@@ -225,30 +192,23 @@ export class FernanceBalanceService {
             amount: decimalToNumber(i.amount),
             covered: decimalToNumber(i.coveredAmount),
             accountId: c.accountId,
-            parts: installmentParts(i),
+            parts: debtParts(installmentBreakdown(i)),
           });
           continue;
         }
         // Pagada con «Pagar» (las de «Registrar pago» cuentan por el pago, una vez).
-        if (i.paidByPayments) continue;
-        const key = paidKeyOf(i);
-        if (!key || key < window.from || key > window.to) continue;
-        const amount =
-          i.paidAmount === null ? decimalToNumber(i.amount) : num(i.paidAmount);
-        // Las partes de la tabla solo sirven si se pagó el valor de la cuota.
-        const parts =
-          i.paidAmount === null || amount === decimalToNumber(i.amount)
-            ? installmentParts(i)
-            : null;
+        const paid = paidWithPagar(i, c.accountId);
+        if (!paid || paid.dateKey < window.from || paid.dateKey > window.to)
+          continue;
         debtPayments.push({
           id: i.id,
           kind: 'installment',
           creditId: c.id,
           creditName: c.name,
-          dateKey: key,
-          amount,
-          accountId: i.paidAccountId ?? c.accountId,
-          parts,
+          dateKey: paid.dateKey,
+          amount: paid.amount,
+          accountId: paid.accountId,
+          parts: debtParts(paid.breakdown),
           createdAt: null,
         });
       }

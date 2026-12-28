@@ -60,7 +60,9 @@ export function RecurringList({ items, archived, showArchived, onShowArchived, e
     if (!last) return;
     modal.confirm({
       title: "¿Deshacer la última vez?",
-      content: last.transactionId
+      content: last.linked
+        ? `La del ${fullDate(last.dueDate)} vuelve a quedar pendiente. El movimiento con que la marcaste se queda.`
+        : last.transactionId
         ? `Se borra el movimiento que se anotó al confirmar la del ${fullDate(last.dueDate)}, y esa vez vuelve a quedar pendiente.`
         : `La del ${fullDate(last.dueDate)} vuelve a quedar pendiente.`,
       okText: "Deshacer",

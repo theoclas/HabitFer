@@ -1,7 +1,9 @@
-import { App, AutoComplete, Form, Input, Modal, Segmented } from "antd";
+import { App, AutoComplete, DatePicker, Form, Input, Modal, Segmented } from "antd";
+import dayjs, { type Dayjs } from "dayjs";
 import { useEffect, useState } from "react";
+import { todayKey } from "../../../utils/dates";
 import { apiErrorMessage } from "../../habitfer/format";
-import { createFinanceAccount, updateFinanceAccount } from "../api";
+import { conflictOf, createFinanceAccount, fetchOpeningChanges, updateFinanceAccount } from "../api";
 import {
   ACCOUNT_KIND_ICONS,
   ACCOUNT_KIND_LABELS,
@@ -12,8 +14,9 @@ import {
   type FinanceAccount,
   type FinanceAccountKind,
   type FinanceAccountType,
+  type OpeningChange,
 } from "../types";
-import { currencyHasCents } from "../money";
+import { currencyHasCents, formatMoneyIn, fullDate } from "../money";
 import { MoneyInput } from "./MoneyInput";
 
 const COLORS = ["#D4AF37", "#0D6E4C", "#2F7FB5", "#A64A22", "#8E4FB0", "#C2185B", "#5A6860"];
@@ -34,13 +37,18 @@ type Values = {
   institution?: string;
   last4?: string;
   opening?: number;
+  openingDate?: Dayjs | null;
   currency: Currency;
 };
 
+const openingText = (balance: number, date: string | null, currency: string) =>
+  `${formatMoneyIn(balance, currency)}${date ? ` del ${fullDate(date)}` : " sin fecha"}`;
+
 export function AccountFormModal({ open, account, onClose, onDone }: Props) {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const [form] = Form.useForm<Values>();
   const [saving, setSaving] = useState(false);
+  const [changes, setChanges] = useState<OpeningChange[]>([]);
   const color = Form.useWatch("color", form);
   const kind = Form.useWatch("kind", form) as FinanceAccountKind | undefined;
   const isCard = kind === "CREDIT_CARD";
@@ -59,18 +67,34 @@ export function AccountFormModal({ open, account, onClose, onDone }: Props) {
         institution: account.institution ?? "",
         last4: account.last4 ?? "",
         opening: Math.abs(account.openingBalance) || undefined,
+        openingDate: account.openingDate ? dayjs(account.openingDate) : null,
         currency: (account.currency as Currency) ?? "COP",
       });
     else {
       form.resetFields();
-      form.setFieldsValue({ type: "PERSONAL", kind: "SAVINGS", color: COLORS[0], currency: "COP" });
+      form.setFieldsValue({ type: "PERSONAL", kind: "SAVINGS", color: COLORS[0], currency: "COP", openingDate: dayjs(todayKey()) });
     }
   }, [open, account, form]);
+
+  useEffect(() => {
+    setChanges([]);
+    if (!open || !account) return undefined;
+    let alive = true;
+    fetchOpeningChanges(account.id)
+      .then((rows) => alive && setChanges(rows))
+      .catch(() => {
+        /* el historial es una ayuda: sin él, el formulario funciona igual */
+      });
+    return () => {
+      alive = false;
+    };
+  }, [open, account]);
 
   const submit = async () => {
     const v = await form.validateFields();
     setSaving(true);
     try {
+      const wasCard = account?.kind === "CREDIT_CARD";
       const opening = v.opening ? (currencyHasCents(v.currency) ? Math.round(v.opening * 100) / 100 : Math.round(v.opening)) : 0;
       const payload = {
         name: v.name.trim(),
@@ -79,13 +103,34 @@ export function AccountFormModal({ open, account, onClose, onDone }: Props) {
         color: v.color,
         institution: v.kind === "CASH" ? "" : (v.institution ?? "").trim(),
         last4: v.kind === "CASH" || v.kind === "OTHER" ? "" : (v.last4 ?? "").trim(),
-        // En una tarjeta, lo que se debía al empezar es un saldo negativo.
-        openingBalance: v.kind === "CREDIT_CARD" ? -opening : opening,
+        // En una tarjeta, lo que se debía al empezar es un saldo negativo. Al editar, solo va si cambió.
+        ...(!account || opening !== Math.abs(account.openingBalance) || wasCard !== (v.kind === "CREDIT_CARD")
+          ? { openingBalance: v.kind === "CREDIT_CARD" ? -opening : opening }
+          : {}),
+        openingDate: v.openingDate ? v.openingDate.format("YYYY-MM-DD") : null,
         // La moneda solo se manda si cambió (la API la rechaza si la cuenta ya tiene movimientos).
         ...(!account || account.currency !== v.currency ? { currency: v.currency } : {}),
       };
-      if (account) await updateFinanceAccount(account.id, payload);
-      else await createFinanceAccount(payload);
+      if (account) {
+        try {
+          await updateFinanceAccount(account.id, payload);
+        } catch (err) {
+          const conflict = conflictOf(err, "OPENING_CHANGE");
+          if (!conflict) throw err;
+          const accepted = await new Promise<boolean>((resolve) => {
+            modal.confirm({
+              title: "Esto cambia el saldo de la cuenta",
+              content: `${conflict.message} El cambio queda en el historial de la cuenta.`,
+              okText: "Sí, cambiarlo",
+              cancelText: "Dejarlo como estaba",
+              onOk: () => resolve(true),
+              onCancel: () => resolve(false),
+            });
+          });
+          if (!accepted) return;
+          await updateFinanceAccount(account.id, { ...payload, confirmOpening: true });
+        }
+      } else await createFinanceAccount(payload);
       message.success(account ? "Cuenta actualizada" : "Cuenta creada");
       onDone();
       onClose();
@@ -168,6 +213,29 @@ export function AccountFormModal({ open, account, onClose, onDone }: Props) {
         >
           <MoneyInput key={cents ? "cents" : "pesos"} min={0} placeholder="0" cents={cents} allowZero prefix={cents ? currency : "$"} />
         </Form.Item>
+        <Form.Item
+          name="openingDate"
+          label="¿De qué día es ese saldo?"
+          extra="Es el que tenías al empezar ese día. Lo que anotes de antes queda como historia y no lo cambia. Sin fecha, todo lo anotado cuenta."
+        >
+          <DatePicker style={{ width: "100%" }} format="D MMM YYYY" placeholder="Sin fecha" disabledDate={(d) => d.isAfter(dayjs(todayKey()), "day")} />
+        </Form.Item>
+        {account && changes.length > 0 && (
+          <details className="ff-changes">
+            <summary>Cambios del saldo inicial ({changes.length})</summary>
+            <ul>
+              {changes.map((c) => (
+                <li key={c.id}>
+                  {fullDate(dayjs(c.createdAt).format("YYYY-MM-DD"))}: de{" "}
+                  {c.previousDate === c.newDate
+                    ? `${formatMoneyIn(c.previousBalance, account.currency)} a ${formatMoneyIn(c.newBalance, account.currency)}`
+                    : `${openingText(c.previousBalance, c.previousDate, account.currency)} a ${openingText(c.newBalance, c.newDate, account.currency)}`}. El saldo de ese día pasó de {formatMoneyIn(c.todayBefore, account.currency)} a{" "}
+                  {formatMoneyIn(c.todayAfter, account.currency)}.
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
         <Form.Item name="color" label="Color">
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }} role="radiogroup" aria-label="Color de la cuenta">
             {COLORS.map((c) => (

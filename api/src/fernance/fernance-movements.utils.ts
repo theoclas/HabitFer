@@ -1,3 +1,5 @@
+import { roundMoney } from './fernance.utils';
+
 /**
  * Movimientos de FerFinance como se muestran: los de FinanceTransaction (ingresos, gastos, transferencias y ajustes)
  * y lo pagado a los créditos (cuotas con «Pagar» de antes y pagos con «Registrar pago»), en una sola lista. El efecto de cada uno depende de lo que se mira: una
@@ -56,6 +58,8 @@ export type MovementItem = {
   toAmount: number | null;
   toCurrency: string | null;
   fxRate: number | null;
+  /** Es de antes del saldo inicial de la cuenta: ya está dentro de ese saldo y no lo cambia. */
+  history: boolean;
 };
 
 export type MovementTx = {
@@ -107,7 +111,13 @@ export type MovementPayment = {
 export type MovementLookups = {
   accounts: Map<
     string,
-    { name: string; color: string | null; currency?: string }
+    {
+      name: string;
+      color: string | null;
+      currency?: string;
+      /** El día del saldo inicial: lo anotado antes es historia. */
+      openingKey?: string | null;
+    }
   >;
   categories: Map<string, { name: string; icon: string | null }>;
   /**
@@ -121,6 +131,25 @@ export type MovementLookups = {
 
 const currencyOf = (lookups: MovementLookups, accountId: string | null) =>
   (accountId ? lookups.accounts.get(accountId)?.currency : undefined) ?? 'COP';
+
+/** ¿Es de antes del saldo inicial de todas las cuentas que se miran y que toca? */
+function isHistory(
+  lookups: MovementLookups,
+  scope: Set<string>,
+  dateKey: string,
+  accountIds: (string | null)[],
+): boolean {
+  const seen = accountIds.filter(
+    (id): id is string => id !== null && scope.has(id),
+  );
+  return (
+    seen.length > 0 &&
+    seen.every((id) => {
+      const opening = lookups.accounts.get(id)?.openingKey;
+      return !!opening && dateKey < opening;
+    })
+  );
+}
 
 /** Un valor en la moneda de lo que se mira (sin conversión si todo es de una moneda). */
 function inScopeCurrency(
@@ -148,7 +177,7 @@ export type MovementTotals = {
   creditCost: number;
 };
 
-const add = (a: number, b: number) => Math.round((a + b) * 100) / 100;
+const add = (a: number, b: number) => roundMoney(a + b);
 
 export const TYPE_LABELS: Record<MovementType, string> = {
   INCOME: 'Ingreso',
@@ -247,6 +276,10 @@ export function txToItem(
     toAmount: tx.type === 'TRANSFER' && toCur !== fromCur ? arrived : null,
     toCurrency: tx.type === 'TRANSFER' ? toCur : null,
     fxRate: tx.fxRate ?? null,
+    history: isHistory(lookups, scope, tx.dateKey, [
+      tx.accountId,
+      tx.toAccountId,
+    ]),
   };
 }
 
@@ -293,6 +326,7 @@ export function installmentToItem(
     toAmount: null,
     toCurrency: null,
     fxRate: null,
+    history: isHistory(lookups, scope, inst.dateKey, [inst.accountId]),
   };
 }
 
@@ -344,6 +378,7 @@ export function paymentToItem(
     toAmount: null,
     toCurrency: null,
     fxRate: null,
+    history: isHistory(lookups, scope, p.dateKey, [p.accountId]),
   };
 }
 

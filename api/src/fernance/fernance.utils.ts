@@ -209,6 +209,11 @@ export function paidKeyOf(i: {
   return toDateKey(i.dueDate);
 }
 
+/** Un día de calendario corrido unos días (en milisegundos exactos: las fechas van en medianoche UTC). */
+export function addDaysToDate(date: Date, days: number): Date {
+  return new Date(date.getTime() + days * 86_400_000);
+}
+
 /** Día (AAAA-MM-DD) de un instante, en la hora local del servidor (America/Bogota en producción). */
 export function toLocalDateKey(date: Date): string {
   const y = date.getFullYear();

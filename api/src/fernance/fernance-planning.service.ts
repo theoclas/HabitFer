@@ -4,7 +4,6 @@ import {
   FinanceAccountKind,
   FinanceOccurrenceStatus,
   FinanceTxType,
-  InstallmentStatus,
   type FinanceAccount,
   type FinanceAccountType,
 } from '@prisma/client';
@@ -37,7 +36,12 @@ import {
   type ActiveRecurring,
 } from './fernance-recurring.service';
 import { toMovementTx } from './fernance-transactions.service';
-import { decimalToNumber, paidKeyOf, roundMoney } from './fernance.utils';
+import {
+  PAID_INSTALLMENT_SELECT,
+  paidWithPagar,
+  paidWithPagarWhere,
+} from './fernance-credit-outflows';
+import { decimalToNumber, roundMoney } from './fernance.utils';
 
 export const isCardAccount = (a: { kind: FinanceAccountKind }) =>
   a.kind === FinanceAccountKind.CREDIT_CARD;
@@ -110,20 +114,10 @@ export class FernancePlanningService {
         select: { creditId: true, date: true, amount: true, accountId: true },
       }),
       this.prisma.creditInstallment.findMany({
-        where: {
-          credit: { userId },
-          status: InstallmentStatus.PAID,
-          paidByPayments: false,
-        },
+        where: paidWithPagarWhere(userId, { accountIds: ids, from, to }),
         select: {
+          ...PAID_INSTALLMENT_SELECT,
           creditId: true,
-          status: true,
-          dueDate: true,
-          amount: true,
-          paidAt: true,
-          paidDate: true,
-          paidAmount: true,
-          paidAccountId: true,
           credit: { select: { accountId: true } },
         },
       }),
@@ -157,14 +151,19 @@ export class FernancePlanningService {
         accountId: p.accountId,
       });
     for (const i of installments) {
-      const key = paidKeyOf(i);
-      const account = i.paidAccountId ?? i.credit.accountId;
-      if (!key || key < from || key > to || !ids.includes(account)) continue;
+      const p = paidWithPagar(i, i.credit.accountId);
+      if (
+        !p ||
+        p.dateKey < from ||
+        p.dateKey > to ||
+        !ids.includes(p.accountId)
+      )
+        continue;
       out.push({
         key: `credit:${i.creditId}`,
-        date: key,
-        amount: decimalToNumber(i.paidAmount ?? i.amount),
-        accountId: account,
+        date: p.dateKey,
+        amount: p.amount,
+        accountId: p.accountId,
       });
     }
     for (const t of cardFlows)

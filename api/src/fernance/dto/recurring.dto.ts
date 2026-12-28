@@ -240,6 +240,16 @@ export class ConfirmRecurringDto {
   toAmount?: number;
 }
 
+/** Marcar una vez con un movimiento que ya estaba anotado. */
+export class LinkRecurringDto {
+  @IsDateKey({ message: 'La fecha que le tocaba no es válida.' })
+  dueDate!: string;
+
+  @IsString({ message: 'Elige el movimiento.' })
+  @MaxLength(40, { message: 'Ese movimiento no es válido.' })
+  transactionId!: string;
+}
+
 export class OccurrenceDto {
   @IsDateKey({ message: 'La fecha que le tocaba no es válida.' })
   dueDate!: string;

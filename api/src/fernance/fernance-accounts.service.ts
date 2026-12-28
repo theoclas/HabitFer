@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -10,6 +11,7 @@ import {
   FinanceTxType,
   InstallmentStatus,
   type FinanceAccount,
+  type Prisma,
 } from '@prisma/client';
 import { localTodayKey, parseDateKey, toDateKey } from '../common/date.utils';
 import { PrismaService } from '../prisma/prisma.service';
@@ -19,7 +21,11 @@ import {
   UpdateFinanceAccountDto,
 } from './dto/account.dto';
 import { decimalToNumber, roundIn, roundMoney } from './fernance.utils';
+import { fmtMoney, longDateEs } from './engine';
+import { ACTIVE_PAYMENT, paidWithPagarWhere } from './fernance-credit-outflows';
 import { FernanceLedgerService } from './fernance-ledger.service';
+import { serializeOpeningChange } from './fernance-opening.utils';
+import { FernanceRequestKeysService } from './fernance-request-keys.service';
 
 export function serializeAccount(
   a: FinanceAccount,
@@ -37,6 +43,8 @@ export function serializeAccount(
     currency: a.currency,
     color: a.color,
     openingBalance: decimalToNumber(a.openingBalance),
+    /** El día en que tenía ese saldo: lo anotado antes es historia. null = va antes de todo lo anotado. */
+    openingDate: a.openingDate ? toDateKey(a.openingDate) : null,
     /** Último cuadre con el banco (AAAA-MM-DD): hasta ese día todo cuadra. */
     reconciledAt: a.reconciledAt ? toDateKey(a.reconciledAt) : null,
     reconciledBalance:
@@ -70,6 +78,7 @@ export class FernanceAccountsService {
   constructor(
     private prisma: PrismaService,
     private ledger: FernanceLedgerService,
+    private keys: FernanceRequestKeysService,
   ) {}
 
   /** La cuenta, si es tuya (archivada o no). */
@@ -130,7 +139,25 @@ export class FernanceAccountsService {
     return row;
   }
 
+  private assertOpeningDate(dateKey: string | null | undefined) {
+    if (dateKey && dateKey > localTodayKey())
+      throw new BadRequestException(
+        'El saldo inicial no puede ser de una fecha que no ha llegado.',
+      );
+  }
+
+  /** Aparta la cuenta: el que llega después espera y lee el saldo que dejó el primero. */
+  private async lock(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    id: string,
+  ): Promise<void> {
+    await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM \`FinanceAccount\` WHERE id = ${id} AND userId = ${userId} FOR UPDATE`;
+  }
+
   async create(userId: string, dto: CreateFinanceAccountDto) {
+    this.assertOpeningDate(dto.openingDate);
     const row = await this.prisma.financeAccount.create({
       data: {
         userId,
@@ -145,6 +172,7 @@ export class FernanceAccountsService {
           dto.openingBalance !== undefined
             ? roundIn(dto.currency, dto.openingBalance)
             : 0,
+        openingDate: dto.openingDate ? parseDateKey(dto.openingDate) : null,
       },
     });
     return this.getOne(userId, row.id);
@@ -173,28 +201,127 @@ export class FernanceAccountsService {
       );
   }
 
+  /**
+   * Cambia los datos de una cuenta. Cambiar el saldo inicial (o su fecha) mueve el saldo de todos los días: si la cuenta
+   * ya tiene movimientos, primero responde 409 con lo que pasaría y solo lo guarda si viene confirmado. Cada cambio
+   * queda en su historial.
+   */
   async update(userId: string, id: string, dto: UpdateFinanceAccountDto) {
     const account = await this.assertAccount(userId, id);
     const currency = dto.currency ?? account.currency;
     if (dto.currency && dto.currency !== account.currency)
       await this.assertCurrencyChangeable(userId, id);
-    await this.prisma.financeAccount.update({
-      where: { id },
-      data: {
-        name: dto.name?.trim(),
-        type: dto.type,
-        kind: dto.kind,
-        color: dto.color,
-        institution: cleanInstitution(dto.institution),
-        last4: cleanLast4(dto.last4),
-        currency: dto.currency,
-        openingBalance:
+    this.assertOpeningDate(dto.openingDate);
+    const data: Prisma.FinanceAccountUpdateInput = {
+      name: dto.name?.trim(),
+      type: dto.type,
+      kind: dto.kind,
+      color: dto.color,
+      institution: cleanInstitution(dto.institution),
+      last4: cleanLast4(dto.last4),
+      currency: dto.currency,
+    };
+    await this.prisma.$transaction(async (tx) => {
+      await this.lock(tx, userId, id);
+      const now = await tx.financeAccount.findFirstOrThrow({
+        where: { id, userId },
+      });
+      const previous = {
+        balance: decimalToNumber(now.openingBalance),
+        date: now.openingDate ? toDateKey(now.openingDate) : null,
+      };
+      const next = {
+        balance:
           dto.openingBalance !== undefined
             ? roundIn(currency, dto.openingBalance)
-            : undefined,
-      },
+            : previous.balance,
+        date: dto.openingDate !== undefined ? dto.openingDate : previous.date,
+      };
+      if (next.balance === previous.balance && next.date === previous.date) {
+        await tx.financeAccount.update({ where: { id }, data });
+        return;
+      }
+      const today = localTodayKey();
+      const read = async (row: FinanceAccount) => ({
+        today:
+          (await this.ledger.balances(userId, today, [id], null, tx)).get(id) ??
+          0,
+        stale: (await this.ledger.staleReconciles(userId, [row], tx)).has(id),
+      });
+      const before = await read(now);
+      const saved = await tx.financeAccount.update({
+        where: { id },
+        data: {
+          ...data,
+          openingBalance: next.balance,
+          openingDate: next.date ? parseDateKey(next.date) : null,
+        },
+      });
+      const after = await read(saved);
+      const breaksReconcile = after.stale && !before.stale;
+      // El error deshace todo lo de arriba: nada queda guardado hasta que se confirma.
+      if (
+        !dto.confirmOpening &&
+        (after.today !== before.today || breaksReconcile) &&
+        (await this.hasMovements(tx, userId, id))
+      )
+        throw new ConflictException({
+          statusCode: 409,
+          code: 'OPENING_CHANGE',
+          message:
+            `Con ese cambio, el saldo de hoy de «${now.name}» pasa de ${fmtMoney(before.today, currency)} a ${fmtMoney(after.today, currency)}, y también cambian los saldos de los días anteriores.` +
+            (breaksReconcile && now.reconciledAt
+              ? ` El cuadre con el banco del ${longDateEs(toDateKey(now.reconciledAt))} dejaría de coincidir.`
+              : ''),
+          before: before.today,
+          after: after.today,
+          breaksReconcile,
+        });
+      await tx.financeOpeningChange.create({
+        data: {
+          userId,
+          accountId: id,
+          previousBalance: previous.balance,
+          previousDate: previous.date ? parseDateKey(previous.date) : null,
+          newBalance: next.balance,
+          newDate: next.date ? parseDateKey(next.date) : null,
+          todayBefore: before.today,
+          todayAfter: after.today,
+        },
+      });
     });
     return this.getOne(userId, id);
+  }
+
+  /** ¿Tiene algo anotado que mueva su saldo? */
+  private async hasMovements(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    id: string,
+  ) {
+    const [txs, payments, paid] = await Promise.all([
+      tx.financeTransaction.count({
+        where: { userId, OR: [{ accountId: id }, { toAccountId: id }] },
+      }),
+      tx.creditPayment.count({
+        where: { userId, accountId: id, ...ACTIVE_PAYMENT },
+      }),
+      tx.creditInstallment.count({
+        where: paidWithPagarWhere(userId, { accountIds: [id] }),
+      }),
+    ]);
+    return txs + payments + paid > 0;
+  }
+
+  /** Los cambios del saldo inicial, el último primero. */
+  async openingChanges(userId: string, id: string) {
+    await this.assertAccount(userId, id);
+    const rows = await this.prisma.financeOpeningChange.findMany({
+      where: { userId, accountId: id },
+      orderBy: { createdAt: 'desc' },
+      take: 20,
+    });
+    return rows.map(serializeOpeningChange);
   }
 
   /**
@@ -202,6 +329,7 @@ export class FernanceAccountsService {
    * El ajuste queda en la fecha del saldo, así que los saldos de después también cuadran.
    * Si el saldo es de hoy, se guarda el momento: lo que se anote después ese mismo día ya no estaba en el saldo
    * del banco y no daña el cuadre. Si es de un día que ya pasó, ese día está cerrado: cualquier cambio lo daña.
+   * El mismo cuadre enviado dos veces se hace una sola vez, y dos a la vez se hacen uno después del otro.
    */
   async reconcile(userId: string, id: string, dto: ReconcileAccountDto) {
     const account = await this.assertActiveAccount(userId, id);
@@ -211,42 +339,85 @@ export class FernanceAccountsService {
       throw new BadRequestException(
         'El saldo del banco no puede ser de una fecha que no ha llegado.',
       );
+    const openingKey = account.openingDate
+      ? toDateKey(account.openingDate)
+      : null;
+    if (openingKey && dateKey < openingKey)
+      throw new BadRequestException(
+        `El saldo inicial de «${account.name}» es del ${longDateEs(openingKey)}: cuádrala con un saldo de ese día o de después.`,
+      );
     const bank = roundIn(account.currency, dto.balance);
-    const current =
-      (await this.ledger.balances(userId, dateKey, [id])).get(id) ?? 0;
-    const diff = roundMoney(bank - current);
-    // En pesos, un ajuste de menos de $ 1 no vale la pena; en dólares o euros, sí cuentan los centavos.
-    const adjust = Math.abs(diff) >= (account.currency === 'COP' ? 1 : 0.01);
-    const moment = new Date();
-    await this.prisma.$transaction(async (tx) => {
-      if (adjust)
-        await tx.financeTransaction.create({
+    const request = {
+      userId,
+      kind: 'RECONCILE' as const,
+      key: dto.idempotencyKey,
+      body: { accountId: id, balance: bank, date: dateKey },
+    };
+    const prior = await this.keys.prior(request);
+    if (prior) return this.reconcileResult(userId, id, prior.id, bank, true);
+    const saved = await this.keys.once(
+      request,
+      async (tx) => {
+        const current =
+          (await this.ledger.balances(userId, dateKey, [id], null, tx)).get(
+            id,
+          ) ?? 0;
+        const diff = roundMoney(bank - current);
+        // En pesos, un ajuste de menos de $ 1 no vale la pena; en dólares o euros, sí cuentan los centavos.
+        const adjust =
+          Math.abs(diff) >= (account.currency === 'COP' ? 1 : 0.01);
+        const moment = new Date();
+        const adjustment = adjust
+          ? await tx.financeTransaction.create({
+              data: {
+                userId,
+                type: FinanceTxType.ADJUSTMENT,
+                accountId: account.id,
+                amount: diff,
+                date: parseDateKey(dateKey),
+                note: 'Cuadre con el banco',
+                source: FinanceTxSource.RECONCILE,
+                createdAt: moment,
+              },
+            })
+          : null;
+        await tx.financeAccount.update({
+          where: { id },
           data: {
-            userId,
-            type: FinanceTxType.ADJUSTMENT,
-            accountId: account.id,
-            amount: diff,
-            date: parseDateKey(dateKey),
-            note: 'Cuadre con el banco',
-            source: FinanceTxSource.RECONCILE,
-            createdAt: moment,
+            reconciledAt: parseDateKey(dateKey),
+            reconciledBalance: bank,
+            reconciledMoment: dateKey === todayKey ? moment : null,
           },
         });
-      await tx.financeAccount.update({
-        where: { id },
-        data: {
-          reconciledAt: parseDateKey(dateKey),
-          reconciledBalance: bank,
-          reconciledMoment: dateKey === todayKey ? moment : null,
-        },
-      });
-    });
+        return adjustment?.id ?? null;
+      },
+      (tx) => this.lock(tx, userId, id),
+    );
+    return this.reconcileResult(userId, id, saved.id, bank, saved.duplicate);
+  }
+
+  private async reconcileResult(
+    userId: string,
+    id: string,
+    adjustmentId: string | null,
+    bank: number,
+    duplicate: boolean,
+  ) {
+    const row = adjustmentId
+      ? await this.prisma.financeTransaction.findFirst({
+          where: { id: adjustmentId, userId },
+          select: { amount: true },
+        })
+      : null;
+    const adjustment = row ? decimalToNumber(row.amount) : 0;
     return {
       account: await this.getOne(userId, id),
       /** Lo que se ajustó (+ subió, − bajó, 0 ya cuadraba). */
-      adjustment: adjust ? diff : 0,
+      adjustment,
       /** El saldo que tenía FerFinance ese día, antes del ajuste. */
-      previousBalance: current,
+      previousBalance: roundMoney(bank - adjustment),
+      /** Ese cuadre ya se había guardado: no se hizo otra vez. */
+      duplicate,
     };
   }
 
@@ -271,8 +442,9 @@ export class FernanceAccountsService {
   }
 
   /**
-   * Borrar para siempre, con sus movimientos y créditos. Solo desde la papelera. Las transferencias con otras
-   * cuentas no se pierden: quedan como ingreso o gasto en la otra cuenta, para que su saldo no cambie.
+   * Borrar para siempre, con sus movimientos. Solo desde la papelera. Las transferencias con otras cuentas no se
+   * pierden: quedan como un ajuste en la otra cuenta, por lo que de verdad entró o salió de ella y en su moneda. Así su
+   * saldo no cambia y no aparecen ingresos ni gastos que nunca hubo.
    */
   async purge(userId: string, id: string) {
     const account = await this.assertAccount(userId, id);
@@ -335,9 +507,13 @@ export class FernanceAccountsService {
           await tx.financeTransaction.update({
             where: { id: t.id },
             data: {
-              type: FinanceTxType.INCOME,
+              type: FinanceTxType.ADJUSTMENT,
               accountId: t.toAccountId,
               toAccountId: null,
+              // Entre monedas distintas, a la otra cuenta le entró `toAmount`, no lo que salió de esta.
+              amount: t.toAmount ?? t.amount,
+              toAmount: null,
+              fxRate: null,
               note:
                 t.note ??
                 `Transferencia desde «${account.name}» (cuenta borrada)`,
@@ -347,8 +523,11 @@ export class FernanceAccountsService {
           await tx.financeTransaction.update({
             where: { id: t.id },
             data: {
-              type: FinanceTxType.EXPENSE,
+              type: FinanceTxType.ADJUSTMENT,
               toAccountId: null,
+              amount: t.amount.negated(),
+              toAmount: null,
+              fxRate: null,
               note:
                 t.note ?? `Transferencia a «${account.name}» (cuenta borrada)`,
             },

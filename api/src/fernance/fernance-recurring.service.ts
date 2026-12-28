@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -25,6 +26,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import {
   ConfirmRecurringDto,
   CreateRecurringDto,
+  LinkRecurringDto,
   OccurrenceDto,
   UpdateRecurringDto,
 } from './dto/recurring.dto';
@@ -39,6 +41,13 @@ import {
   type RecurrenceRule,
 } from './engine';
 import { runEngine } from './fernance-credit-finance.utils';
+import {
+  MATCH_DAYS,
+  PENDING_LOOKBACK_DAYS,
+  pendingOccurrences,
+  ruleOf,
+} from './fernance-recurrence.utils';
+import { isUniqueViolation } from './fernance-request-keys.service';
 import { decimalToNumber, roundIn, roundMoney } from './fernance.utils';
 import { FernanceAccountsService } from './fernance-accounts.service';
 import {
@@ -47,8 +56,7 @@ import {
   FernanceTransactionsService,
 } from './fernance-transactions.service';
 
-/** Cuánto hacia atrás se ofrecen las veces sin confirmar. */
-export const PENDING_LOOKBACK_DAYS = 62;
+export { PENDING_LOOKBACK_DAYS, pendingOccurrences, ruleOf };
 
 type RecurringRow = FinanceRecurring & {
   account: FinanceAccount;
@@ -58,42 +66,9 @@ type RecurringRow = FinanceRecurring & {
     dueDate: Date;
     status: FinanceOccurrenceStatus;
     transactionId: string | null;
+    linked: boolean;
   }[];
 };
-
-export function ruleOf(r: {
-  frequency: FinanceRecurrence | string;
-  startDate: Date;
-  endDate: Date | null;
-  intervalCount: number;
-  dayOfMonth: number | null;
-  secondDay: number | null;
-  month: number | null;
-  weekendShift: FinanceWeekendShift | string;
-}): RecurrenceRule {
-  return {
-    frequency: r.frequency as RecurrenceRule['frequency'],
-    startDate: toDateKey(r.startDate),
-    endDate: r.endDate ? toDateKey(r.endDate) : null,
-    intervalCount: r.intervalCount,
-    dayOfMonth: r.dayOfMonth,
-    secondDay: r.secondDay,
-    month: r.month,
-    weekendShift: r.weekendShift as RecurrenceRule['weekendShift'],
-  };
-}
-
-/** Las veces que ya pasaron y no se han confirmado ni saltado (las más viejas primero). */
-export function pendingOccurrences(
-  rule: RecurrenceRule,
-  done: Set<string>,
-  today: DateKey,
-) {
-  const from = addDaysKey(today, -PENDING_LOOKBACK_DAYS);
-  return occurrencesBetween(rule, from, addDaysKey(today, -1)).filter(
-    (o) => !done.has(o.dueDate),
-  );
-}
 
 /**
  * Las veces que tocaban mientras un fijo estuvo pausado (desde el día en que se pausó hasta ayer) y no se hicieron: al
@@ -117,7 +92,12 @@ const INCLUDE = {
   toAccount: true,
   category: { select: { id: true, name: true, icon: true } },
   occurrences: {
-    select: { dueDate: true, status: true, transactionId: true },
+    select: {
+      dueDate: true,
+      status: true,
+      transactionId: true,
+      linked: true,
+    },
     orderBy: { dueDate: 'desc' },
     take: 60,
   },
@@ -188,12 +168,15 @@ export class FernanceRecurringService {
         ? {
             dueDate: toDateKey(last.dueDate),
             transactionId: last.transactionId,
+            linked: last.linked,
           }
         : null,
       occurrences: r.occurrences.slice(0, 12).map((o) => ({
         dueDate: toDateKey(o.dueDate),
         status: o.status,
         transactionId: o.transactionId,
+        /** Se marcó con un movimiento que ya estaba anotado: al deshacer, ese movimiento se queda. */
+        linked: o.linked,
       })),
     };
   }
@@ -553,6 +536,126 @@ export class FernanceRecurringService {
     };
   }
 
+  /**
+   * Los movimientos ya anotados que pueden ser el pago de esta vez: del mismo tipo, con la misma categoría (o el mismo
+   * nombre), cerca de su fecha y sin marcar en otra vez. Se ofrecen antes de anotar uno nuevo.
+   */
+  async matches(userId: string, id: string, dueDate: string) {
+    const row = await this.assertRecurring(userId, id);
+    this.assertDue(row, dueDate);
+    if (row.type === FinanceTxType.TRANSFER) return [];
+    const rows = await this.prisma.financeTransaction.findMany({
+      where: {
+        userId,
+        type: row.type,
+        recurringOccurrence: { is: null },
+        account: { currency: row.account.currency },
+        date: {
+          gte: parseDateKey(addDaysKey(dueDate, -MATCH_DAYS)),
+          lte: parseDateKey(addDaysKey(dueDate, MATCH_DAYS)),
+        },
+        OR: [
+          ...(row.categoryId ? [{ categoryId: row.categoryId }] : []),
+          { merchant: row.name },
+          { note: row.name },
+        ],
+      },
+      include: { account: { select: { name: true } } },
+      orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
+      take: 30,
+    });
+    const expected = decimalToNumber(row.amount);
+    return rows
+      .map((t) => ({
+        id: t.id,
+        title: t.note || t.merchant || row.category?.name || row.name,
+        date: toDateKey(t.date),
+        amount: decimalToNumber(t.amount),
+        currency: row.account.currency,
+        accountName: t.account.name,
+      }))
+      .sort(
+        (a, b) => Math.abs(a.amount - expected) - Math.abs(b.amount - expected),
+      )
+      .slice(0, 5);
+  }
+
+  /**
+   * Marca una vez con un movimiento que ya estaba anotado: no crea otro ni cambia el que hay. Al deshacer, el
+   * movimiento se queda (solo se quita la marca).
+   */
+  async link(userId: string, id: string, dto: LinkRecurringDto) {
+    const row = await this.assertRecurring(userId, id);
+    this.assertDue(row, dto.dueDate);
+    const dueDate = parseDateKey(dto.dueDate);
+    const where = { recurringId_dueDate: { recurringId: id, dueDate } };
+    const existing = await this.prisma.financeRecurringOccurrence.findUnique({
+      where,
+    });
+    if (existing?.status === FinanceOccurrenceStatus.CONFIRMED)
+      return {
+        alreadyConfirmed: true,
+        recurring: await this.getOne(userId, id),
+      };
+    const tx = await this.prisma.financeTransaction.findFirst({
+      where: { id: dto.transactionId, userId },
+      include: {
+        account: { select: { currency: true } },
+        recurringOccurrence: { select: { id: true } },
+      },
+    });
+    if (!tx) throw new NotFoundException('No encontré ese movimiento.');
+    if (tx.type !== row.type || tx.type === FinanceTxType.TRANSFER)
+      throw new BadRequestException(
+        `Ese movimiento no es del mismo tipo que «${row.name}».`,
+      );
+    if (tx.account.currency !== row.account.currency)
+      throw new BadRequestException(
+        `Ese movimiento está en ${tx.account.currency} y «${row.name}» en ${row.account.currency}.`,
+      );
+    if (tx.recurringOccurrence)
+      throw new ConflictException(
+        'Ese movimiento ya está marcado como el pago de otra vez.',
+      );
+    try {
+      await this.prisma.$transaction(async (db) => {
+        // Si estaba saltada, ahora sí se pagó.
+        if (existing)
+          await db.financeRecurringOccurrence.deleteMany({
+            where: { id: existing.id },
+          });
+        await db.financeRecurringOccurrence.create({
+          data: {
+            userId,
+            recurringId: id,
+            dueDate,
+            status: FinanceOccurrenceStatus.CONFIRMED,
+            transactionId: tx.id,
+            linked: true,
+          },
+        });
+      });
+    } catch (e) {
+      if (!isUniqueViolation(e)) throw e;
+      // Dos pedidos a la vez: o ya quedó esta vez, o el movimiento se marcó en otra.
+      const now = await this.prisma.financeRecurringOccurrence.findUnique({
+        where,
+      });
+      if (now?.status !== FinanceOccurrenceStatus.CONFIRMED)
+        throw new ConflictException(
+          'Ese movimiento ya está marcado como el pago de otra vez.',
+        );
+      return {
+        alreadyConfirmed: true,
+        recurring: await this.getOne(userId, id),
+      };
+    }
+    return {
+      alreadyConfirmed: false,
+      recurring: await this.getOne(userId, id),
+    };
+  }
+
   /** Saltar una vez (este mes no hubo): deja de salir como pendiente y no se proyecta. */
   async skip(userId: string, id: string, dto: OccurrenceDto) {
     const row = await this.assertRecurring(userId, id);
@@ -585,7 +688,10 @@ export class FernanceRecurringService {
     return this.getOne(userId, id);
   }
 
-  /** Deshacer: borra la confirmación y su movimiento (o el «saltar»); esa vez vuelve a quedar pendiente. */
+  /**
+   * Deshacer: borra la confirmación y el movimiento que ella creó (o el «saltar»); esa vez vuelve a quedar pendiente.
+   * Si se marcó con un gasto que ya estaba anotado, ese gasto se queda.
+   */
   async unconfirm(userId: string, id: string, dto: OccurrenceDto) {
     await this.assertRecurring(userId, id);
     const occurrence = await this.prisma.financeRecurringOccurrence.findUnique({
@@ -597,7 +703,7 @@ export class FernanceRecurringService {
       },
     });
     if (occurrence) {
-      if (occurrence.transactionId)
+      if (occurrence.transactionId && !occurrence.linked)
         // La vez se va con el movimiento (en cascada).
         await this.prisma.financeTransaction.deleteMany({
           where: { id: occurrence.transactionId, userId },

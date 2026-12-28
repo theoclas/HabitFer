@@ -68,6 +68,11 @@ export function MovementRow({ m, onOpen, selectable = false, selected = false, o
             <span className="ff-dot" style={{ background: m.accountColor ?? undefined }} />
             <span>{where}</span>
             {m.type === "ADJUSTMENT" && <span className="ff-chip">Cuadre</span>}
+            {m.history && (
+              <span className="ff-chip" title="Es de antes del saldo inicial de la cuenta: ya está dentro de ese saldo y no lo cambia">
+                Antes de tu saldo inicial
+              </span>
+            )}
             {fxChip && <span className="ff-chip ff-chip--gold">{fxChip}</span>}
             {otherCurrency && <span className="ff-chip">{otherCurrency}</span>}
             {b && (principal > 0 || cost > 0) && (

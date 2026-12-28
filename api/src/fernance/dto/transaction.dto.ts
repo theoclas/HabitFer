@@ -17,7 +17,7 @@ import {
   ValidateIf,
 } from 'class-validator';
 import { MAX_AMOUNT } from '../fernance.utils';
-import { IsBalance, IsDateKey, IsMoney } from './validators';
+import { IsBalance, IsDateKey, IsMoney, IsRequestKey } from './validators';
 
 /** Lo que se puede anotar a mano (los ajustes salen de «Cuadrar»). */
 export const USER_TX_TYPES = ['INCOME', 'EXPENSE', 'TRANSFER'] as const;
@@ -93,6 +93,16 @@ export class CreateTransactionDto {
     message: 'El texto es demasiado largo (máximo 500 letras).',
   })
   rawText?: string;
+
+  /** La pone la app: lo mismo enviado dos veces (doble toque, reintento) se guarda una sola vez. */
+  @IsOptional()
+  @IsRequestKey()
+  idempotencyKey?: string;
+
+  /** Se parece a un pago ya registrado, pero la persona confirmó que es otra cosa. */
+  @IsOptional()
+  @IsBoolean({ message: 'confirmDuplicate debe ser verdadero o falso.' })
+  confirmDuplicate?: boolean;
 }
 
 export class UpdateTransactionDto {

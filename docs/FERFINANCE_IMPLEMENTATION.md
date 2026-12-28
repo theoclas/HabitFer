@@ -7,8 +7,9 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
 - Motor y fórmulas: [`ferfinance-motor-financiero.md`](ferfinance-motor-financiero.md).
 - Cambios de la base de datos, diff en seco y cómo volver atrás: [`ferfinance-esquema-fase1.md`](ferfinance-esquema-fase1.md),
   [`ferfinance-esquema-fase2.md`](ferfinance-esquema-fase2.md), [`ferfinance-esquema-fase3.md`](ferfinance-esquema-fase3.md),
-  [`ferfinance-esquema-fase4.md`](ferfinance-esquema-fase4.md), [`ferfinance-esquema-fase5.md`](ferfinance-esquema-fase5.md) y
-  [`ferfinance-esquema-conciliacion.md`](ferfinance-esquema-conciliacion.md).
+  [`ferfinance-esquema-fase4.md`](ferfinance-esquema-fase4.md), [`ferfinance-esquema-fase5.md`](ferfinance-esquema-fase5.md),
+  [`ferfinance-esquema-conciliacion.md`](ferfinance-esquema-conciliacion.md) y
+  [`ferfinance-esquema-integridad.md`](ferfinance-esquema-integridad.md).
 - El informe final que pide la sección 35 de la especificación está justo después del estado por fase.
 
 ## Estado por fase
@@ -35,7 +36,8 @@ Después se arregló el calendario del rango en el teléfono y la tableta: se sa
 
 Desde el 20 dic 2026 va una **auditoría de créditos, balance y proyecciones**, en seis fases. La fase 1 (números exactos
 de los créditos) está en producción desde el 21 dic 2026 (82c5f16). La fase 2 (conciliar con el banco) está en
-producción desde el 28 dic 2026 (79d8239). El detalle está en [Auditoría de créditos](#auditoría-de-créditos-desde-el-20-dic-2026).
+producción desde el 28 dic 2026 (79d8239). La fase 3 (integridad del balance) está hecha desde el 28 dic 2026 y espera su
+«sí» para desplegarse. El detalle está en [Auditoría de créditos](#auditoría-de-créditos-desde-el-20-dic-2026).
 
 ## Auditoría de créditos (desde el 20 dic 2026)
 
@@ -47,7 +49,7 @@ pide su «sí».
 |---|---|---|
 | 1 | Números exactos de los créditos | En producción desde el 21 dic 2026 (82c5f16) |
 | 2 | Conciliar con el banco | En producción desde el 28 dic 2026 (79d8239) |
-| 3 | Integridad del balance | Espera su «arranca» |
+| 3 | Integridad del balance | Hecha el 28 dic 2026; espera su «sí» para desplegar |
 | 4 | Créditos en dólares | Espera su «arranca» |
 | 5 | Salud financiera | Espera su «arranca» |
 | 6 | Tablero de créditos con gráficas | Espera su «arranca» |
@@ -236,7 +238,7 @@ probable o si hay que revisarla, y qué hacer:
   transacción. Lleva una clave de una sola vez: un doble clic no la repite.
 - `GET /fernance/credits/:id/reconciliations`: el historial.
 - `POST /fernance/credit-adjustments/:id/undo`: deshace una corrección.
-- El respaldo pasa a la versión 8 y trae las conciliaciones. Al importarlo, las correcciones quedan como historia y ya no
+- El respaldo pasó a la versión 8 y trae las conciliaciones. Al importarlo, las correcciones quedan como historia y ya no
   se pueden deshacer.
 
 **Base de datos:** solo agrega: dos tablas y ocho columnas que pueden ir vacías. El detalle, el diff y cómo volver atrás
@@ -270,6 +272,80 @@ errores.
 
 **Límite conocido:** «Cambiar condiciones» no conserva el día 29, 30 o 31 si la próxima cuota cae en un mes más corto. La
 corrección con el banco sí lo conserva.
+
+### Fase 3: integridad del balance
+
+**Qué cambia para la persona:**
+- **El saldo inicial tiene fecha.** «¿De qué día es ese saldo?» en la cuenta. Es el saldo al empezar ese día: lo anotado de
+  antes queda como historia («Antes de tu saldo inicial») y no se resta otra vez. Sin fecha, todo cuenta como antes.
+- **Cambiar el saldo inicial pregunta primero.** Dice de cuánto a cuánto pasa el saldo de hoy y si el cuadre con el banco
+  dejaría de coincidir. Cada cambio queda en el historial de la cuenta.
+- **Un doble toque no duplica** un movimiento, una compra con tarjeta ni un cuadre, tampoco si se cae la señal y se reintenta.
+- **Avisa si parece repetido:** un gasto con el mismo valor (hasta 5 días antes o después) que un pago de crédito, una cuota
+  o un pago de tarjeta ya registrado. Pregunta y no lo anota solo; con «Es otro, anotarlo» se guarda.
+- **Un gasto puede pagar una responsabilidad.** Si la categoría es la de una responsabilidad pendiente, ofrece marcarla. Y al
+  marcarla desde Responsabilidades, muestra los gastos que ya la pagan («Es este»). No se resta dos veces. Al deshacer, ese
+  gasto se queda.
+- **Todas las pantallas suman igual.** El Resumen, el Balance, Movimientos, el Excel, el CSV y el saldo de las cuentas.
+- **Borrar una cuenta** ya no convierte una transferencia en ingreso o gasto: queda como ajuste, por lo que de verdad llegó.
+- **Datos guardados.** Si no hay señal o el servidor no responde, lo dice: «ves datos guardados de las 3:45 p. m.».
+
+**Errores, causa y arreglo:**
+
+| Error | Causa | Arreglo |
+|---|---|---|
+| El CSV y las pantallas daban cifras distintas para las cuotas | La regla de «pagada con Pagar» estaba copiada en 6 lugares | Una sola: `fernance-credit-outflows.ts` |
+| Los totales de Movimientos se quedaban cortos con mucha historia | Se leían 5.000 filas como máximo | Se suma todo; solo la lista se corta |
+| Un pago viejo anotado después bajaba el saldo de hoy | El saldo inicial no tenía fecha | `openingDate` |
+| Cambiar el saldo inicial cambiaba toda la historia en silencio | No había aviso ni rastro | Confirmar (409 `OPENING_CHANGE`) e historial |
+| Un doble toque duplicaba gastos, compras y ajustes | Solo los pagos de créditos tenían clave | `FinanceRequestKey` |
+| Un cuadre desde dos pestañas ajustaba dos veces | Las dos leían el mismo saldo | La cuenta se aparta mientras se cuadra |
+| Una responsabilidad pagada a mano seguía pendiente y la proyección la volvía a contar | Un gasto anotado no se podía enlazar | `link` y `matches` |
+| Borrar una cuenta en pesos dejaba «ingresos» en la de dólares | La transferencia pasaba a ingreso con el monto de la otra moneda | Ajuste con lo que llegó, en su moneda |
+| La web y la API calculaban por su cuenta las cuotas de los créditos sin tasa | Fórmula copiada en la web | La calcula la API |
+
+**El CSV** tiene 15 columnas: fecha, tipo, descripción, categoría, cuenta, cuenta destino, monto (con signo), moneda, llegó,
+moneda de llegada, crédito, estado, capital, intereses y cargos, y por pagar. Lo pendiente va solo en «por pagar», así la
+columna «monto» se puede sumar.
+
+**API:**
+- `idempotencyKey` (opcional) al crear movimientos, ingresos, compras con tarjeta y cuadres. Lo mismo con la misma clave
+  devuelve lo que ya se guardó (`duplicate: true`); otra cosa con esa clave responde 409.
+- `POST /fernance/transactions` responde 409 `LOOKS_REPEATED` si parece repetido; `confirmDuplicate` lo guarda. Devuelve
+  `history` y `responsibility` (la que ese gasto podría pagar).
+- `PATCH /fernance/accounts/:id` responde 409 `OPENING_CHANGE` si cambia el saldo; `confirmOpening` lo guarda.
+- `GET /fernance/accounts/:id/opening-changes`: el historial.
+- `GET /fernance/recurring/:id/matches` y `POST /fernance/recurring/:id/link`: marcar con un gasto ya anotado.
+- `POST /fernance/credits/simple/preview` y `POST /fernance/credits/plan/preview`: las cuotas antes de guardar. No guardan.
+- El respaldo pasa a la versión 9: fecha del saldo inicial, sus cambios y lo marcado con gastos ya anotados.
+
+**Base de datos:** solo agrega: dos tablas y dos columnas. El detalle, el diff y cómo volver atrás están en
+[`ferfinance-esquema-integridad.md`](ferfinance-esquema-integridad.md).
+
+**Archivos nuevos:**
+- **API:** `fernance-credit-outflows.ts`, `fernance-recurrence.utils.ts`, `fernance-request-keys.service.ts`,
+  `fernance-lookalikes.service.ts`, `fernance-opening.utils.ts`, `fernance-integridad.spec.ts` y
+  `testing/memory-prisma.ts` (la base en memoria de las pruebas; no entra en lo que se compila).
+- **Web:** `api/savedData.ts` y, en `components/`, `SavedDataNotice.tsx` y `useCreateTransaction.tsx`.
+
+**Pruebas (28 dic 2026):** 972 en la API, con la carpeta privada, y 185 en la web, todas bien. `tsc`, `nest build` y
+`vite build`, sin errores.
+- **Servicios completos, con una base en memoria:** las seis salidas cuadran al centavo cuenta por cuenta (también en
+  dólares); transferencias propias; reversar un pago; más de 5.000 movimientos; la fecha del saldo inicial; el doble envío
+  de cada cosa; lo que parece repetido; responsabilidades enlazadas; borrar una cuenta; aislamiento entre personas y el
+  respaldo de ida y vuelta.
+- **MySQL local, con datos de prueba:** seis envíos a la vez dejan un solo gasto; tres, una sola compra y un solo ajuste;
+  dos cuadres distintos a la vez dejan el saldo del banco. Todas las pantallas cuadran en todas las cuentas.
+- **Navegador, a 375 y 1280 px, en claro y en oscuro:** la fecha y el aviso del saldo inicial, el historial, la marca en
+  Movimientos, el aviso de repetido, marcar y deshacer una responsabilidad, la vista previa del crédito y el aviso de datos
+  guardados. El navegador de pruebas no deja instalar service workers: el aviso se vio con el `sw.js` compilado corriendo
+  en el servidor de prueba.
+
+**Límites conocidos:**
+- El aviso de repetido compara valor, fecha y moneda. Si el banco cobró otro valor, no lo nota.
+- Los movimientos en pesos se guardan sin centavos, como siempre; los pagos de créditos sí los llevan.
+- Al importar un respaldo, dos movimientos iguales de verdad (misma fecha, cuenta, valor y nota) quedan como uno. Pasaba
+  igual antes de esta fase.
 
 ## Informe final (sección 35)
 

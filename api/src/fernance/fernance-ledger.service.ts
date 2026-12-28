@@ -1,14 +1,19 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import {
-  CreditPaymentStatus,
-  InstallmentStatus,
   type FinanceAccount,
   type FinanceAccountType,
   type Prisma,
 } from '@prisma/client';
 import { parseDateKey, toDateKey } from '../common/date.utils';
 import { PrismaService } from '../prisma/prisma.service';
-import { decimalToNumber, paidKeyOf } from './fernance.utils';
+import { addDaysKey } from './engine';
+import {
+  ACTIVE_PAYMENT,
+  PAID_INSTALLMENT_SELECT,
+  paidWithPagar,
+  paidWithPagarWhere,
+} from './fernance-credit-outflows';
+import { decimalToNumber, roundMoney } from './fernance.utils';
 import {
   combineBalances,
   type MovementLookups,
@@ -23,13 +28,13 @@ export type Scope = {
   account: FinanceAccount | null;
 };
 
+/** La base normal o la de una transacción (para leer el saldo con la cuenta apartada). */
+type Db = PrismaService | Prisma.TransactionClient;
+
 /**
  * El libro mayor de FerFinance: qué cuentas se miran (una, un libro o todas), cuánto tiene cada una y los nombres
  * para mostrar los movimientos.
  */
-/** Un día en milisegundos. */
-const DAY_MS = 86_400_000;
-
 @Injectable()
 export class FernanceLedgerService {
   constructor(private prisma: PrismaService) {}
@@ -88,7 +93,12 @@ export class FernanceLedgerService {
       accounts: new Map(
         accs.map((a) => [
           a.id,
-          { name: a.name, color: a.color, currency: a.currency },
+          {
+            name: a.name,
+            color: a.color,
+            currency: a.currency,
+            openingKey: a.openingDate ? toDateKey(a.openingDate) : null,
+          },
         ]),
       ),
       categories: new Map(
@@ -100,20 +110,62 @@ export class FernanceLedgerService {
   /**
    * Saldo de cada cuenta al final del día `untilKey`: lo inicial, más lo que entró, menos lo que salió.
    * Con `moment`, de ese último día solo cuenta lo anotado hasta ese momento (el saldo en el momento de un cuadre).
+   *
+   * Si el saldo inicial tiene fecha, lo anotado antes de ese día ya está dentro de él: no se cuenta otra vez. Para un
+   * día anterior a esa fecha, el saldo se arma hacia atrás desde el saldo inicial.
    */
   async balances(
     userId: string,
     untilKey: string,
     accountIds?: string[],
     moment?: Date | null,
+    db: Db = this.prisma,
+  ): Promise<Map<string, number>> {
+    const accounts = await db.financeAccount.findMany({
+      where: { userId, ...(accountIds ? { id: { in: accountIds } } : {}) },
+      select: { id: true, openingBalance: true, openingDate: true },
+    });
+    if (!accounts.length) return new Map();
+    const byOpening = new Map<string, string[]>();
+    for (const a of accounts)
+      if (a.openingDate) {
+        const key = toDateKey(a.openingDate);
+        byOpening.set(key, [...(byOpening.get(key) ?? []), a.id]);
+      }
+    const [moved, ...histories] = await Promise.all([
+      this.moved(
+        db,
+        userId,
+        accounts.map((a) => a.id),
+        untilKey,
+        moment,
+      ),
+      ...[...byOpening].map(([key, ids]) =>
+        this.moved(db, userId, ids, addDaysKey(key, -1)),
+      ),
+    ]);
+    const history = new Map(histories.flatMap((m) => [...m]));
+    return new Map(
+      accounts.map((a) => [
+        a.id,
+        roundMoney(
+          decimalToNumber(a.openingBalance) +
+            (moved.get(a.id) ?? 0) -
+            (history.get(a.id) ?? 0),
+        ),
+      ]),
+    );
+  }
+
+  /** Lo que se movió en cada cuenta desde lo primero que se anotó hasta un día (lo que entró menos lo que salió). */
+  private async moved(
+    db: Db,
+    userId: string,
+    ids: string[],
+    untilKey: string,
+    moment?: Date | null,
   ): Promise<Map<string, number>> {
     const until = parseDateKey(untilKey);
-    const accounts = await this.prisma.financeAccount.findMany({
-      where: { userId, ...(accountIds ? { id: { in: accountIds } } : {}) },
-      select: { id: true, openingBalance: true },
-    });
-    const ids = accounts.map((a) => a.id);
-    if (!ids.length) return new Map();
     const dateWhere: Prisma.FinanceTransactionWhereInput = moment
       ? {
           OR: [
@@ -124,13 +176,13 @@ export class FernanceLedgerService {
       : { date: { lte: until } };
     const [sums, transfersIn, transfersInFx, paid, payments] =
       await Promise.all([
-        this.prisma.financeTransaction.groupBy({
+        db.financeTransaction.groupBy({
           by: ['accountId', 'type'],
           where: { userId, accountId: { in: ids }, ...dateWhere },
           _sum: { amount: true },
         }),
         // Lo que llegó por transferencias: lo mismo que salió, salvo entre monedas distintas (`toAmount`).
-        this.prisma.financeTransaction.groupBy({
+        db.financeTransaction.groupBy({
           by: ['toAccountId'],
           where: {
             userId,
@@ -141,7 +193,7 @@ export class FernanceLedgerService {
           },
           _sum: { amount: true },
         }),
-        this.prisma.financeTransaction.groupBy({
+        db.financeTransaction.groupBy({
           by: ['toAccountId'],
           where: {
             userId,
@@ -152,50 +204,20 @@ export class FernanceLedgerService {
           },
           _sum: { toAmount: true },
         }),
-        // Las cuotas pagadas con «Pagar» de antes. Las pagadas con «Registrar pago» cuentan por el pago (una vez).
-        // La base solo trae las de estas cuentas y hasta ese día (con margen); la cuenta exacta se hace abajo.
-        this.prisma.creditInstallment.findMany({
-          where: {
-            status: InstallmentStatus.PAID,
-            paidByPayments: false,
-            credit: { userId },
-            AND: [
-              {
-                OR: [
-                  { paidAccountId: { in: ids } },
-                  { paidAccountId: null, credit: { accountId: { in: ids } } },
-                ],
-              },
-              {
-                OR: [
-                  { paidDate: { lte: until } },
-                  // Sin fecha de pago cuenta el día (en Colombia) en que se marcó: dos días de margen.
-                  {
-                    paidDate: null,
-                    paidAt: { lt: new Date(until.getTime() + 2 * DAY_MS) },
-                  },
-                  { paidDate: null, paidAt: null, dueDate: { lte: until } },
-                ],
-              },
-            ],
-          },
+        // Las cuotas pagadas con «Pagar». Las pagadas con «Registrar pago» cuentan por el pago (una vez).
+        db.creditInstallment.findMany({
+          where: paidWithPagarWhere(userId, { accountIds: ids, to: untilKey }),
           select: {
-            amount: true,
-            status: true,
-            dueDate: true,
-            paidAt: true,
-            paidDate: true,
-            paidAmount: true,
-            paidAccountId: true,
+            ...PAID_INSTALLMENT_SELECT,
             credit: { select: { accountId: true } },
           },
         }),
         // Los pagos de créditos: cada uno sale una sola vez de su cuenta, por todo lo que se pagó (sumados en la base).
-        this.prisma.creditPayment.groupBy({
+        db.creditPayment.groupBy({
           by: ['accountId'],
           where: {
             userId,
-            status: CreditPaymentStatus.ACTIVE,
+            ...ACTIVE_PAYMENT,
             accountId: { in: ids },
             ...(moment
               ? {
@@ -210,25 +232,21 @@ export class FernanceLedgerService {
         }),
       ]);
     const wanted = new Set(ids);
-    const installmentsPaid = paid.flatMap((i) => {
-      const key = paidKeyOf(i);
-      const accountId = i.paidAccountId ?? i.credit.accountId;
-      if (!key || key > untilKey || !wanted.has(accountId)) return [];
+    const outflows = paid.flatMap((i) => {
+      const p = paidWithPagar(i, i.credit.accountId);
+      if (!p || p.dateKey > untilKey || !wanted.has(p.accountId)) return [];
       // Una cuota de ese mismo día marcada después del cuadre todavía no contaba.
-      if (moment && key === untilKey && i.paidAt && i.paidAt > moment)
+      if (moment && p.dateKey === untilKey && p.markedAt && p.markedAt > moment)
         return [];
-      return [{ accountId, amount: decimalToNumber(i.paidAmount ?? i.amount) }];
+      return [{ accountId: p.accountId, amount: p.amount }];
     });
     for (const p of payments)
-      installmentsPaid.push({
+      outflows.push({
         accountId: p.accountId,
         amount: decimalToNumber(p._sum.amount),
       });
     return combineBalances(
-      accounts.map((a) => ({
-        id: a.id,
-        openingBalance: decimalToNumber(a.openingBalance),
-      })),
+      ids.map((id) => ({ id, openingBalance: 0 })),
       sums.map((s) => ({
         accountId: s.accountId,
         type: s.type,
@@ -256,7 +274,7 @@ export class FernanceLedgerService {
             : [],
         ),
       ],
-      installmentsPaid,
+      outflows,
     );
   }
 
@@ -268,6 +286,7 @@ export class FernanceLedgerService {
   async staleReconciles(
     userId: string,
     accounts: FinanceAccount[],
+    db: Db = this.prisma,
   ): Promise<Set<string>> {
     const stale = new Set<string>();
     for (const a of accounts) {
@@ -277,6 +296,7 @@ export class FernanceLedgerService {
         toDateKey(a.reconciledAt),
         [a.id],
         a.reconciledMoment,
+        db,
       );
       const diff =
         (balances.get(a.id) ?? 0) - decimalToNumber(a.reconciledBalance);
