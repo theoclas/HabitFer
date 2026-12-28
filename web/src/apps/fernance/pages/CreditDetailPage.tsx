@@ -1,5 +1,6 @@
 import {
   ArrowLeftOutlined,
+  AuditOutlined,
   CheckOutlined,
   DeleteOutlined,
   DownloadOutlined,
@@ -22,6 +23,7 @@ import { deleteCredit, deleteInstallment, downloadXlsx, fetchCredit, fetchCredit
 import { CreditStatusChip, EmptyState, longDate } from "../components/bits";
 import { AmortizationTable } from "../components/credit/AmortizationTable";
 import { CompleteFinancialInfo } from "../components/credit/CompleteFinancialInfo";
+import { BankReconcileSheet } from "../components/credit/BankReconcileSheet";
 import { BalanceChart, ChartAssumptions, ExtrasChart, InstallmentsChart, PaidVsExpectedChart, PlansChart, YearsChart } from "../components/credit/CreditCharts";
 import { CreditConditions } from "../components/credit/CreditConditions";
 import { CreditPaymentsPanel } from "../components/credit/CreditPaymentsPanel";
@@ -62,6 +64,7 @@ export function CreditDetailPage() {
   const [editOpen, setEditOpen] = useState(false);
   const [replanOpen, setReplanOpen] = useState(false);
   const [financialOpen, setFinancialOpen] = useState(false);
+  const [reconcileOpen, setReconcileOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [schedule, setSchedule] = useState<CreditScheduleResponse | null>(null);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
@@ -484,6 +487,11 @@ export function CreditDetailPage() {
               Cambiar condiciones
             </Button>
           )}
+          {financial && !cancelled && (
+            <Button icon={<AuditOutlined />} onClick={() => setReconcileOpen(true)}>
+              Conciliar con el banco
+            </Button>
+          )}
           {!financial && (
             <Button icon={<RedoOutlined />} onClick={() => setReplanOpen(true)}>
               Rehacer cuotas
@@ -570,6 +578,7 @@ export function CreditDetailPage() {
                           el {longDate(inst.paidDate ?? inst.dueDate, today)}
                           {!byPayments && inst.paidAmount !== null && inst.paidAmount !== inst.amount ? <> · pagaste {fmc(inst.paidAmount)}</> : null}
                           {inst.paidAccountId ? <> · desde {accountName(inst.paidAccountId)}</> : null}
+                          {inst.notCharged ? <> · el banco no te cobró los {fmc(inst.notCharged)} que faltaban</> : null}
                         </>
                       ) : (
                         <>
@@ -661,6 +670,7 @@ export function CreditDetailPage() {
                 {credit.replacedInstallments.map((i) => (
                   <li key={i.id}>
                     {longDate(i.dueDate, today)} · {fmc(i.amount)} · {i.supersededReason ? REPLACED_LABELS[i.supersededReason] : "Reemplazada"}
+                    {i.coveredAmount ? ` · ya habías pagado ${fmc(i.coveredAmount)} de ella` : ""}
                   </li>
                 ))}
               </ul>
@@ -712,7 +722,15 @@ export function CreditDetailPage() {
         </section>
       )}
 
-      {tab === "condiciones" && <CreditConditions credit={credit} onFinancial={openFinancial} onEdit={() => setEditOpen(true)} />}
+      {tab === "condiciones" && (
+        <CreditConditions
+          credit={credit}
+          onFinancial={openFinancial}
+          onEdit={() => setEditOpen(true)}
+          onReconcile={cancelled ? null : () => setReconcileOpen(true)}
+          onChanged={updated}
+        />
+      )}
 
       {tab === "abono" && financial && changeable && (
         <section className="ff-card" aria-labelledby="ff-sim-title">
@@ -746,6 +764,27 @@ export function CreditDetailPage() {
 
       <PayInstallmentModal target={payTarget} onClose={() => setPayTarget(null)} onDone={updated} />
       {financial && <RegisterPaymentSheet intent={payIntent} credit={credit} onClose={() => setPayIntent(null)} onDone={updated} onStale={load} />}
+      {financial && (
+        <BankReconcileSheet
+          open={reconcileOpen}
+          credit={credit}
+          changeable={changeable}
+          onClose={() => setReconcileOpen(false)}
+          onDone={(c, applied) => {
+            updated(c);
+            if (applied) setTab("condiciones");
+          }}
+          onStale={load}
+          onPay={() => {
+            setReconcileOpen(false);
+            setPayIntent({ kind: "INSTALLMENT" });
+          }}
+          onChangeTerms={() => {
+            setReconcileOpen(false);
+            setFinancialOpen(true);
+          }}
+        />
+      )}
       <InstallmentEditModal installment={editInst} onClose={() => setEditInst(null)} onDone={updated} />
       <CreditFormModal open={editOpen} credit={credit} onClose={() => setEditOpen(false)} onDone={updated} />
       <ReplanModal open={replanOpen} credit={credit} onClose={() => setReplanOpen(false)} onDone={updated} />

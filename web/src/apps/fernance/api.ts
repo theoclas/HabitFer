@@ -89,6 +89,10 @@ import type {
   PurchaseInputs,
   PurchasePreview,
   SavedPurchase,
+  BankStatement,
+  CorrectionOptions,
+  Reconciliation,
+  ReconcilePreview,
 } from "./types";
 
 /** Lo que se mira: una cuenta, un libro o todo. */
@@ -365,6 +369,34 @@ export async function updateCreditPayment(paymentId: string, payload: { accountI
 /** Reversa el último pago: las cuotas vuelven a como estaban y la plata vuelve a la cuenta. */
 export async function reverseCreditPayment(paymentId: string, reason?: string) {
   const { data } = await api.post<{ payment: CreditPayment; credit: Credit }>("/fernance/credit-payments/" + paymentId + "/reverse", reason ? { reason } : {});
+  return data;
+}
+
+/* ---------- Conciliar con el banco ---------- */
+
+/** Compara con el extracto y, con `correct`, muestra cómo quedaría corregido. No guarda nada. */
+export async function previewReconcile(id: string, payload: { statement: BankStatement; correct?: CorrectionOptions }, signal?: AbortSignal) {
+  const { data } = await api.post<ReconcilePreview>("/fernance/credits/" + id + "/reconcile/preview", payload, { signal });
+  return data;
+}
+
+/** Guarda la comparación y, solo con `apply`, aplica la corrección que se vio (con su huella). */
+export async function saveReconciliation(
+  id: string,
+  payload: { statement: BankStatement; note?: string; idempotencyKey: string; stateToken: string; apply?: CorrectionOptions & { token: string } },
+) {
+  const { data } = await api.post<{ duplicate: boolean; reconciliation: Reconciliation; credit: Credit }>("/fernance/credits/" + id + "/reconciliations", payload);
+  return data;
+}
+
+export async function fetchReconciliations(id: string) {
+  const { data } = await api.get<{ reconciliations: Reconciliation[] }>("/fernance/credits/" + id + "/reconciliations");
+  return data;
+}
+
+/** Deshace una corrección: el crédito vuelve a como estaba. */
+export async function undoAdjustment(adjustmentId: string, reason?: string) {
+  const { data } = await api.post<{ credit: Credit }>("/fernance/credit-adjustments/" + adjustmentId + "/undo", reason ? { reason } : {});
   return data;
 }
 

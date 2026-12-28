@@ -494,7 +494,8 @@ export function creditTags(c: Pick<Credit, "mode" | "status" | "lenderType" | "k
  */
 export function capitalProgressSince(c: Pick<Credit, "originalPrincipal" | "terms" | "installments">): string | null {
   const terms = c.terms;
-  if (c.originalPrincipal !== null || !terms) return null;
+  // Una corrección con el banco guarda desde qué capital se mide: el avance no vuelve a empezar.
+  if (c.originalPrincipal !== null || !terms || (terms.referencePrincipal ?? null) !== null) return null;
   return c.installments.some((i) => i.status === "PAID" && i.termsId !== terms.id) ? terms.effectiveFrom : null;
 }
 

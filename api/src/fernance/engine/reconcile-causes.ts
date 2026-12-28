@@ -1185,7 +1185,7 @@ class CauseFinder {
         ? {
             code: 'RATE',
             title: 'Es la misma tasa con más decimales',
-            text: `Con los intereses del banco la tasa sería ${fmtEA(ea, 3)}; en FerFinance está en ${fmtEA(mine, 3)}. Es la misma tasa, que el banco guarda con más decimales.`,
+            text: `Con los intereses del banco la tasa sería ${fmtEA(ea, 3)} y en FerFinance está en ${fmtEA(mine, 3)} Es la misma tasa, que el banco guarda con más decimales.`,
             certainty: 'LIKELY',
             harmless: true,
             action: 'NONE',
@@ -1193,7 +1193,7 @@ class CauseFinder {
         : {
             code: 'RATE',
             title: 'La tasa puede ser otra',
-            text: `Con los intereses del banco la tasa sería de unos ${fmtEA(ea)}; en FerFinance está en ${fmtEA(mine)}. Mira la tasa del extracto: si es distinta, cámbiala en «Cambiar condiciones».`,
+            text: `Con los intereses del banco la tasa sería de unos ${fmtEA(ea)} y en FerFinance está en ${fmtEA(mine)} Mira la tasa del extracto: si es distinta, cámbiala en «Cambiar condiciones».`,
             certainty: 'CHECK',
             harmless: false,
             action: 'CHANGE_TERMS',

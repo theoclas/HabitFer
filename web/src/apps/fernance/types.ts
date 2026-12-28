@@ -169,6 +169,8 @@ export type CreditInstallment = {
   coveredAmount?: number;
   /** Lo que falta de esta cuota. */
   remaining?: number;
+  /** Lo que le faltaba a una cuota que el banco ya da por pagada (la cerró una corrección con el extracto). */
+  notCharged?: number | null;
 };
 
 /* ---------- Créditos con tasa (fase 1) ---------- */
@@ -255,6 +257,14 @@ export type CreditTerms = {
   customPlan: unknown;
   manualRows: unknown;
   note: string | null;
+  /** Corregidas con el extracto del banco de ese día (null en las demás). */
+  balanceDate?: string | null;
+  /** El capital del que sale el avance si el crédito no dice cuánto te prestaron. */
+  referencePrincipal?: number | null;
+  /** La primera cuota, si el banco cobra otra solo esa vez. */
+  firstInstallment?: number | null;
+  /** Cuotas de antes que seguían sin pagar al corregir. */
+  arrearsCount?: number;
   createdAt: string;
 };
 
@@ -325,6 +335,113 @@ export type Credit = {
   extraPrincipalTotal?: number;
   interestPaidByPayments?: number;
   lastPaymentDate?: string | null;
+};
+
+/* ---------- Conciliar con el banco ---------- */
+
+/** Lo que dice el extracto. Lo que no trae no se envía. */
+export type BankStatement = {
+  date: string;
+  principal?: number;
+  interest?: number;
+  lateInterest?: number;
+  insurance?: number;
+  fees?: number;
+  total?: number;
+  nextPayment?: number;
+  nextDueDate?: string;
+};
+export type ReconcileConcept = "PRINCIPAL" | "INTEREST" | "LATE_INTEREST" | "INSURANCE" | "FEES" | "TOTAL" | "NEXT_PAYMENT" | "NEXT_DUE_DATE";
+/** MATCH: cuadra. EXPECTED: hay diferencias, pero ninguna es un error. DIFFERENT: hay algo por revisar. */
+export type ReconcileStatus = "MATCH" | "EXPECTED" | "DIFFERENT";
+export type ReconcileAction = "NONE" | "REGISTER_PAYMENT" | "REVIEW_PAYMENTS" | "WAIT" | "CORRECT" | "CHANGE_TERMS" | "CHECK_STATEMENT";
+export type ReconcileRow = {
+  concept: ReconcileConcept;
+  /** Plata en texto o, en «Vence», un día. */
+  ours: string | null;
+  bank: string | null;
+  /** El extracto no lo dice: sale del saldo total. */
+  derived: boolean;
+  /** Banco − FerFinance. */
+  difference: string | null;
+  days: number | null;
+  /** null = no se comparó. */
+  matches: boolean | null;
+};
+export type ReconcileCause = {
+  code: string;
+  title: string;
+  text: string;
+  certainty: "EXACT" | "LIKELY" | "CHECK";
+  harmless: boolean;
+  concepts: ReconcileConcept[];
+  amount: string | null;
+  action: ReconcileAction;
+};
+export type InstallmentChoice = "KEEP" | "NEXT" | "ALL";
+export type CorrectionOptions = { installment?: InstallmentChoice; bankDayCount?: boolean };
+/** El crédito ese día. Plata en texto. */
+export type CorrectionView = {
+  principal: string;
+  interest: string;
+  lateInterest: string;
+  insurance: string;
+  fees: string;
+  currentDebt: string;
+  nextDueDate: string | null;
+  nextPayment: string | null;
+  installment: string | null;
+  installments: number;
+  overdue: number;
+  endDate: string | null;
+  futureInterest: string;
+  futureCharges: string;
+  projectedTotal: string;
+};
+export type CorrectionSummary = {
+  before: CorrectionView;
+  after: CorrectionView;
+  check: { status: ReconcileStatus; rows: ReconcileRow[]; causes: ReconcileCause[] };
+  dropped: { dueDate: string; left: string; partial: boolean }[];
+  messages: EngineMessage[];
+};
+export type ReconcilePreview = {
+  creditId: string;
+  date: string;
+  status: ReconcileStatus;
+  result: { rows: ReconcileRow[]; causes: ReconcileCause[]; action: ReconcileAction; messages: EngineMessage[] };
+  /** Por qué no se puede corregir con este extracto (null = se puede). */
+  blocked: { text: string; field: string | null } | null;
+  /** Solo si se pidió con `correct`. */
+  correction:
+    | (CorrectionSummary & {
+        choices: {
+          installment: { bank: string; ours: string; selected: InstallmentChoice; options: InstallmentChoice[] } | null;
+          dayCount: { bank: DayCount; ours: DayCount; selected: boolean } | null;
+        };
+        token: string;
+      })
+    | null;
+  stateToken: string;
+};
+/** Una conciliación guardada y, si se corrigió el crédito con ella, su corrección. */
+export type Reconciliation = {
+  id: string;
+  createdAt: string;
+  statement: { date: string };
+  status: ReconcileStatus;
+  result: { rows: ReconcileRow[]; causes: ReconcileCause[] };
+  note: string | null;
+  adjustment: {
+    id: string;
+    status: "APPLIED" | "UNDONE";
+    summary: CorrectionSummary;
+    createdAt: string;
+    undoneAt: string | null;
+    undoReason: string | null;
+    canUndo: boolean;
+    undoBlocked: string | null;
+  } | null;
 };
 
 /** Un aviso del motor, en español claro. `field` dice qué dato revisar. */

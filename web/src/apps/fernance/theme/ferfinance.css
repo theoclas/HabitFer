@@ -2472,3 +2472,54 @@ article.ff-credit:focus-within { border-color: var(--ff-oro-fill); }
 @media (prefers-reduced-motion: reduce) {
   .ff-commit__caret { transition: none; }
 }
+
+/* ---------- Conciliar con el banco ---------- */
+.ff-recon__fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: end; }
+.ff-recon { display: grid; gap: 10px; min-width: 0; border-top: 1px solid var(--ff-line); padding-top: 14px; }
+.ff-recon .ff-section-title .ff-chip,
+.ff-recon__block .ff-section-title .ff-chip { margin-left: 6px; vertical-align: middle; }
+.ff-recon__plan { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; transition: opacity 0.2s; }
+.ff-recon__plan.is-loading { opacity: 0.6; }
+.ff-recon__block { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; }
+.ff-recon__table { width: 100%; border-collapse: collapse; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+.ff-recon__table th,
+.ff-recon__table td { padding: 8px 6px; border-bottom: 1px solid var(--ff-line); text-align: right; vertical-align: top; color: var(--ff-ink); }
+.ff-recon__table thead th { font-size: 0.78rem; font-weight: 700; color: var(--ff-muted); white-space: nowrap; }
+.ff-recon__table th:first-child { text-align: left; padding-left: 0; }
+.ff-recon__table th[scope="row"] { font-weight: 600; color: var(--ff-body); }
+.ff-recon__table td { white-space: nowrap; }
+.ff-recon__table .is-total > * { font-weight: 700; color: var(--ff-ink); }
+.ff-recon__table .is-off .ff-recon__diff { color: var(--ff-cobre); font-weight: 700; }
+/* En el teléfono cuatro columnas de plata no caben: cada concepto es un bloque con sus tres valores. */
+@media (max-width: 560px) {
+  .ff-recon__table,
+  .ff-recon__table tbody { display: grid; gap: 8px; }
+  .ff-recon__table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .ff-recon__table tbody tr { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--ff-line); border-radius: 12px; }
+  .ff-recon__table tbody tr.is-off { border-color: var(--ff-cobre); }
+  .ff-recon__table tbody th,
+  .ff-recon__table tbody td { padding: 0; border: 0; }
+  .ff-recon__table tbody td { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; }
+  .ff-recon__table tbody td::before { content: attr(data-label); font-weight: 500; color: var(--ff-muted); text-align: left; }
+  .ff-recon__table tbody td .ff-compare__sub { grid-column: 1 / -1; }
+}
+.ff-recon__causes { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.ff-recon__causes li { display: grid; gap: 6px; justify-items: start; padding: 10px 12px; border-radius: 12px; background: var(--ff-oro-soft); border-left: 3px solid var(--ff-oro-fill); }
+.ff-recon__causes li.is-harmless { background: var(--ff-sunk); border-left-color: var(--ff-esmeralda); }
+.ff-recon__causes p { margin: 0; font-size: 0.88rem; line-height: 1.45; color: var(--ff-body); }
+.ff-recon__cause-head { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; color: var(--ff-ink); }
+.ff-recon__cause-head .ff-chip { background: var(--ff-surface); }
+.ff-recon__ba td { white-space: nowrap; }
+.ff-recon__ba .is-main > * { font-weight: 700; color: var(--ff-ink); }
+.ff-recon__ba .is-changed td:last-child { font-weight: 700; color: var(--ff-esmeralda); }
+.ff-recon__saved { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 8px; min-width: 0; }
+.ff-payhist__detail .ff-recon__causes { padding: 0; margin: 0; gap: 8px; font-size: inherit; color: inherit; }
+@media (max-width: 440px) {
+  .ff-recon__ba { font-size: 0.82rem; }
+  .ff-recon__ba th,
+  .ff-recon__ba td { padding: 7px 4px; }
+  .ff-recon__ba th[scope="row"] { padding-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ff-recon__plan { transition: none; }
+}

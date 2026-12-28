@@ -7,7 +7,8 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
 - Motor y fórmulas: [`ferfinance-motor-financiero.md`](ferfinance-motor-financiero.md).
 - Cambios de la base de datos, diff en seco y cómo volver atrás: [`ferfinance-esquema-fase1.md`](ferfinance-esquema-fase1.md),
   [`ferfinance-esquema-fase2.md`](ferfinance-esquema-fase2.md), [`ferfinance-esquema-fase3.md`](ferfinance-esquema-fase3.md),
-  [`ferfinance-esquema-fase4.md`](ferfinance-esquema-fase4.md) y [`ferfinance-esquema-fase5.md`](ferfinance-esquema-fase5.md).
+  [`ferfinance-esquema-fase4.md`](ferfinance-esquema-fase4.md), [`ferfinance-esquema-fase5.md`](ferfinance-esquema-fase5.md) y
+  [`ferfinance-esquema-conciliacion.md`](ferfinance-esquema-conciliacion.md).
 - El informe final que pide la sección 35 de la especificación está justo después del estado por fase.
 
 ## Estado por fase
@@ -33,8 +34,8 @@ Después se arregló el calendario del rango en el teléfono y la tableta: se sa
 (3a6598d).
 
 Desde el 20 dic 2026 va una **auditoría de créditos, balance y proyecciones**, en seis fases. La fase 1 (números exactos
-de los créditos) está lista en la rama `ferfinance` y espera su verificación en el navegador y el «sí» para desplegar. El
-detalle está en [Auditoría de créditos](#auditoría-de-créditos-desde-el-20-dic-2026).
+de los créditos) está en producción desde el 21 dic 2026 (82c5f16). La fase 2 (conciliar con el banco) está lista en la
+rama `ferfinance` y espera el «sí» para desplegar. El detalle está en [Auditoría de créditos](#auditoría-de-créditos-desde-el-20-dic-2026).
 
 ## Auditoría de créditos (desde el 20 dic 2026)
 
@@ -45,7 +46,7 @@ pide su «sí».
 | Fase | Qué trae | Estado |
 |---|---|---|
 | 1 | Números exactos de los créditos | En producción desde el 21 dic 2026 (82c5f16) |
-| 2 | Conciliar con el banco | Espera su «arranca» |
+| 2 | Conciliar con el banco | Lista en la rama `ferfinance` (28 dic 2026); espera su «sí» para desplegar |
 | 3 | Integridad del balance | Espera su «arranca» |
 | 4 | Créditos en dólares | Espera su «arranca» |
 | 5 | Salud financiera | Espera su «arranca» |
@@ -185,6 +186,90 @@ pruebas.
 
 En producción desde el 21 dic 2026 (82c5f16). El detalle está en «Despliegue de la fase 1 de la auditoría de
 créditos», más abajo. La fase 1 no tiene nada pendiente.
+
+### Fase 2: conciliar con el banco
+
+**Qué se puede hacer:**
+- En el detalle de un crédito, «Conciliar con el banco» pide lo que dice el extracto: la fecha, el capital, los intereses
+  corrientes y de mora, los seguros, los otros cargos, el saldo total, la próxima cuota y su fecha. Basta el capital o el
+  saldo total; un campo vacío quiere decir «el extracto no lo dice», no cero.
+- Mientras se escribe, sale la tabla Concepto | FerFinance | Banco | Diferencia (banco − FerFinance) y de dónde puede salir
+  cada diferencia. Hasta un peso se toma como igual.
+- «Solo guardar» deja la comparación en el historial y no cambia el crédito.
+- «Ver la corrección» muestra el crédito antes y después, y si con ella el extracto cuadra. Solo se aplica al tocar
+  «Aplicar la corrección».
+- Si el banco cobra otra próxima cuota, se escoge: dejar la de FerFinance, cambiar solo la próxima o cambiar todas. Si la
+  diferencia es la forma de contar los días, se puede tomar la del banco.
+- El historial está en «Condiciones», con «Deshacer» en la última corrección.
+
+**Cómo salió la comparación:**
+
+| Estado | Qué quiere decir |
+|---|---|
+| Cuadra | Todo es igual, hasta un peso |
+| Diferencias normales | El banco cuenta distinto, pero la deuda es la misma: no hay nada que corregir |
+| No cuadra | Hay algo por revisar o corregir |
+
+**De dónde puede salir una diferencia** (`engine/reconcile-causes.ts`). Cada causa dice si da exacto, si es lo más
+probable o si hay que revisarla, y qué hacer:
+- **Pagos:** uno que no está en FerFinance, uno que el banco todavía no cuenta, uno repetido o un abono con otra fecha.
+- **Intereses:** los días contados de otra forma, otra fecha de corte, otra tasa o el interés de la cuota entera.
+- **Seguros y cargos:** uno que falta, uno con otro valor, uno que el extracto no muestra o uno que todavía corre.
+- **Cuotas:** ya pagada para el banco, vencida, con otra fecha, en fin de semana o con otro valor.
+- **El extracto:** partes que no suman el total o un «total» que es solo el capital.
+- Si nada lo explica, lo dice. Nunca inventa una causa.
+
+**Reglas:**
+- **Nada se corrige solo.** Comparar no guarda; corregir pide ver la vista previa, y la API solo aplica lo mismo que se
+  vio (lleva una huella). Si el crédito cambió mientras tanto, responde 409 y hay que verlo otra vez.
+- **Una corrección es una versión nueva de las condiciones.** Las cuotas de antes quedan guardadas como reemplazadas.
+  Nunca toca pagos, cuentas ni movimientos.
+- **Deshacer deja todo como estaba**, mientras no haya pagos ni cambios después. Si los hay, dice cuál lo impide. Las
+  correcciones se deshacen de la última a la primera.
+- **Lo ya pagado no se pierde:** lo abonado a una cuota reemplazada sigue contando como pagado.
+- **Un crédito ya pagado** se puede comparar, pero no corregir: si el banco todavía cobra algo, el camino es el pago.
+- **Un crédito cancelado** se reactiva primero, y uno sencillo (sin condiciones) no tiene el botón.
+
+**API:**
+- `POST /fernance/credits/:id/reconcile/preview`: compara y, con `correct`, muestra la corrección. No guarda.
+- `POST /fernance/credits/:id/reconciliations`: guarda la comparación y, con `apply`, aplica la corrección en la misma
+  transacción. Lleva una clave de una sola vez: un doble clic no la repite.
+- `GET /fernance/credits/:id/reconciliations`: el historial.
+- `POST /fernance/credit-adjustments/:id/undo`: deshace una corrección.
+- El respaldo pasa a la versión 8 y trae las conciliaciones. Al importarlo, las correcciones quedan como historia y ya no
+  se pueden deshacer.
+
+**Base de datos:** solo agrega: dos tablas y ocho columnas que pueden ir vacías. El detalle, el diff y cómo volver atrás
+están en [`ferfinance-esquema-conciliacion.md`](ferfinance-esquema-conciliacion.md).
+
+**Archivos nuevos:**
+- **Motor:** `reconcile.ts` (compara), `reconcile-causes.ts` (explica) y `reconcile-correct.ts` (arma la corrección).
+- **API:** `fernance-reconcile.service.ts`, `fernance-reconcile.utils.ts`, `dto/credit-reconcile.dto.ts` y
+  `finance-backup-reconcile.ts`.
+- **Web:** `reconcile.ts` y, en `components/credit/`, `BankReconcileSheet.tsx`, `BankReconcileHistory.tsx` y
+  `ReconcileParts.tsx`.
+
+**Errores que salieron al construirla, ya arreglados:**
+- Varios textos de antes repetían el número («Hay 1 Hay 1 cuota vencida»).
+- Con todo el extracto escrito, una diferencia de intereses sin explicación no dejaba corregir y pedía un dato ya escrito.
+- Si faltaba un dato para corregir, la pantalla lo decía, pero no llevaba al campo.
+
+**Pruebas (28 dic 2026):** 940 en la API, con la carpeta privada, y 182 en la web, todas bien. `tsc` y `vite build`, sin
+errores.
+- **Motor:** cada causa con su caso y extractos armados al azar: la corrección deja el extracto cuadrado, y corregir con los
+  mismos valores no cambia nada.
+- **Servicio, con una base en memoria:** cuadrar, comparar sin guardar, doble clic, estado viejo, aislamiento entre
+  personas, pagar y abonar después de corregir, deshacer, dos correcciones seguidas, seis tipos de crédito y el respaldo de
+  ida y vuelta.
+- **MySQL local, con datos de prueba:** en cinco créditos distintos, la columna FerFinance es igual a la deuda de hoy; tres
+  peticiones a la vez aplican una sola corrección; dos «Deshacer» a la vez dejan el crédito, la tabla, las gráficas y el
+  resumen igual que antes.
+- **Casos reales (privados):** la columna FerFinance es igual a la deuda de hoy, y la corrección guardada da la misma tabla.
+- **Navegador, a 375 y 1280 px, en claro y en oscuro:** comparar, corregir, aplicar, el historial, deshacer, «Solo guardar»,
+  un crédito ya pagado al que el banco todavía le cobra y una cuota pagada en parte.
+
+**Límite conocido:** «Cambiar condiciones» no conserva el día 29, 30 o 31 si la próxima cuota cae en un mes más corto. La
+corrección con el banco sí lo conserva.
 
 ## Informe final (sección 35)
 

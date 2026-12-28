@@ -31,6 +31,10 @@ export const GLOSSARY = {
     title: "Intereses",
     text: "Lo que cobra quien presta por usar su plata. Se calculan sobre lo que debes: entre menos debas, menos intereses pagas.",
   },
+  conciliar: {
+    title: "Conciliar",
+    text: "Comparar lo que dice FerFinance con lo que dice el extracto del banco el mismo día. Si algo no cuadra, ves de dónde puede salir y, si quieres, corriges el crédito. Siempre se puede deshacer.",
+  },
   pagoMinimo: {
     title: "Pago mínimo",
     text: "Lo menos que puedes pagar en un periodo sin quedar en mora. Pagar solo el mínimo alarga la deuda y suele costar mucho más en intereses.",

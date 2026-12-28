@@ -19,6 +19,7 @@ import {
 import { formatCop, formatMoney, formatRateInput, fullDate } from "../../money";
 import { TERMS_REASON_LABELS, type Credit, type CreditCharge, type CreditTerms } from "../../types";
 import { FfHelp } from "../FfHelp";
+import { BankReconcileHistory } from "./BankReconcileHistory";
 
 function Item({ label, children }: { label: ReactNode; children: ReactNode }) {
   return (
@@ -49,10 +50,14 @@ type Props = {
   /** Abre «Completar información financiera» (crédito de antes) o «Cambiar condiciones» (crédito con tasa). */
   onFinancial: (() => void) | null;
   onEdit: () => void;
+  /** Abre «Conciliar con el banco» (null si no aplica). */
+  onReconcile: (() => void) | null;
+  /** Se deshizo una corrección con el banco. */
+  onChanged: (credit: Credit) => void;
 };
 
 /** Las condiciones del crédito (tasa, sistema, seguros) y sus datos generales, con lo que se puede hacer con ellos. */
-export function CreditConditions({ credit: c, onFinancial, onEdit }: Props) {
+export function CreditConditions({ credit: c, onFinancial, onEdit, onReconcile, onChanged }: Props) {
   const t = c.terms;
   return (
     <div className="ff-conditions">
@@ -100,6 +105,8 @@ export function CreditConditions({ credit: c, onFinancial, onEdit }: Props) {
               <Item label="Capital al empezar estas condiciones">{formatMoney(t.principal)}</Item>
               <Item label={t.installment !== null ? "Cuota" : "Cuota (calculada)"}>{formatMoney(t.installment ?? c.installmentAmount)}</Item>
               {t.periods !== null && <Item label="Número de cuotas">{t.periods}</Item>}
+              {(t.firstInstallment ?? null) !== null && <Item label="Valor de la primera cuota">{formatMoney(t.firstInstallment)}</Item>}
+              {(t.arrearsCount ?? 0) > 0 && <Item label="Cuotas de antes sin pagar">{t.arrearsCount}</Item>}
               <Item label="Primera cuota">{fullDate(t.firstDueDate)}</Item>
               {t.startDate && <Item label="Fecha del saldo">{fullDate(t.startDate)}</Item>}
               {(t.accruedInterest > 0 || t.lateInterest > 0 || t.otherAccrued > 0) && (
@@ -139,6 +146,8 @@ export function CreditConditions({ credit: c, onFinancial, onEdit }: Props) {
           </section>
         )
       )}
+
+      {c.mode === "FINANCIAL" && t && <BankReconcileHistory credit={c} onReconcile={onReconcile} onChanged={onChanged} />}
 
       <section className="ff-card" aria-labelledby="cond-general-title">
         <div className="ff-card__head">
