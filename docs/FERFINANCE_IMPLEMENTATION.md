@@ -34,8 +34,8 @@ Después se arregló el calendario del rango en el teléfono y la tableta: se sa
 (3a6598d).
 
 Desde el 20 dic 2026 va una **auditoría de créditos, balance y proyecciones**, en seis fases. La fase 1 (números exactos
-de los créditos) está en producción desde el 21 dic 2026 (82c5f16). La fase 2 (conciliar con el banco) está lista en la
-rama `ferfinance` y espera el «sí» para desplegar. El detalle está en [Auditoría de créditos](#auditoría-de-créditos-desde-el-20-dic-2026).
+de los créditos) está en producción desde el 21 dic 2026 (82c5f16). La fase 2 (conciliar con el banco) está en
+producción desde el 28 dic 2026 (79d8239). El detalle está en [Auditoría de créditos](#auditoría-de-créditos-desde-el-20-dic-2026).
 
 ## Auditoría de créditos (desde el 20 dic 2026)
 
@@ -46,7 +46,7 @@ pide su «sí».
 | Fase | Qué trae | Estado |
 |---|---|---|
 | 1 | Números exactos de los créditos | En producción desde el 21 dic 2026 (82c5f16) |
-| 2 | Conciliar con el banco | Lista en la rama `ferfinance` (28 dic 2026); espera su «sí» para desplegar |
+| 2 | Conciliar con el banco | En producción desde el 28 dic 2026 (79d8239) |
 | 3 | Integridad del balance | Espera su «arranca» |
 | 4 | Créditos en dólares | Espera su «arranca» |
 | 5 | Salud financiera | Espera su «arranca» |
@@ -1968,6 +1968,30 @@ compras admiten 300, como las del motor.
     privada pasa.
 - Nadie revisó por dentro las pantallas con la sesión de la persona: eso lo hace ella. La app se actualiza sola la
   próxima vez que se abre.
+
+## Despliegue de la fase 2 de la auditoría de créditos (28 dic 2026)
+
+- Entraron los 4 commits de la fase, de e9c8543 a 79d8239. El servidor estaba en 82c5f16; `main` traía además cd5d8ab,
+  que solo cambia documentos. Ninguna otra sesión había subido nada a `main`.
+- Las imágenes que corrían quedaron con nombre: `habitfer-api:82c5f16` y `habitfer-web:82c5f16`.
+- El diff en seco contra producción salió igual al local: dos tablas, ocho columnas y ocho llaves foráneas. Nada de
+  `DROP`, `MODIFY`, `CHANGE` ni `RENAME`.
+- Respaldo justo antes de encender, en `~/backups/` del servidor (`habitfer-antes-ff-auditoria-f2-*.sql`, completo).
+- La API aplicó el esquema y arrancó sin reinicios ni errores, con las cuatro rutas nuevas registradas. Las dos tablas
+  nuevas quedaron vacías.
+- Datos: los conteos y las huellas de 22 tablas de FerFinance dieron igual antes y después de encender. En
+  `CreditTerms`, la huella no cuenta las ocho columnas nuevas.
+- Desde afuera: la portada responde, el historial sin sesión responde 401 y la web publicada trae «Conciliar con el banco»
+  y sus estilos.
+- **Comparación en producción, solo leyendo** (la base iba envuelta: cualquier escritura habría lanzado un error, y no hubo
+  ningún intento):
+  - `~/ff-aud1-produccion.js` se corrió el mismo día con la versión anterior y con la nueva. Los 4.515 campos de antes
+    dieron igual; lo único distinto son campos nuevos.
+  - `~/ff-aud2-conciliar.js` pidió la vista previa de la conciliación y el historial de cada crédito. Todos responden, y en
+    los activos la columna FerFinance es igual a la deuda de hoy de la pantalla de Créditos.
+- La copia privada no se refrescó: se comparó una versión con la otra sobre los mismos datos.
+- Nadie guardó una conciliación ni aplicó una corrección en producción, ni revisó las pantallas con la sesión de la persona:
+  eso lo hace ella.
 
 ## Cómo desplegar (cada fase, con el «sí» de la persona)
 
