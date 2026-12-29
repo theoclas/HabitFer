@@ -92,7 +92,10 @@ export function BalanceHero({ data }: { data: FinanceBalance }) {
             Te quedó
           </span>
           <span className={`ff-bal-kpi__value${t.left > 0 ? " is-good" : t.left < 0 ? " is-bad" : ""}`}>{moved ? signedMoneyText(t.left, cur) : fm(0)}</span>
-          <span className="ff-bal-kpi__sub">{leftSub}</span>
+          <span className="ff-bal-kpi__sub">
+            {leftSub}
+            {t.extraIncome > 0 && <> · sin lo extraordinario, {signedMoneyText(t.leftRecurring, cur)}</>}
+          </span>
         </div>
       </div>
 

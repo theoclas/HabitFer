@@ -202,6 +202,31 @@ export class SettingsDto {
   @Pct('El aviso de las tarjetas')
   cardAlertPct?: number;
 
+  /** Salud: desde qué % de los ingresos los pagos planeados son demasiado. */
+  @IsOptional()
+  @Pct('El aviso de los pagos planeados')
+  effortAlertPct?: number;
+
+  /** Salud: el dinero libre mínimo, en % de los ingresos (0 = sin mínimo). */
+  @IsOptional()
+  @IsNumber(
+    { maxDecimalPlaces: 2 },
+    { message: 'El dinero libre mínimo va de 0 % a 100 %.' },
+  )
+  @Min(0, { message: 'El dinero libre mínimo va de 0 % a 100 %.' })
+  @Max(100, { message: 'El dinero libre mínimo va de 0 % a 100 %.' })
+  minFreePct?: number;
+
+  /** Salud: cuántos meses de obligaciones quiere tener cubiertos (0 = sin mínimo). */
+  @IsOptional()
+  @IsNumber(
+    { maxDecimalPlaces: 1 },
+    { message: 'Los meses cubiertos van de 0 a 12.' },
+  )
+  @Min(0, { message: 'Los meses cubiertos van de 0 a 12.' })
+  @Max(12, { message: 'Los meses cubiertos van de 0 a 12.' })
+  minCoverageMonths?: number;
+
   @IsOptional()
   @Pct('El límite de la capacidad')
   capacityLimitPct?: number;

@@ -373,6 +373,8 @@ describe('Lo que se repite', () => {
       type: 'INCOME',
       amount: 1_500_000,
       accountId: 'pesos',
+      // Una quincena es un ingreso de cada mes, y así queda en el movimiento.
+      extraordinary: false,
     });
 
     const again = setup({ existing: { id: 'o1', status: 'CONFIRMED' } });

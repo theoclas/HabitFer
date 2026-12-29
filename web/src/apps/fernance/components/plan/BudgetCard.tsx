@@ -1,6 +1,7 @@
 import { LeftOutlined, RightOutlined } from "@ant-design/icons";
 import { Button, Skeleton } from "antd";
 import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { apiErrorMessage } from "../../../habitfer/format";
 import { fetchBudget } from "../../api";
 import { useFinanceContext } from "../../context/FinanceContext";
@@ -11,8 +12,8 @@ import type { BudgetKind, MonthBudget } from "../../types";
 const KIND_TITLE: Record<BudgetKind, string> = { INCOME: "Entra", EXPENSE: "Gastos fijos", SAVINGS: "Ahorro", DEBT: "Deudas" };
 
 /**
- * El mes en un vistazo: lo que entra, lo fijo que sale, lo que ahorras y lo de las deudas, y lo que te queda. Sale de tus
- * fijos y de la proyección de tus créditos y tarjetas (lo ya pagado este mes cuenta como pagado).
+ * El mes en un vistazo: lo que entra, lo fijo que sale, lo que ahorras y lo de las deudas, y lo que te queda para el
+ * día a día (el dinero libre, ya con el día a día, está en Salud). Sale de tus fijos y de la proyección de tus créditos y tarjetas (lo ya pagado este mes cuenta como pagado).
  */
 export function BudgetCard({ month, onMonth }: { month: string; onMonth: (m: string) => void }) {
   const { scopeParams, dataVersion } = useFinanceContext();
@@ -74,10 +75,17 @@ export function BudgetCard({ month, onMonth }: { month: string; onMonth: (m: str
               <dd>{fm(data.debt)}</dd>
             </div>
             <div className="ff-sums__total">
-              <dt>Te queda</dt>
+              <dt>Queda para el día a día</dt>
               <dd className={available < 0 ? "ff-amount--out" : "ff-amount--in"}>{fm(data.available)}</dd>
             </div>
           </dl>
+          {Number(data.extraIncome) > 0 && (
+            <p className="ff-hint">De lo que entra, {fm(data.extraIncome)} es extraordinario: no llega todos los meses.</p>
+          )}
+          <p className="ff-hint">
+            Todavía no descuenta mercado, transporte y demás gastos del día a día. Tu dinero libre, con todo, está en{" "}
+            <Link to="/app/fernance/plan?tab=salud">Salud</Link>.
+          </p>
           {Number(data.debtCards) > 0 && (
             <p className="ff-hint">
               De las deudas, {fm(data.debtCards)} son de tarjetas. Sin ellas te quedarían {fm(withoutCards)}.
@@ -100,6 +108,7 @@ export function BudgetCard({ month, onMonth }: { month: string; onMonth: (m: str
                           {l.card ? "💳 " : ""}
                           {l.name}
                           {l.times > 1 ? ` · ${l.times} veces` : ""}
+                          {l.extra && <span className="ff-chip">extraordinario</span>}
                           {l.estimated && <span className="ff-chip ff-chip--gold">estimado</span>}
                         </span>
                         <b>{fm(l.total)}</b>

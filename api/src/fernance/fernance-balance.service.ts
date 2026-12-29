@@ -29,6 +29,7 @@ import {
   paidWithPagar,
   paymentOutflow,
 } from './fernance-credit-outflows';
+import { isExtraMovement, isExtraRecurring } from './fernance-income.utils';
 import type { MovementBreakdown } from './fernance-movements.utils';
 import { FernanceFxService } from './fernance-fx.service';
 import { FernanceLedgerService } from './fernance-ledger.service';
@@ -256,6 +257,7 @@ export class FernanceBalanceService {
       }
     }
 
+    const categoryById = new Map(categories.map((c) => [c.id, c]));
     const fixed: BalanceRecurring[] = recurrings.map((r) => ({
       id: r.id,
       name: r.name,
@@ -265,6 +267,10 @@ export class FernanceBalanceService {
       amount: decimalToNumber(r.amount),
       categoryId: r.categoryId,
       estimated: r.estimated,
+      extraordinary: isExtraRecurring({
+        ...r,
+        category: r.categoryId ? categoryById.get(r.categoryId) : null,
+      }),
       paused: r.archivedAt !== null || r.account.archivedAt !== null,
       rule: ruleOf(r),
       done: new Set(r.occurrences.map((o) => toDateKey(o.dueDate))),
@@ -282,7 +288,7 @@ export class FernanceBalanceService {
           { id: a.id, name: a.name, currency: a.currency },
         ]),
       ),
-      categories: new Map(categories.map((c) => [c.id, c])),
+      categories: categoryById,
       opening,
       toView: view.mixed ? converter.toBase : (amount: number) => amount,
       balanceToView: view.mixed
@@ -300,6 +306,10 @@ export class FernanceBalanceService {
         merchant: t.merchant,
         note: t.note,
         recurringId: t.recurringOccurrence?.recurringId ?? null,
+        extraordinary: isExtraMovement(
+          t,
+          t.categoryId ? categoryById.get(t.categoryId) : null,
+        ),
         createdAt: t.createdAt.toISOString(),
       })),
       debtPayments,

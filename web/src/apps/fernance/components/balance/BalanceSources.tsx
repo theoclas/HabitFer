@@ -48,6 +48,14 @@ export function BalanceSources({ data, onAddIncome }: { data: FinanceBalance; on
                   <span className="ff-bal-src__name">
                     {r.icon ? `${r.icon} ` : ""}
                     {r.label}
+                    {r.extra && (
+                      <>
+                        {" "}
+                        <span className="ff-chip" title="No es un ingreso de cada mes">
+                          Extraordinario
+                        </span>
+                      </>
+                    )}
                   </span>
                   {/* Si todavía no llega nada, el valor que se espera (atenuado: es proyectado). */}
                   {r.count === 0 && r.projected > 0 ? (
@@ -79,6 +87,11 @@ export function BalanceSources({ data, onAddIncome }: { data: FinanceBalance; on
             <span>{data.hasFuture ? "Entró hasta hoy" : "Entró"}</span>
             <strong>{fm(data.totals.income)}</strong>
           </div>
+          {data.totals.extraIncome > 0 && (
+            <p className="ff-hint">
+              De eso, {fm(data.totals.extraIncome)} es extraordinario: no llega todos los meses.
+            </p>
+          )}
           {projected > 0 && (
             <div className="ff-bal-total ff-bal-total--proj">
               <span>

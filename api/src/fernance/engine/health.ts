@@ -1,9 +1,11 @@
-import { isDateKey, monthOf, type DateKey } from './dates';
+import { isDateKey, type DateKey } from './dates';
 import {
   cents,
+  D,
   dec,
   decOrNull,
   maxDec,
+  minDec,
   moneyStr,
   ZERO,
   type Dec,
@@ -199,44 +201,6 @@ export function flowsByMonth(
   return out;
 }
 
-export interface DebtMonthRow {
-  date: DateKey;
-  /** Lo que pide el contrato (cuota o mínimo), en pesos. */
-  required: DecLike;
-  /** Lo que se paga según el plan, en pesos. */
-  payment: DecLike;
-  /** Deuda de alguien a quien ayudas (responsabilidad familiar). */
-  family?: boolean;
-}
-
-/** Lo que piden y lo que se les paga a las deudas cada mes (lo de la familia, aparte). */
-export function debtByMonth(rows: DebtMonthRow[], months: string[]) {
-  const out: Record<
-    string,
-    { required: string; planned: string; family: string }
-  > = {};
-  for (const month of months) {
-    let required = ZERO;
-    let planned = ZERO;
-    let family = ZERO;
-    for (const r of rows) {
-      if (!isDateKey(r.date) || monthOf(r.date) !== month) continue;
-      if (r.family) {
-        family = family.plus(cents(r.payment));
-        continue;
-      }
-      required = required.plus(cents(r.required));
-      planned = planned.plus(cents(r.payment));
-    }
-    out[month] = {
-      required: moneyStr(required),
-      planned: moneyStr(planned),
-      family: moneyStr(family),
-    };
-  }
-  return out;
-}
-
 export interface LoadPoint {
   month: string;
   income: string;
@@ -284,13 +248,246 @@ export function firstMonthAtLoad(
   return hit ? hit.month : null;
 }
 
-/** La explicación de la carga con números: «$ 600.000 ÷ $ 3.400.000 = 17,65 %». */
-export function loadText(
-  required: DecLike,
-  income: DecLike,
-  pct: Dec | null,
-): string {
-  if (pct === null)
-    return 'Anota tus ingresos fijos (tu salario o tus quincenas) para calcular tu carga financiera.';
-  return `${fmtMoney(cents(required))} ÷ ${fmtMoney(cents(income))} = ${pct.toFixed(2).replace('.', ',')} %`;
+/** Lo que la persona quiere cuidar. Son referencias suyas: las cambia cuando quiera. */
+export interface HealthLimits extends LoadRanges {
+  /** Desde qué % de los ingresos de cada mes los pagos planeados son demasiado. */
+  effortPct: DecLike;
+  /** El dinero libre mínimo, en % de los ingresos de cada mes. */
+  minFreePct: DecLike;
+  /** Cuántos meses de obligaciones quiere tener cubiertos. */
+  minCoverageMonths: DecLike;
+}
+
+export const DEFAULT_HEALTH_LIMITS = {
+  effortPct: 50,
+  minFreePct: 10,
+  minCoverageMonths: 3,
+};
+
+/** Hasta cuántos meses hacia adelante se mira la cobertura. */
+export const MAX_COVERAGE_MONTHS = 12;
+
+export function checkHealthLimits(
+  x: Pick<HealthLimits, 'effortPct' | 'minFreePct' | 'minCoverageMonths'>,
+): void {
+  if (dec(x.effortPct).lte(0) || dec(x.effortPct).gt(100))
+    throw new EngineError(
+      'INVALID_INPUT',
+      'El aviso de los pagos planeados va de 1 % a 100 %.',
+      'effortAlertPct',
+    );
+  if (dec(x.minFreePct).lt(0) || dec(x.minFreePct).gt(100))
+    throw new EngineError(
+      'INVALID_INPUT',
+      'El dinero libre mínimo va de 0 % a 100 %.',
+      'minFreePct',
+    );
+  const months = dec(x.minCoverageMonths);
+  if (months.lt(0) || months.gt(MAX_COVERAGE_MONTHS))
+    throw new EngineError(
+      'INVALID_INPUT',
+      `Los meses cubiertos van de 0 a ${MAX_COVERAGE_MONTHS}.`,
+      'minCoverageMonths',
+    );
+}
+
+/** Lo de un mes, en pesos y con tu parte de las deudas compartidas. */
+export interface MonthHealthInput {
+  month: string;
+  /** Ingresos de cada mes (salario, quincenas). */
+  income: DecLike;
+  /** Primas, cesantías y lo que llega de vez en cuando. */
+  extraIncome: DecLike;
+  /** Responsabilidades y demás gastos fijos. */
+  fixed: DecLike;
+  /** Gastos del día a día. */
+  variable: DecLike;
+  /** Responsabilidades familiares (con las deudas que ayudas a pagar). */
+  family: DecLike;
+  /** Lo que apartas para ahorrar: sale del dinero libre, no lo reduce. */
+  savings: DecLike;
+  /** Cuotas y mínimos obligatorios del mes. */
+  required: DecLike;
+  /** Pagos planeados de las deudas (con lo vencido de antes), sin los abonos únicos. */
+  planned: DecLike;
+  /** Abonos únicos del plan (con la prima, las cesantías…). */
+  oneTime: DecLike;
+  /** Lo que ya pagaste este mes que no es de sus cuotas: abonos, cuotas adelantadas y vencidas de antes. */
+  paidApart?: DecLike;
+}
+
+export type FreeLevel = 'NEGATIVE' | 'LOW' | 'OK';
+export type LimitLevel = 'OK' | 'OVER';
+
+/**
+ * La única fórmula del dinero libre: ingresos de cada mes − gastos del día a día − responsabilidades (las tuyas y las
+ * de tu familia) − pagos planeados de los créditos. Lo extraordinario y el ahorro no entran.
+ */
+export function freeMoney(
+  x: Pick<
+    MonthHealthInput,
+    'income' | 'variable' | 'fixed' | 'family' | 'planned'
+  >,
+): Dec {
+  return cents(x.income)
+    .minus(cents(x.variable))
+    .minus(cents(x.fixed))
+    .minus(cents(x.family))
+    .minus(cents(x.planned));
+}
+
+/** Los indicadores de un mes. Los porcentajes son sobre los ingresos de cada mes (null si no hay). */
+export function monthHealth(x: MonthHealthInput, limits: HealthLimits) {
+  const income = cents(x.income);
+  const [point] = loadSeries(
+    [x.month],
+    { [x.month]: income },
+    { [x.month]: { required: x.required, planned: x.planned } },
+    limits,
+  );
+  const free = freeMoney(x);
+  const freePct = percentOf(free, income);
+  const savings = cents(x.savings);
+  const left = free.minus(savings);
+  const savingsRate = percentOf(savings, income);
+  const freeLevel: FreeLevel | null = free.lt(0)
+    ? 'NEGATIVE'
+    : freePct === null
+      ? null
+      : freePct.lt(limits.minFreePct)
+        ? 'LOW'
+        : 'OK';
+  return {
+    ...point,
+    /** Endeudamiento: cuotas obligatorias ÷ ingresos de cada mes. */
+    load: point.load,
+    /** Esfuerzo planificado: pagos planeados ÷ ingresos de cada mes. */
+    effortLevel: (point.budgeted === null
+      ? null
+      : dec(point.budgeted).gt(limits.effortPct)
+        ? 'OVER'
+        : 'OK') as LimitLevel | null,
+    extraIncome: moneyStr(cents(x.extraIncome)),
+    fixed: moneyStr(cents(x.fixed)),
+    variable: moneyStr(cents(x.variable)),
+    family: moneyStr(cents(x.family)),
+    savings: moneyStr(savings),
+    oneTime: moneyStr(cents(x.oneTime)),
+    paidApart: moneyStr(cents(x.paidApart ?? 0)),
+    freeMoney: moneyStr(free),
+    /** Capacidad de ahorro: dinero libre ÷ ingresos de cada mes. */
+    freePct: freePct ? freePct.toFixed(2) : null,
+    freeLevel,
+    savingsRate: savingsRate ? savingsRate.toFixed(2) : null,
+    /** El dinero libre después de lo que apartas para ahorrar. */
+    liquidity: moneyStr(left),
+    /** Con lo extraordinario del mes: lo que llega y los abonos únicos que salen. */
+    withExtra: moneyStr(
+      left
+        .plus(cents(x.extraIncome))
+        .minus(cents(x.oneTime))
+        .minus(cents(x.paidApart ?? 0)),
+    ),
+  };
+}
+
+export type MonthHealth = ReturnType<typeof monthHealth>;
+
+export interface CoverageInput {
+  /** El dinero que puedes usar hoy (sin inversiones ni cupos de tarjetas). */
+  liquid: DecLike;
+  /** Lo que falta pagar de este mes (y lo vencido). */
+  pendingNow: DecLike;
+  /** Las obligaciones de los meses que siguen, en orden. */
+  months: { month: string; amount: DecLike }[];
+}
+
+/**
+ * Cobertura: cuántos meses podrías pagar tus obligaciones solo con el dinero líquido, sin que entre nada. Primero se
+ * paga lo que falta de este mes; después, mes por mes con lo que pide cada uno (no un promedio), así un pago único
+ * pesa solo en su mes. Los meses se redondean hacia abajo, a un decimal.
+ */
+export function expenseCoverage(x: CoverageInput, minMonths: DecLike) {
+  const liquid = maxDec(cents(x.liquid), ZERO);
+  const pendingNow = cents(x.pendingNow);
+  const start = liquid.minus(pendingNow);
+  let left = maxDec(start, ZERO);
+  let count = ZERO;
+  let total = ZERO;
+  let runsOut: string | null = null;
+  const steps: { month: string; amount: string; covered: string }[] = [];
+  const list = x.months.slice(0, MAX_COVERAGE_MONTHS);
+  for (const m of list) {
+    const amount = cents(m.amount);
+    total = total.plus(amount);
+    if (runsOut) continue;
+    const covered = minDec(left, amount);
+    steps.push({
+      month: m.month,
+      amount: moneyStr(amount),
+      covered: moneyStr(covered),
+    });
+    left = left.minus(covered);
+    if (covered.lt(amount)) {
+      runsOut = m.month;
+      count = count.plus(covered.div(amount));
+    } else count = count.plus(1);
+  }
+  // Sin obligaciones anotadas no hay qué cubrir: no se inventa un número.
+  const known = total.gt(0);
+  const months = known ? count.toDecimalPlaces(1, D.ROUND_DOWN) : null;
+  return {
+    liquid: moneyStr(liquid),
+    pendingNow: moneyStr(pendingNow),
+    /** Lo que queda para los meses que siguen (cero si no alcanza ni para este). */
+    available: moneyStr(maxDec(start, ZERO)),
+    /** Lo que falta para terminar este mes. */
+    shortNow: start.lt(0) ? moneyStr(start.neg()) : null,
+    months: months ? months.toFixed(1) : null,
+    /** Alcanza para todos los meses que se miran: son «más de N». */
+    atLeast: known && runsOut === null,
+    runsOut: known ? runsOut : null,
+    status: (months === null
+      ? null
+      : start.lt(0) || (runsOut !== null && months.lt(minMonths))
+        ? 'LOW'
+        : 'OK') as 'LOW' | 'OK' | null,
+    steps,
+  };
+}
+
+export type ExpenseCoverage = ReturnType<typeof expenseCoverage>;
+
+/** Los umbrales que se pasaron, para los avisos y la pantalla. */
+export const HEALTH_FLAGS = ['LOAD', 'EFFORT', 'FREE', 'COVERAGE'] as const;
+export type HealthFlag = (typeof HEALTH_FLAGS)[number];
+
+export function healthFlags(
+  m: Pick<MonthHealth, 'level' | 'effortLevel' | 'freeLevel' | 'income'>,
+  coverage: Pick<ExpenseCoverage, 'status'>,
+): HealthFlag[] {
+  const out: HealthFlag[] = [];
+  if (m.level === 'HIGH') out.push('LOAD');
+  if (m.effortLevel === 'OVER') out.push('EFFORT');
+  if (dec(m.income).gt(0) && m.freeLevel !== 'OK') out.push('FREE');
+  if (coverage.status === 'LOW') out.push('COVERAGE');
+  return out;
+}
+
+const NO_INCOME =
+  'Anota tus ingresos de cada mes (tu salario o tus quincenas) para calcularlo.';
+const pctText = (v: string) => `${v.replace('.', ',')} %`;
+
+/** Cada indicador explicado con sus números: «$ 600.000 ÷ $ 3.400.000 = 17,65 %». */
+export function healthTexts(m: MonthHealth) {
+  const ratio = (part: string, pct: string | null) =>
+    pct === null
+      ? NO_INCOME
+      : `${fmtMoney(part)} ÷ ${fmtMoney(m.income)} = ${pctText(pct)}`;
+  return {
+    load: ratio(m.required, m.load),
+    effort: ratio(m.planned, m.budgeted),
+    free: `${fmtMoney(m.income)} − ${fmtMoney(m.variable)} del día a día − ${fmtMoney(cents(m.fixed).plus(cents(m.family)))} de responsabilidades − ${fmtMoney(m.planned)} de créditos = ${fmtMoney(m.freeMoney)}`,
+    capacity: ratio(m.freeMoney, m.freePct),
+  };
 }

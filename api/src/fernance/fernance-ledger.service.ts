@@ -86,7 +86,7 @@ export class FernanceLedgerService {
       accounts ?? this.prisma.financeAccount.findMany({ where: { userId } }),
       this.prisma.financeCategory.findMany({
         where: { userId },
-        select: { id: true, name: true, icon: true },
+        select: { id: true, name: true, icon: true, systemKey: true },
       }),
     ]);
     return {
@@ -102,7 +102,10 @@ export class FernanceLedgerService {
         ]),
       ),
       categories: new Map(
-        cats.map((c) => [c.id, { name: c.name, icon: c.icon }]),
+        cats.map((c) => [
+          c.id,
+          { name: c.name, icon: c.icon, systemKey: c.systemKey },
+        ]),
       ),
     };
   }

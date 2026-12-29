@@ -429,7 +429,7 @@ function PurchaseResult({ data, stale }: { data: PurchasePreview; stale: boolean
           <div>
             <dt>Te queda al mes ({monthYear(liquidity.month)})</dt>
             <dd className={liquidityAfter < 0 ? "ff-amount--out" : undefined}>{money(liquidity.after)}</dd>
-            <span className="ff-hint">Lo que entra menos lo que pagas ese mes. Sin la compra: {money(liquidity.before)}</span>
+            <span className="ff-hint">Tus ingresos de cada mes menos lo que pagas y ahorras, sin lo extraordinario. Sin la compra: {money(liquidity.before)}</span>
           </div>
         </dl>
       )}

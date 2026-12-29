@@ -517,6 +517,53 @@ describe('Saldo inicial con fecha', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
+  it('el respaldo lleva la marca de extraordinario (en el movimiento y en el fijo)', async () => {
+    const w = world();
+    const a = await w.account('Ahorros');
+    const income = { type: 'INCOME', accountId: a.id };
+    const marked = await w.note({
+      ...income,
+      amount: 900_000,
+      extraordinary: true,
+    });
+    await w.note({ ...income, amount: 100_000 });
+    // En un gasto no se guarda, y al pasar de ingreso a gasto se quita.
+    const spent = await w.note({
+      type: 'EXPENSE',
+      accountId: a.id,
+      amount: 5_000,
+      extraordinary: true,
+    });
+    expect([marked.extraordinary, spent.extraordinary]).toEqual([true, false]);
+    await w.recurring.create('u1', {
+      type: 'INCOME',
+      name: 'Bono',
+      amount: 500_000,
+      accountId: a.id,
+      frequency: 'MONTHLY',
+      startDate: '2026-12-05',
+      extraordinary: true,
+    } as never);
+    const file = fromJson(JSON.stringify(await w.backup.exportJson('u1')));
+    const copy = world();
+    await copy.backup.importJson('u1', file);
+    const marks = (x: ReturnType<typeof world>, model: string) =>
+      x.db
+        .rowsOf(model)
+        .map((r) => [Number(r.amount), r.extraordinary ?? null])
+        .sort();
+    expect(marks(copy, 'FinanceTransaction')).toEqual(
+      marks(w, 'FinanceTransaction'),
+    );
+    expect(marks(copy, 'FinanceTransaction')).toContainEqual([900_000, true]);
+    expect(marks(copy, 'FinanceRecurring')).toEqual([[500_000, true]]);
+
+    const changed = await w.transactions.update('u1', marked.id, {
+      type: 'EXPENSE',
+    } as never);
+    expect(changed.extraordinaryChoice).toBeNull();
+  });
+
   it('el respaldo lleva la fecha y los cambios, y al importarlo el saldo es el mismo', async () => {
     const w = await busyMonth();
     await w.accounts.update('u1', w.main.id, {
@@ -524,7 +571,7 @@ describe('Saldo inicial con fecha', () => {
       confirmOpening: true,
     });
     const file = fromJson(JSON.stringify(await w.backup.exportJson('u1')));
-    expect(file.version).toBe(10);
+    expect(file.version).toBe(11);
     const copy = world();
     await copy.backup.importJson('u1', file);
     const byName = async (x: ReturnType<typeof world>) =>

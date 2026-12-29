@@ -1,4 +1,5 @@
 import type { OutflowFx } from './fernance-credit-currency.utils';
+import { isExtraMovement } from './fernance-income.utils';
 import { roundMoney } from './fernance.utils';
 
 /**
@@ -63,6 +64,10 @@ export type MovementItem = {
   creditFx: OutflowFx | null;
   /** Es de antes del saldo inicial de la cuenta: ya está dentro de ese saldo y no lo cambia. */
   history: boolean;
+  /** Un ingreso que no es de cada mes (prima, cesantías, una devolución…). */
+  extraordinary: boolean;
+  /** Lo que marcó la persona (null = automático por la categoría). */
+  extraordinaryChoice: boolean | null;
 };
 
 export type MovementTx = {
@@ -81,6 +86,7 @@ export type MovementTx = {
   /** Transferencia entre monedas: lo que llegó, en la moneda de la cuenta destino. */
   toAmount?: number | null;
   fxRate?: number | null;
+  extraordinary?: boolean | null;
 };
 
 export type MovementInstallment = {
@@ -124,7 +130,10 @@ export type MovementLookups = {
       openingKey?: string | null;
     }
   >;
-  categories: Map<string, { name: string; icon: string | null }>;
+  categories: Map<
+    string,
+    { name: string; icon: string | null; systemKey?: string | null }
+  >;
   /**
    * Solo si lo que se mira mezcla monedas: pasa un valor a pesos con la tasa vigente en su fecha (null = no hay
    * tasa; esa parte no se suma). Sin esto, todo está en una sola moneda y no se convierte nada.
@@ -300,6 +309,8 @@ export function txToItem(
     toCurrency: tx.type === 'TRANSFER' ? toCur : null,
     fxRate: tx.fxRate ?? null,
     creditFx: null,
+    extraordinary: isExtraMovement(tx, category),
+    extraordinaryChoice: tx.extraordinary ?? null,
     history: isHistory(lookups, scope, tx.dateKey, [
       tx.accountId,
       tx.toAccountId,
@@ -347,6 +358,8 @@ export function installmentToItem(
     fxRate: inst.fx?.rate ?? null,
     creditFx: inst.fx ?? null,
     history: isHistory(lookups, scope, inst.dateKey, [inst.accountId]),
+    extraordinary: false,
+    extraordinaryChoice: null,
   };
 }
 
@@ -400,6 +413,8 @@ export function paymentToItem(
     fxRate: p.fx?.rate ?? null,
     creditFx: p.fx ?? null,
     history: isHistory(lookups, scope, p.dateKey, [p.accountId]),
+    extraordinary: false,
+    extraordinaryChoice: null,
   };
 }
 

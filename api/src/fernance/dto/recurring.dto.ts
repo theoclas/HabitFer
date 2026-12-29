@@ -59,6 +59,15 @@ export class CreateRecurringDto {
   @IsBoolean({ message: 'Di si es una responsabilidad familiar.' })
   family?: boolean;
 
+  /**
+   * Solo en ingresos: extraordinario (prima, cesantías, un CDT que se liquida, una devolución): no cuenta como ingreso
+   * de cada mes. null = automático.
+   */
+  @IsOptional()
+  @ValidateIf(notNull)
+  @IsBoolean({ message: 'Di si es un ingreso extraordinario.' })
+  extraordinary?: boolean | null;
+
   @IsString({ message: 'Elige la cuenta.' })
   @Matches(/\S/, { message: 'Elige la cuenta.' })
   accountId!: string;
@@ -149,6 +158,15 @@ export class UpdateRecurringDto {
   @IsOptional()
   @IsBoolean({ message: 'Di si es una responsabilidad familiar.' })
   family?: boolean;
+
+  /**
+   * Solo en ingresos: extraordinario (prima, cesantías, un CDT que se liquida, una devolución): no cuenta como ingreso
+   * de cada mes. null = automático.
+   */
+  @IsOptional()
+  @ValidateIf(notNull)
+  @IsBoolean({ message: 'Di si es un ingreso extraordinario.' })
+  extraordinary?: boolean | null;
 
   @IsOptional()
   @IsString({ message: 'Elige la cuenta.' })

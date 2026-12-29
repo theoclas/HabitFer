@@ -48,6 +48,7 @@ import {
   exportReconciliation,
   RECONCILE_BACKUP_INCLUDE,
 } from './finance-backup-reconcile';
+import { isExtraMovement } from './fernance-income.utils';
 import { crossCurrency } from './fernance-transactions.service';
 import { FernanceCategoriesService } from './fernance-categories.service';
 import {
@@ -84,8 +85,8 @@ export const FINANCE_BACKUP_APP = 'FerFinance';
  * inicial de cada cuenta, con sus cambios, y qué veces de un fijo se marcaron con un gasto que ya estaba anotado. 10 = la
  * moneda propia de cada crédito, la tasa con que se anotó y la de cada pago, con lo que salió de la cuenta.
  */
-export const FINANCE_BACKUP_VERSION = 10;
-const ACCEPTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+export const FINANCE_BACKUP_VERSION = 11;
+const ACCEPTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 const HEX = /^#[0-9A-Fa-f]{6}$/;
 
 export type FinanceImportReport = {
@@ -244,6 +245,7 @@ export class FinanceExportService {
         note: t.note,
         source: t.source,
         rawText: t.rawText,
+        extraordinary: t.extraordinary,
         createdAt: t.createdAt.toISOString(),
       })),
       keywords: keywords.map((k) => ({
@@ -479,7 +481,14 @@ export class FinanceExportService {
           t.type === FinanceTxType.TRANSFER
             ? (t.toAmount ?? t.amount)
             : undefined,
-        status: legs.every((id) => history(id, t.date)) ? HISTORY : '',
+        status: [
+          isExtraMovement(t, t.categoryId ? byId.get(t.categoryId) : null)
+            ? 'extraordinario'
+            : '',
+          legs.every((id) => history(id, t.date)) ? HISTORY : '',
+        ]
+          .filter(Boolean)
+          .join(', '),
       });
     }
     const PAYMENT_LABEL = {
@@ -1025,6 +1034,10 @@ export class FinanceExportService {
           FinanceTxSource.IMPORT,
         ),
         rawText: cleanText(r.rawText, 500),
+        extraordinary:
+          type === FinanceTxType.INCOME && typeof r.extraordinary === 'boolean'
+            ? r.extraordinary
+            : null,
         createdAt: instant(r.createdAt) ?? undefined,
       };
       if (isReferenced(r)) {

@@ -1,6 +1,7 @@
 import { dec, maxDec, ZERO, type DecLike } from './decimal';
 import { daysBetween, longDateEs, type DateKey } from './dates';
 import { fmtMoney, plural } from './format';
+import type { HealthFlag } from './health';
 
 /**
  * Los avisos de FerFinance (sección 26). Cada aviso sale de un cálculo real que se le pasa ya hecho (cuotas, la
@@ -20,6 +21,7 @@ export const ALERT_CODES = [
   'FORTNIGHT_DEFICIT',
   'PLAN_BELOW_MINIMUM',
   'CARD_USAGE',
+  'HEALTH_LIMITS',
   'EXTRA_PAYMENT_TIP',
   'GOAL_BEHIND',
   'DEBT_ENDING',
@@ -137,6 +139,20 @@ export interface AlertFacts {
     /** La moneda de la deuda (sin decirla, pesos). */
     currency?: string;
   }[];
+  /** Los umbrales de salud financiera que se pasaron (los que escogió la persona). Sin decirlo, ninguno. */
+  health?: {
+    month: string;
+    flags: HealthFlag[];
+    load: string | null;
+    loadLimit: DecLike;
+    effort: string | null;
+    effortLimit: DecLike;
+    freeMoney: DecLike;
+    freePct: string | null;
+    freeLimit: DecLike;
+    coverage: string | null;
+    coverageLimit: DecLike;
+  } | null;
   /** Metas atrasadas o vencidas. */
   goals: {
     id: string;
@@ -480,6 +496,37 @@ export function buildAlerts(f: AlertFacts): FinanceAlert[] {
         interestSaved: dec(tip.interestSaved).toFixed(2),
         newEndDate: tip.newEndDate,
       },
+    });
+  }
+
+  // La salud financiera frente a los umbrales que escogió la persona (un solo aviso con lo que se pasó).
+  const h = f.health;
+  if (h && h.flags.length) {
+    const say: Record<HealthFlag, string> = {
+      LOAD: `tus cuotas obligatorias se llevan el ${pctText(h.load ?? 0)} % de tus ingresos (tu límite es ${pctText(h.loadLimit)} %)`,
+      EFFORT: `lo que planeas pagar a las deudas es el ${pctText(h.effort ?? 0)} % de tus ingresos (tu límite es ${pctText(h.effortLimit)} %)`,
+      FREE: dec(h.freeMoney).lt(0)
+        ? `te faltarían ${fmtMoney(dec(h.freeMoney).neg())} para cubrir el mes`
+        : `tu dinero libre es el ${pctText(h.freePct ?? 0)} % de tus ingresos (quieres al menos ${pctText(h.freeLimit)} %)`,
+      COVERAGE: `tu dinero líquido cubre ${pctText(h.coverage ?? 0)} meses de obligaciones (quieres al menos ${pctText(h.coverageLimit)})`,
+    };
+    const parts = h.flags.map((k) => say[k]);
+    const text =
+      parts.length > 1
+        ? `${parts.slice(0, -1).join('; ')}, y ${parts.at(-1)}`
+        : parts[0];
+    out.push({
+      key: 'health',
+      code: 'HEALTH_LIMITS',
+      level: 'warning',
+      title: 'Tu salud financiera pasó tus límites',
+      text: `El próximo mes ${text}. Es un estimado con tus fijos y tus planes de hoy.`,
+      privateText: 'Tu salud financiera pasó un límite de los que escogiste.',
+      link: '/plan?tab=salud',
+      date: null,
+      // Vuelve a salir si cambia lo que se pasó, no por cada peso.
+      fingerprint: alertPrint(['HEALTH', ...h.flags]),
+      data: { month: h.month, flags: h.flags.join(', ') },
     });
   }
 

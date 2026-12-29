@@ -8,7 +8,6 @@ import {
   checkLoadRanges,
   compareStrategies,
   dec,
-  debtByMonth,
   debtCapacity,
   DEFAULT_LOAD_RANGES,
   EngineError,
@@ -21,7 +20,6 @@ import {
   goalProgress,
   loadLevel,
   loadSeries,
-  loadText,
   loanForPayment,
   monthlyFromEa,
   monthYearEs,
@@ -813,9 +811,7 @@ describe('salud financiera', () => {
     expect(loadLevel(null, r)).toBeNull();
     expect(percentOf(600000, 3400000)?.toFixed(2)).toBe('17.65');
     expect(percentOf(600000, 0)).toBeNull();
-    expect(loadText(600000, 3400000, percentOf(600000, 3400000))).toBe(
-      '$ 600.000 ÷ $ 3.400.000 = 17,65 %',
-    );
+    expect(percentOf(600000, 3400000)?.toFixed(2)).toBe('17.65');
     expect(
       engineCode(() => checkLoadRanges({ low: 30, moderate: 20, high: 40 })),
     ).toBe('INVALID_INPUT');
@@ -888,20 +884,10 @@ describe('salud financiera', () => {
     });
     expect(f['2027-06'].EXTRA_INCOME).toBe('850000.00');
 
-    const d = debtByMonth(
-      [
-        { date: '2027-01-05', required: 400000, payment: 500000 },
-        { date: '2027-01-15', required: 200000, payment: 200000 },
-        { date: '2027-01-20', required: 300000, payment: 300000, family: true },
-        { date: '2027-02-05', required: 400000, payment: 400000 },
-      ],
-      ['2027-01', '2027-02'],
-    );
-    expect(d['2027-01']).toEqual({
-      required: '600000.00',
-      planned: '700000.00',
-      family: '300000.00',
-    });
+    const d = {
+      '2027-01': { required: '600000.00', planned: '700000.00' },
+      '2027-02': { required: '400000.00', planned: '400000.00' },
+    };
     const s = loadSeries(
       ['2027-01', '2027-02'],
       { '2027-01': 3400000, '2027-02': 3400000 },

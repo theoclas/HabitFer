@@ -268,6 +268,8 @@ function setup(
         updatedAt: D('2027-01-05'),
       })),
     },
+    creditPayment: { findMany: jest.fn(async () => []) },
+    creditInstallment: { findMany: jest.fn(async () => []) },
     financeTransaction: {
       findFirst: jest.fn(async () => null),
       findMany: jest.fn(async () => []),
@@ -404,20 +406,21 @@ describe('Salud financiera y capacidad', () => {
   it('la carga es cuotas ÷ ingresos, y la capacidad usa el margen más prudente', async () => {
     const { service } = setup();
     const h = await service.health('u1');
-    expect(h.month).toBe('2027-02');
-    expect(h.indicators.income).toBe('3000000.00');
-    expect(h.indicators.required).toBe('1000000.00');
+    const next = h.months[0];
+    expect(next.month).toBe('2027-02');
+    expect(next.income).toBe('3000000.00');
+    expect(next.required).toBe('1000000.00');
     // La Visa no pide un mínimo fijo: lo que le pagas (400.000) es pago planeado.
-    expect(h.indicators.planned).toBe('1400000.00');
-    expect(h.indicators.load).toBe('33.33');
-    expect(h.indicators.budgeted).toBe('46.67');
-    expect(h.indicators.level).toBe('ELEVATED');
-    expect(h.indicators.loadText).toBe('$ 1.000.000 ÷ $ 3.000.000 = 33,33 %');
+    expect(next.planned).toBe('1400000.00');
+    expect(next.load).toBe('33.33');
+    expect(next.budgeted).toBe('46.67');
+    expect(next.level).toBe('ELEVATED');
+    expect(next.texts.load).toBe('$ 1.000.000 ÷ $ 3.000.000 = 33,33 %');
     // Lo que tienes (ahorros + CDT) menos lo que debes (crédito + Visa; el de la hermana no es tuyo).
-    expect(h.indicators.assets).toBe('7000000.00');
-    expect(h.indicators.principal).toBe('3700000.00');
-    expect(h.indicators.netWorth).toBe('3300000.00');
-    expect(h.indicators.helping).toBe('250000.00');
+    expect(h.position.assets).toBe('7000000.00');
+    expect(h.position.principal).toBe('3700000.00');
+    expect(h.position.netWorth).toBe('3300000.00');
+    expect(h.position.helping).toBe('250000.00');
     expect(h.disclaimer).toMatch(/no son las políticas/);
     // Uso del cupo de la Visa: 800.000 de 1.000.000 = 80 % (el aviso es desde 80 %).
     expect(h.cards.cards[0]).toMatchObject({ status: 'NEAR', pct: '80.00' });

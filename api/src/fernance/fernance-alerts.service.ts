@@ -213,6 +213,19 @@ export class FernanceAlertsService {
       cardAlertPct: ctx.settings.cardAlertPct,
       capitalReduced: capital,
       plannedBelow,
+      health: {
+        month: s.months[0].month,
+        flags: s.flags,
+        load: s.months[0].load,
+        loadLimit: s.limits.high,
+        effort: s.months[0].budgeted,
+        effortLimit: s.limits.effortPct,
+        freeMoney: s.months[0].freeMoney,
+        freePct: s.months[0].freePct,
+        freeLimit: s.limits.minFreePct,
+        coverage: s.coverage.months,
+        coverageLimit: s.limits.minCoverageMonths,
+      },
       goals: goals
         .filter(
           (g) => g.progress.status === 'BEHIND' || g.progress.status === 'LATE',

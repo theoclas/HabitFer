@@ -96,6 +96,10 @@ export type MovementItem = {
   fxRate?: number | null;
   /** Es de antes del saldo inicial de su cuenta: ya está dentro de ese saldo y no lo cambia. */
   history?: boolean;
+  /** Un ingreso que no es de cada mes (prima, cesantías, una devolución…). */
+  extraordinary?: boolean;
+  /** Lo que marcó la persona (null = automático). */
+  extraordinaryChoice?: boolean | null;
   /** Lo pagado a un crédito en otra moneda (o desde una cuenta en otra moneda): en su moneda y con su tasa. */
   creditFx?: OutflowFx | null;
 };
@@ -1097,8 +1101,11 @@ export type TransactionPayload = {
   idempotencyKey?: string;
   /** La persona confirmó que no es el pago que se le parece. */
   confirmDuplicate?: boolean;
+  /** Solo en ingresos: no es de cada mes. null = automático por la categoría. */
+  extraordinary?: boolean | null;
 };
 export type TransactionUpdate = {
+  extraordinary?: boolean | null;
   type?: EntryType;
   accountId?: string;
   toAccountId?: string | null;
@@ -1730,6 +1737,10 @@ export type Recurring = {
   note: string | null;
   /** Una responsabilidad familiar (lo que das para tu familia). */
   family: boolean;
+  /** Un ingreso que no cuenta como de cada mes. */
+  extraordinary: boolean;
+  /** Lo que marcó la persona (null = automático). */
+  extraordinaryChoice: boolean | null;
   archived: boolean;
   monthly: number;
   next: Occurrence | null;
@@ -1757,6 +1768,7 @@ export type RecurringPayload = {
   weekendShift?: WeekendShift;
   note?: string;
   family?: boolean;
+  extraordinary?: boolean | null;
 };
 export type ConfirmRecurringPayload = { dueDate: string; amount?: number; date?: string; toAmount?: number };
 export type ConfirmRecurringResult = { alreadyConfirmed: boolean; recurring: Recurring };
@@ -1923,10 +1935,12 @@ export type PlanPreview = {
 
 /* Presupuesto del mes y calendario */
 export type BudgetKind = "INCOME" | "EXPENSE" | "SAVINGS" | "DEBT";
-export type BudgetLine = { name: string; kind: BudgetKind; total: string; times: number; dates: string[]; card: boolean; estimated: boolean; ref?: string };
+export type BudgetLine = { name: string; kind: BudgetKind; total: string; times: number; dates: string[]; card: boolean; extra: boolean; estimated: boolean; ref?: string };
 export type MonthBudget = {
   month: string;
   income: string;
+  /** De lo que entra, lo que no es de cada mes. */
+  extraIncome: string;
   expense: string;
   savings: string;
   debt: string;
@@ -2014,7 +2028,7 @@ export type ProjectionPeriod = {
   debt: string | null;
   top: ProjectionItem[];
 };
-export type VariableEstimate = { monthly: number; source: "SETTING" | "AVERAGE" | "NONE"; months: number };
+export type VariableEstimate = { monthly: number; source: "SETTING" | "AVERAGE" | "NONE"; months: number; skipped?: { fixed: number; debts: number } };
 export type Projection = {
   from: string;
   to: string;
@@ -2066,6 +2080,9 @@ export type PlanningSettings = {
   loadHigh: number;
   cardAlertPct: number;
   capacityLimitPct: number;
+  effortAlertPct: number;
+  minFreePct: number;
+  minCoverageMonths: number;
   variableMonthly: number | null;
   essentialMonthly: number | null;
   familyMonthly: number | null;
@@ -2079,21 +2096,62 @@ export type SettingsPayload = Partial<Omit<PlanningSettings, "saved" | "updatedA
 };
 
 export type LoadLevel = "LOW" | "MODERATE" | "ELEVATED" | "HIGH";
+export type FreeLevel = "NEGATIVE" | "LOW" | "OK";
+export type HealthFlag = "LOAD" | "EFFORT" | "FREE" | "COVERAGE";
+/** Los indicadores de un mes, en pesos y con tu parte de las deudas compartidas. */
 export type HealthMonth = {
   month: string;
+  current: boolean;
   income: string;
   extraIncome: string;
   fixed: string;
   variable: string;
+  /** Solo en el mes de hoy: lo ya anotado del día a día (el resto es estimado). */
+  variableReal: string | null;
   family: string;
   savings: string;
   required: string;
+  /** Los pagos planeados a tus deudas (sin abonos únicos). */
   planned: string;
+  overdue: string;
   additional: string;
-  liquidity: string;
+  shortfall: string;
+  /** De las cuotas del mes, lo que ya habías pagado antes (esa plata ya salió). */
+  prepaid: string;
+  /** Este mes: abonos, cuotas de otros meses e intereses anotados como gasto que ya pagaste. */
+  paidApart: string;
+  cardPaid: string | null;
+  oneTime: string;
+  otherIncome: string | null;
+  /** Endeudamiento: cuotas obligatorias ÷ ingresos de cada mes. */
   load: string | null;
-  budgeted: string | null;
   level: LoadLevel | null;
+  /** Esfuerzo planificado: pagos planeados ÷ ingresos de cada mes. */
+  budgeted: string | null;
+  effortLevel: "OK" | "OVER" | null;
+  freeMoney: string;
+  /** Capacidad de ahorro: dinero libre ÷ ingresos de cada mes. */
+  freePct: string | null;
+  freeLevel: FreeLevel | null;
+  savingsRate: string | null;
+  /** El dinero libre después de lo que apartas para ahorrar. */
+  liquidity: string;
+  /** Con lo extraordinario del mes (lo que llega y los abonos únicos). */
+  withExtra: string;
+  texts: { load: string; effort: string; free: string; capacity: string };
+};
+export type HealthCoverage = {
+  liquid: string;
+  pendingNow: string;
+  available: string;
+  shortNow: string | null;
+  months: string | null;
+  atLeast: boolean;
+  runsOut: string | null;
+  status: "LOW" | "OK" | null;
+  steps: { month: string; amount: string; covered: string }[];
+  /** Responsabilidades de meses pasados sin marcar: van en lo que falta pagar. */
+  overdueFixed: string;
 };
 export type CardUseStatus = "NO_LIMIT" | "OK" | "NEAR" | "OVER";
 export type CardUse = {
@@ -2146,25 +2204,16 @@ export type HealthDebt = {
 };
 export type Health = {
   today: string;
-  month: string;
-  indicators: {
-    income: string;
-    extraIncome: string;
-    extraIncomeYear: string;
-    fixed: string;
-    variable: string;
-    variableSource: VariableEstimate["source"];
-    family: string;
-    savings: string;
-    required: string;
-    additional: string;
-    planned: string;
-    liquidity: string;
-    savingsRate: string | null;
-    load: string | null;
-    budgeted: string | null;
-    level: LoadLevel | null;
-    loadText: string;
+  /** El mes de hoy; en `months`, los 12 que siguen. */
+  current: HealthMonth;
+  months: HealthMonth[];
+  coverage: HealthCoverage;
+  /** Los umbrales que pasa el próximo mes. */
+  flags: HealthFlag[];
+  limits: { low: number; moderate: number; high: number; effortPct: number; minFreePct: number; minCoverageMonths: number };
+  variable: VariableEstimate;
+  extraIncomeYear: string;
+  position: {
     principal: string;
     interestLeft: string;
     totalDebt: string;
@@ -2175,7 +2224,6 @@ export type Health = {
     netWorth: string;
     netWorthEstimated: boolean;
   };
-  months: HealthMonth[];
   ranges: { low: number; moderate: number; high: number };
   disclaimer: string;
   cards: {
@@ -2466,6 +2514,7 @@ export type AlertCode =
   | "FORTNIGHT_DEFICIT"
   | "PLAN_BELOW_MINIMUM"
   | "CARD_USAGE"
+  | "HEALTH_LIMITS"
   | "EXTRA_PAYMENT_TIP"
   | "GOAL_BEHIND"
   | "DEBT_ENDING"
@@ -2619,6 +2668,8 @@ export type BalanceRow = {
   projectedCount: number;
   dates: string[];
   projectedDates: string[];
+  /** Un ingreso que no es de cada mes (va en su propia fila). */
+  extra?: boolean;
 };
 
 export type BalanceDebtRow = BalanceRow & {
@@ -2685,6 +2736,10 @@ export type FinanceBalance = {
     groups: BalanceGroups;
     left: number;
     leftPct: number | null;
+    /** De lo que entró, lo extraordinario; y lo que quedó sin contarlo. */
+    extraIncome: number;
+    leftRecurring: number;
+    leftRecurringPct: number | null;
     transfersIn: number;
     transfersOut: number;
     adjustments: number;
@@ -2694,6 +2749,7 @@ export type FinanceBalance = {
     closing: number | null;
     projected: {
       income: number;
+      extraIncome: number;
       outflow: number;
       groups: BalanceGroups;
       transfers: number;

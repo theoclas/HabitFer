@@ -137,6 +137,22 @@ export function rangesProblem(r: { low: number | null; moderate: number | null; 
   return null;
 }
 
+/** Lo que falta o está mal en los otros umbrales de Salud, o null. */
+export function healthLimitsProblem(r: { effort: number | null; free: number | null; coverage: number | null }): string | null {
+  if (r.effort === null || r.free === null || r.coverage === null) return "Escribe todos los límites (puedes poner 0 en el dinero libre y en los meses).";
+  if (r.effort < 1 || r.effort > 100) return "El límite de los pagos planeados va de 1 % a 100 %.";
+  if (r.free < 0 || r.free > 100) return "El dinero libre mínimo va de 0 % a 100 %.";
+  if (r.coverage < 0 || r.coverage > 12) return "Los meses cubiertos van de 0 a 12.";
+  return null;
+}
+
+/** «2,5 meses», «1 mes», «12 meses o más»; sin obligaciones anotadas, «—». */
+export function coverageText(c: { months: string | null; atLeast: boolean }): string {
+  if (c.months === null) return "—";
+  const v = Number(c.months);
+  return `${String(v).replace(".", ",")} ${v === 1 ? "mes" : "meses"}${c.atLeast ? " o más" : ""}`;
+}
+
 /* ---------- Estrategias y «Tu camino» ---------- */
 
 export const STRATEGY_LABELS: Record<StrategyMethod, string> = {

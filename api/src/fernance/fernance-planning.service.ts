@@ -27,6 +27,7 @@ import {
 } from './engine';
 import { runEngine } from './fernance-credit-finance.utils';
 import { FernanceFxService } from './fernance-fx.service';
+import { isExtraRecurring } from './fernance-income.utils';
 import { FernanceLedgerService } from './fernance-ledger.service';
 import { txToItem } from './fernance-movements.utils';
 import { FernancePlansService, type DebtMeta } from './fernance-plans.service';
@@ -246,7 +247,7 @@ export class FernancePlanningService {
       };
       if (r.type === FinanceTxType.INCOME) {
         if (fromIn && !isCardAccount(acc))
-          lines.push({ ...base, kind: 'INCOME' });
+          lines.push({ ...base, kind: 'INCOME', extra: isExtraRecurring(r) });
       } else if (r.type === FinanceTxType.EXPENSE) {
         if (!fromIn) continue;
         if (isCardAccount(acc)) {

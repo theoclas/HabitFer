@@ -5,6 +5,7 @@ import { todayKey } from "../../../../utils/dates";
 import { apiErrorMessage } from "../../../habitfer/format";
 import { createRecurring, updateRecurring } from "../../api";
 import { useFinanceContext } from "../../context/FinanceContext";
+import { autoExtraRecurring } from "../../income";
 import { currencyHasCents } from "../../money";
 import { RECURRENCE_LABELS, RECURRING_TYPE_LABELS, type Recurrence, type Recurring, type RecurringPayload, type RecurringType, type WeekendShift } from "../../types";
 import { AccountChips } from "../AccountChips";
@@ -31,6 +32,8 @@ type Draft = {
   weekendShift: WeekendShift;
   note: string;
   family: boolean;
+  /** null = como diga la regla automática (hasta que la persona toque la casilla). */
+  extraordinary: boolean | null;
 };
 
 function initial(r: Recurring | null, defaults: { type?: RecurringType; accountId?: string | null }): Draft {
@@ -52,6 +55,7 @@ function initial(r: Recurring | null, defaults: { type?: RecurringType; accountI
       weekendShift: r.weekendShift,
       note: r.note ?? "",
       family: r.family,
+      extraordinary: r.extraordinaryChoice,
     };
   const today = todayKey();
   return {
@@ -71,6 +75,7 @@ function initial(r: Recurring | null, defaults: { type?: RecurringType; accountI
     weekendShift: "NONE",
     note: "",
     family: false,
+    extraordinary: null,
   };
 }
 
@@ -100,7 +105,7 @@ type Props = {
  */
 export function RecurringFormModal({ open, recurring = null, defaults = {}, onClose, onDone }: Props) {
   const { message } = App.useApp();
-  const { accounts } = useFinanceContext();
+  const { accounts, categories } = useFinanceContext();
   const [d, setD] = useState<Draft>(() => initial(recurring, defaults));
   const [saving, setSaving] = useState(false);
   const [tried, setTried] = useState(false);
@@ -141,6 +146,7 @@ export function RecurringFormModal({ open, recurring = null, defaults = {}, onCl
       note: d.note.trim(),
       // Un ingreso no es una responsabilidad familiar.
       family: d.type === "INCOME" ? false : d.family,
+      extraordinary: d.type === "INCOME" ? d.extraordinary : null,
     };
     try {
       const r = recurring ? await updateRecurring(recurring.id, payload) : await createRecurring(payload);
@@ -155,6 +161,8 @@ export function RecurringFormModal({ open, recurring = null, defaults = {}, onCl
   };
 
   const freq = d.frequency;
+  // Lo de una sola vez nunca es un ingreso de cada mes.
+  const extra = freq === "ONCE" || (d.extraordinary ?? autoExtraRecurring(freq, categories.find((c) => c.id === d.categoryId)?.systemKey));
   return (
     <Modal
       open={open}
@@ -197,6 +205,11 @@ export function RecurringFormModal({ open, recurring = null, defaults = {}, onCl
         <Checkbox checked={d.estimated} onChange={(e) => set({ estimated: e.target.checked })}>
           El valor cambia cada vez (es un estimado: al confirmar escribes el real)
         </Checkbox>
+        {d.type === "INCOME" && (
+          <Checkbox checked={extra} disabled={freq === "ONCE"} onChange={(e) => set({ extraordinary: e.target.checked })}>
+            Es extraordinario (prima, cesantías, un CDT que se vence): no cuenta como ingreso de cada mes en Salud
+          </Checkbox>
+        )}
         {d.type !== "INCOME" && (
           <Checkbox checked={d.family} onChange={(e) => set({ family: e.target.checked })}>
             Es una responsabilidad familiar (lo que das para tu familia: en Salud y en la proyección va aparte)

@@ -1250,6 +1250,8 @@ model FinanceTransaction {
   fxRate              Decimal?                    @db.Decimal(14, 4)
   cardPurchase        CreditCardPurchase?         @relation("CardPurchaseTx")
   recurringOccurrence FinanceRecurringOccurrence? @relation("RecurringTx")
+  /// Solo en ingresos: extraordinario (prima, cesantías, un CDT que se liquida). null = automático por la categoría.
+  extraordinary       Boolean?
   createdAt           DateTime                    @default(now())
   updatedAt           DateTime                    @updatedAt
 
@@ -1898,6 +1900,8 @@ model FinanceRecurring {
   estimated     Boolean                      @default(false)
   /// Fase 4: una responsabilidad familiar (lo que das para tu familia): sale aparte en la proyección y la salud.
   family        Boolean                      @default(false)
+  /// Solo en ingresos: extraordinario (no cuenta como ingreso de cada mes). null = automático: una vez al año, prima…
+  extraordinary Boolean?
   accountId     String
   account       FinanceAccount               @relation("RecurringAccount", fields: [accountId], references: [id], onDelete: Cascade)
   toAccountId   String?
@@ -2006,6 +2010,12 @@ model FinancePlanningSettings {
   loadHigh          Decimal  @default(40) @db.Decimal(5, 2)
   /// Desde qué % del cupo una tarjeta está «cerca del límite».
   cardAlertPct      Decimal  @default(80) @db.Decimal(5, 2)
+  /// Salud financiera: desde qué % de tus ingresos los pagos planeados son demasiado.
+  effortAlertPct    Decimal  @default(50) @db.Decimal(5, 2)
+  /// Salud financiera: el dinero libre mínimo, en % de tus ingresos de cada mes.
+  minFreePct        Decimal  @default(10) @db.Decimal(5, 2)
+  /// Salud financiera: cuántos meses de obligaciones quieres tener cubiertos con tu dinero líquido.
+  minCoverageMonths Decimal  @default(3) @db.Decimal(4, 1)
   /// El límite de carga de la capacidad de endeudamiento (en %).
   capacityLimitPct  Decimal  @default(35) @db.Decimal(5, 2)
   /// Gastos variables al mes, en pesos. null = el estimado de los últimos meses.

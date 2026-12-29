@@ -23,6 +23,8 @@ export interface BudgetLine {
   dates?: { date: DateKey; amount?: DecLike | null }[];
   /** En las deudas: si es una tarjeta (para «sin las tarjetas te quedarían…»). */
   card?: boolean;
+  /** Un ingreso que no es de cada mes (prima, cesantías…). */
+  extra?: boolean;
   estimated?: boolean;
   ref?: string;
 }
@@ -35,6 +37,7 @@ export interface BudgetLineOut {
   times: number;
   dates: DateKey[];
   card: boolean;
+  extra: boolean;
   estimated: boolean;
   ref?: string;
 }
@@ -42,6 +45,8 @@ export interface BudgetLineOut {
 export interface MonthBudget {
   month: string;
   income: string;
+  /** De los ingresos, lo extraordinario. */
+  extraIncome: string;
   expense: string;
   savings: string;
   debt: string;
@@ -80,6 +85,7 @@ export function monthBudget(lines: BudgetLine[], month: string): MonthBudget {
     DEBT: ZERO,
   };
   let debtCards = ZERO;
+  let extraIncome = ZERO;
   const out: BudgetLineOut[] = [];
   for (const line of lines) {
     if (!(BUDGET_KINDS as readonly string[]).includes(line.kind))
@@ -107,6 +113,8 @@ export function monthBudget(lines: BudgetLine[], month: string): MonthBudget {
     if (!dates.length) continue;
     sums[line.kind] = sums[line.kind].plus(total);
     if (line.kind === 'DEBT' && line.card) debtCards = debtCards.plus(total);
+    if (line.kind === 'INCOME' && line.extra)
+      extraIncome = extraIncome.plus(total);
     out.push({
       name: line.name,
       kind: line.kind,
@@ -114,6 +122,7 @@ export function monthBudget(lines: BudgetLine[], month: string): MonthBudget {
       times: dates.length,
       dates: dates.sort(),
       card: Boolean(line.card),
+      extra: Boolean(line.extra),
       estimated: Boolean(line.estimated),
       ...(line.ref ? { ref: line.ref } : {}),
     });
@@ -124,6 +133,7 @@ export function monthBudget(lines: BudgetLine[], month: string): MonthBudget {
   return {
     month,
     income: moneyStr(sums.INCOME),
+    extraIncome: moneyStr(extraIncome),
     expense: moneyStr(sums.EXPENSE),
     savings: moneyStr(sums.SAVINGS),
     debt: moneyStr(sums.DEBT),

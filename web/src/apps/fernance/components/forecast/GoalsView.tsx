@@ -169,7 +169,7 @@ export function GoalsView() {
           {data.available !== null && data.availableMonth ? (
             <>
               En {monthTitle(data.availableMonth)} te sobran <b className={n(data.available) < 0 ? "ff-amount--out" : undefined}>{formatMoney(data.available)}</b> después
-              de fijos, variables, cuotas y ahorro: de ahí salen los aportes de tus metas.
+              de responsabilidades, día a día, pagos de créditos y ahorro (sin contar lo extraordinario): de ahí salen los aportes de tus metas.
             </>
           ) : (
             "Anota tus ingresos fijos para saber cuánto te sobra al mes para tus metas."

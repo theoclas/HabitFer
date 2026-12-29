@@ -19,6 +19,7 @@ import {
   EngineError,
   fmtEM,
   isMonthKey,
+  monthRange,
   maxDec,
   moneyStr,
   monthlyCommitment,
@@ -147,6 +148,69 @@ const dtoStep = (s: PlanStepDto) => ({
 const emFromEa = (ea: string) => dec(1).plus(ea).pow(dec(1).div(12)).minus(1);
 const dayOf = (key: DateKey) => Number(key.slice(8, 10));
 
+/** El compromiso de un mes con una proyección ya hecha (el resumen, la salud financiera). */
+export function commitmentOf(
+  all: Pick<
+    Awaited<ReturnType<FernancePlansService['projectAll']>>,
+    'today' | 'projection' | 'meta' | 'specs' | 'contract'
+  >,
+  month: string,
+  fx: { reference: (currency: string) => { rate: string } | null },
+): MonthlyCommitment {
+  const specOf = new Map(all.specs.map((s) => [s.key, s]));
+  const factorOf = (currency: string) =>
+    currency === 'COP' ? '1' : (fx.reference(currency)?.rate ?? null);
+  const inputs: CommitmentDebtInput[] = [];
+  for (const p of all.projection.debts) {
+    const m = all.meta.get(p.key);
+    const s = specOf.get(p.key);
+    if (!m || !s) continue;
+    const c = all.contract.get(p.key);
+    inputs.push({
+      key: p.key,
+      name: m.name,
+      kind: m.kind,
+      currency: m.currency,
+      factor: factorOf(m.currency),
+      share: c
+        ? c.share
+        : ownShare({
+            ownership: m.ownership as OverviewCredit['ownership'],
+            ownSharePct: m.sharePct,
+          }),
+      singlePayment: !!s.singlePayment,
+      installments: c?.installments ?? [],
+      rows: p.rows,
+      payoffDate: p.payoffDate,
+      budgeted:
+        s.steps.length > 0 ||
+        (s.defaultPayment !== null && s.defaultPayment !== undefined),
+    });
+  }
+  // Los créditos sin cuotas pendientes (pagados este mes) también cuentan en lo «ya pagado» del mes.
+  for (const [key, c] of all.contract) {
+    if (inputs.some((i) => i.key === key) || !c.installments.length) continue;
+    inputs.push({
+      key,
+      name: c.name,
+      kind: 'credit',
+      currency: c.currency,
+      factor: factorOf(c.currency),
+      share: c.share,
+      singlePayment: c.installments.length === 1,
+      installments: c.installments,
+      rows: [],
+      payoffDate:
+        c.installments
+          .map((i) => i.dueDate)
+          .sort()
+          .at(-1) ?? null,
+      budgeted: false,
+    });
+  }
+  return runEngine(() => monthlyCommitment(month, all.today, inputs));
+}
+
 /**
  * Planes de pago: cómo piensas pagar cada deuda (pagos mensuales por periodos, abonos, liquidar, o «al terminar X,
  * pasar lo que pagabas a Y»). Son solo proyecciones: nunca mueven plata. Sin plan, cada deuda se proyecta con lo que
@@ -173,12 +237,28 @@ export class FernancePlansService {
       fromAccountId?: string | null;
     },
   ) {
+    // Una deuda que terminaste este mes también fue una cuota de este mes: cuenta en lo ya pagado del compromiso.
+    const month = runEngine(() => monthRange(today.slice(0, 7)));
     const [credits, cardAccounts, plans, rates] = await Promise.all([
       this.prisma.credit.findMany({
         where: {
           userId,
-          status: CreditStatus.ACTIVE,
           account: { archivedAt: null },
+          OR: [
+            { status: CreditStatus.ACTIVE },
+            {
+              status: CreditStatus.PAID_OFF,
+              installments: {
+                some: {
+                  status: 'PAID',
+                  dueDate: {
+                    gte: parseDateKey(month.from),
+                    lte: parseDateKey(month.to),
+                  },
+                },
+              },
+            },
+          ],
         },
         orderBy: { createdAt: 'asc' },
         include: {
@@ -240,13 +320,20 @@ export class FernancePlansService {
 
     for (const row of credits) {
       const c = serializeCredit(row, today);
+      const finished = row.status === CreditStatus.PAID_OFF;
       contract.set(`credit:${c.id}`, {
         name: c.name,
         currency: c.currency,
         share: ownShare(c),
         // Con lo que ya se había pagado de las cuotas que corrigió una conciliación con el banco.
         installments: [...c.installments, ...c.carriedInstallments]
-          .filter((i) => i.status === 'PENDING' || i.status === 'PAID')
+          .filter((i) =>
+            finished
+              ? i.status === 'PAID' &&
+                i.dueDate >= month.from &&
+                i.dueDate <= month.to
+              : i.status === 'PENDING' || i.status === 'PAID',
+          )
           .map((i) => ({
             seq: i.seq,
             dueDate: i.dueDate,
@@ -257,6 +344,7 @@ export class FernancePlansService {
                 : moneyStr(maxDec(dec(i.amount).minus(dec(i.remaining)), ZERO)),
           })),
       });
+      if (finished) continue;
       const pending = c.installments.filter(
         (i) => i.status === 'PENDING' && i.remaining > 0,
       );
@@ -494,69 +582,9 @@ export class FernancePlansService {
     ]);
     return {
       today: all.today,
-      ...this.commitmentOf(all, month, fx),
+      ...commitmentOf(all, month, fx),
       notes: all.notes,
     };
-  }
-
-  /** El compromiso de un mes con una proyección ya hecha (el resumen pide el de este mes y el del siguiente). */
-  private commitmentOf(
-    all: Awaited<ReturnType<FernancePlansService['projectAll']>>,
-    month: string,
-    fx: { reference: (currency: string) => { rate: string } | null },
-  ): MonthlyCommitment {
-    const specOf = new Map(all.specs.map((s) => [s.key, s]));
-    const factorOf = (currency: string) =>
-      currency === 'COP' ? '1' : (fx.reference(currency)?.rate ?? null);
-    const inputs: CommitmentDebtInput[] = [];
-    for (const p of all.projection.debts) {
-      const m = all.meta.get(p.key);
-      const s = specOf.get(p.key);
-      if (!m || !s) continue;
-      const c = all.contract.get(p.key);
-      inputs.push({
-        key: p.key,
-        name: m.name,
-        kind: m.kind,
-        currency: m.currency,
-        factor: factorOf(m.currency),
-        share: c
-          ? c.share
-          : ownShare({
-              ownership: m.ownership as OverviewCredit['ownership'],
-              ownSharePct: m.sharePct,
-            }),
-        singlePayment: !!s.singlePayment,
-        installments: c?.installments ?? [],
-        rows: p.rows,
-        payoffDate: p.payoffDate,
-        budgeted:
-          s.steps.length > 0 ||
-          (s.defaultPayment !== null && s.defaultPayment !== undefined),
-      });
-    }
-    // Los créditos sin cuotas pendientes (pagados este mes) también cuentan en lo «ya pagado» del mes.
-    for (const [key, c] of all.contract) {
-      if (inputs.some((i) => i.key === key) || !c.installments.length) continue;
-      inputs.push({
-        key,
-        name: c.name,
-        kind: 'credit',
-        currency: c.currency,
-        factor: factorOf(c.currency),
-        share: c.share,
-        singlePayment: c.installments.length === 1,
-        installments: c.installments,
-        rows: [],
-        payoffDate:
-          c.installments
-            .map((i) => i.dueDate)
-            .sort()
-            .at(-1) ?? null,
-        budgeted: false,
-      });
-    }
-    return runEngine(() => monthlyCommitment(month, all.today, inputs));
   }
 
   /**
@@ -579,8 +607,8 @@ export class FernancePlansService {
       const next = addMonthsKey(`${month}-01`, 1).slice(0, 7);
       return {
         commitment: {
-          current: this.commitmentOf(all, month, fx),
-          next: this.commitmentOf(all, next, fx),
+          current: commitmentOf(all, month, fx),
+          next: commitmentOf(all, next, fx),
         },
         cards: cards.map((c) => ({
           id: c.id,

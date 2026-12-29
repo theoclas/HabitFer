@@ -1,5 +1,5 @@
 import { DeleteOutlined, PushpinOutlined } from "@ant-design/icons";
-import { App, Button, DatePicker, Drawer, Input, Segmented } from "antd";
+import { App, Button, Checkbox, DatePicker, Drawer, Input, Segmented } from "antd";
 import dayjs from "dayjs";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -18,6 +18,7 @@ import {
 } from "../api";
 import { useFinanceContext, type QuickAddRequest } from "../context/FinanceContext";
 import { newPaymentKey } from "../credit-payments";
+import { autoExtraMovement } from "../income";
 import { currencyHasCents, formatCop, formatMoneyIn, formatThousands, fullDate } from "../money";
 import { keypadAmount, keypadDigits, keypadPress } from "../movements";
 import {
@@ -49,6 +50,8 @@ type Draft = {
   date: string;
   note: string;
   merchant: string;
+  /** Solo en ingresos: no es de cada mes. null = como diga la categoría. */
+  extraordinary: boolean | null;
 };
 
 const lastKey = (t: EntryType) => `ff_last_account_${t}`;
@@ -92,6 +95,7 @@ function initialDraft(req: QuickAddRequest, accounts: FinanceAccount[], scope: {
       date: edit.date,
       note: edit.note ?? "",
       merchant: edit.merchant ?? "",
+      extraordinary: edit.extraordinaryChoice ?? null,
     };
   }
   const type = req.type ?? "EXPENSE";
@@ -106,6 +110,7 @@ function initialDraft(req: QuickAddRequest, accounts: FinanceAccount[], scope: {
     date: todayKey(),
     note: "",
     merchant: "",
+    extraordinary: null,
   };
 }
 
@@ -320,6 +325,7 @@ function QuickAddBody({ request }: { request: QuickAddRequest }) {
                 categoryId: transfer ? null : draft.categoryId,
                 note: draft.note.trim(),
                 ...(transfer ? {} : { merchant: draft.merchant.trim() }),
+                ...(draft.type === "INCOME" ? { extraordinary: draft.extraordinary } : {}),
               },
         );
         message.success("Movimiento actualizado");
@@ -337,6 +343,7 @@ function QuickAddBody({ request }: { request: QuickAddRequest }) {
           ...(transfer ? {} : { categoryId: draft.categoryId }),
           ...(draft.note.trim() ? { note: draft.note.trim() } : {}),
           ...(!transfer && draft.merchant.trim() ? { merchant: draft.merchant.trim() } : {}),
+          ...(draft.type === "INCOME" && draft.extraordinary !== null ? { extraordinary: draft.extraordinary } : {}),
           source: raw ? "TEXT" : "MANUAL",
           ...(raw ? { rawText: raw } : {}),
         };
@@ -451,6 +458,7 @@ function QuickAddBody({ request }: { request: QuickAddRequest }) {
                     ...(edit.type === "TRANSFER" ? {} : { categoryId: edit.categoryId }),
                     ...(edit.note ? { note: edit.note } : {}),
                     ...(edit.merchant && edit.type !== "TRANSFER" ? { merchant: edit.merchant } : {}),
+                    ...(edit.type === "INCOME" ? { extraordinary: edit.extraordinaryChoice ?? null } : {}),
                   })
                     .then(() => {
                       bumpData();
@@ -535,6 +543,7 @@ function QuickAddBody({ request }: { request: QuickAddRequest }) {
               set({
                 type,
                 categoryId: null,
+                extraordinary: null,
                 toAccountId: type === "TRANSFER" ? (accounts.find((a) => a.id !== draft.accountId)?.id ?? null) : null,
               });
             }}
@@ -636,6 +645,14 @@ function QuickAddBody({ request }: { request: QuickAddRequest }) {
           <section className="ff-qa__section" aria-label="Categoría">
             <span className="ff-qa__label">Categoría</span>
             <CategoryChips kind={kind} value={draft.categoryId} onChange={(id) => set({ categoryId: id })} />
+            {draft.type === "INCOME" && (
+              <Checkbox
+                checked={draft.extraordinary ?? autoExtraMovement(categories.find((c) => c.id === draft.categoryId)?.systemKey)}
+                onChange={(e) => set({ extraordinary: e.target.checked })}
+              >
+                Es extraordinario: no llega todos los meses
+              </Checkbox>
+            )}
           </section>
         )}
 

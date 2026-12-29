@@ -94,6 +94,15 @@ export class CreateTransactionDto {
   })
   rawText?: string;
 
+  /**
+   * Solo en ingresos: extraordinario (prima, cesantías, un CDT que se liquida, una devolución): no cuenta como ingreso
+   * de cada mes. null = automático.
+   */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsBoolean({ message: 'Di si es un ingreso extraordinario.' })
+  extraordinary?: boolean | null;
+
   /** La pone la app: lo mismo enviado dos veces (doble toque, reintento) se guarda una sola vez. */
   @IsOptional()
   @IsRequestKey()
@@ -152,6 +161,15 @@ export class UpdateTransactionDto {
     message: 'La nota es demasiado larga (máximo 300 letras).',
   })
   note?: string;
+
+  /**
+   * Solo en ingresos: extraordinario (prima, cesantías, un CDT que se liquida, una devolución): no cuenta como ingreso
+   * de cada mes. null = automático.
+   */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsBoolean({ message: 'Di si es un ingreso extraordinario.' })
+  extraordinary?: boolean | null;
 }
 
 /** Cambiar o borrar varios movimientos a la vez. */

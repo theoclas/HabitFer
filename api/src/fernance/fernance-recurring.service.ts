@@ -47,6 +47,7 @@ import {
   pendingOccurrences,
   ruleOf,
 } from './fernance-recurrence.utils';
+import { isExtraRecurring } from './fernance-income.utils';
 import { isUniqueViolation } from './fernance-request-keys.service';
 import { decimalToNumber, roundIn, roundMoney } from './fernance.utils';
 import { FernanceAccountsService } from './fernance-accounts.service';
@@ -61,7 +62,12 @@ export { PENDING_LOOKBACK_DAYS, pendingOccurrences, ruleOf };
 type RecurringRow = FinanceRecurring & {
   account: FinanceAccount;
   toAccount: FinanceAccount | null;
-  category: { id: string; name: string; icon: string | null } | null;
+  category: {
+    id: string;
+    name: string;
+    icon: string | null;
+    systemKey?: string | null;
+  } | null;
   occurrences: {
     dueDate: Date;
     status: FinanceOccurrenceStatus;
@@ -90,7 +96,7 @@ export function pausedOccurrences(
 const INCLUDE = {
   account: true,
   toAccount: true,
-  category: { select: { id: true, name: true, icon: true } },
+  category: { select: { id: true, name: true, icon: true, systemKey: true } },
   occurrences: {
     select: {
       dueDate: true,
@@ -138,6 +144,10 @@ export class FernanceRecurringService {
       amount,
       estimated: r.estimated,
       family: r.family,
+      /** No cuenta como ingreso de cada mes (prima, cesantías, lo de una sola vez). */
+      extraordinary: isExtraRecurring(r),
+      /** Lo que marcó la persona (null = automático). */
+      extraordinaryChoice: r.extraordinary ?? null,
       accountId: r.accountId,
       accountName: r.account.name,
       accountKind: r.account.kind,
@@ -221,6 +231,7 @@ export class FernanceRecurringService {
       amount: number;
       estimated: boolean;
       family: boolean;
+      extraordinary: boolean | null;
       accountId: string;
       toAccountId: string | null;
       categoryId: string | null;
@@ -295,6 +306,9 @@ export class FernanceRecurringService {
       estimated: input.estimated,
       // Solo un gasto o una transferencia es responsabilidad familiar; un ingreso nunca.
       family: input.type === FinanceTxType.INCOME ? false : input.family,
+      // Y solo un ingreso puede ser extraordinario.
+      extraordinary:
+        input.type === FinanceTxType.INCOME ? input.extraordinary : null,
       accountId: account.id,
       toAccountId,
       categoryId,
@@ -320,6 +334,7 @@ export class FernanceRecurringService {
       amount: dto.amount,
       estimated: dto.estimated ?? false,
       family: dto.family ?? false,
+      extraordinary: dto.extraordinary ?? null,
       accountId: dto.accountId,
       toAccountId: dto.toAccountId ?? null,
       categoryId: dto.categoryId ?? null,
@@ -354,6 +369,7 @@ export class FernanceRecurringService {
         amount: dto.amount ?? decimalToNumber(row.amount),
         estimated: dto.estimated ?? row.estimated,
         family: dto.family ?? row.family,
+        extraordinary: pick(dto.extraordinary, row.extraordinary),
         accountId: dto.accountId ?? row.accountId,
         toAccountId: pick(dto.toAccountId, row.toAccountId),
         categoryId: pick(dto.categoryId, row.categoryId),
@@ -512,6 +528,9 @@ export class FernanceRecurringService {
                 ? (row.note ?? row.name)
                 : row.note,
             source: FinanceTxSource.MANUAL,
+            // Lo que es el fijo hoy queda en el movimiento, aunque después cambie.
+            extraordinary:
+              row.type === FinanceTxType.INCOME ? isExtraRecurring(row) : null,
           },
         });
         await tx.financeRecurringOccurrence.update({

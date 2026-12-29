@@ -342,9 +342,32 @@ describe('buildBalance: el mes en curso', () => {
     expect(withoutPlans.totals.outflow).toBe(b.totals.outflow);
   });
 
+  it('lo extraordinario va en su propia fila y el total no cambia', () => {
+    const marked = buildBalance(
+      input({
+        transactions: TXS.map((t) =>
+          t.id === 't2' ? { ...t, extraordinary: true } : t,
+        ),
+      }),
+    );
+    expect(marked.totals.income).toBe(b.totals.income);
+    expect(marked.totals.left).toBe(b.totals.left);
+    expect(marked.totals.extraIncome).toBe(1_300_000);
+    expect(marked.totals.leftRecurring).toBe(b.totals.left - 1_300_000);
+    expect(b.totals.extraIncome).toBe(0);
+    expect(b.totals.leftRecurring).toBe(b.totals.left);
+    expect(
+      marked.incomes.filter((r) => r.extra).map((r) => [r.label, r.amount]),
+    ).toEqual([['Prima', 1_300_000]]);
+    expect(marked.incomes.reduce((s, r) => s + r.amount, 0)).toBe(
+      marked.totals.income,
+    );
+  });
+
   it('proyecta los fijos, el sueldo y las cuotas que faltan (lo vencido, hoy)', () => {
     expect(b.totals.projected).toEqual({
       income: 2_600_000,
+      extraIncome: 0,
       outflow: 810_000,
       groups: {
         fixed: 215_000,

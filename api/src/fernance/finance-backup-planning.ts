@@ -179,6 +179,7 @@ export async function exportPlanning(prisma: PrismaService, userId: string) {
       amount: decimalToNumber(r.amount),
       estimated: r.estimated,
       family: r.family,
+      extraordinary: r.extraordinary,
       accountId: r.accountId,
       toAccountId: r.toAccountId,
       categoryId: r.categoryId,
@@ -643,6 +644,10 @@ async function importRecurrings(
       amount,
       estimated: r.estimated === true,
       family: r.family === true,
+      extraordinary:
+        type === FinanceTxType.INCOME && typeof r.extraordinary === 'boolean'
+          ? r.extraordinary
+          : null,
       accountId,
       toAccountId,
       categoryId:

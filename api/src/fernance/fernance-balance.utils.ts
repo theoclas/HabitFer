@@ -56,9 +56,9 @@ const MAX_COMPARE_DAYS = 93;
 const MAX_INSIGHTS = 5;
 
 /** Intereses y mora anotados como gasto (los de una tarjeta, por ejemplo): cuentan como costo de las deudas. */
-const INTEREST_KEYS = new Set(['bancos-intereses']);
+export const INTEREST_KEYS = new Set(['bancos-intereses']);
 /** «Créditos y deudas» anotados como gasto: es deuda, pero no se sabe cuánto fue capital. */
-const DEBT_KEYS = new Set(['deudas']);
+export const DEBT_KEYS = new Set(['deudas']);
 
 export type BalanceGranularity = 'day' | 'week' | 'month';
 
@@ -87,6 +87,8 @@ export type BalanceTx = {
   note: string | null;
   /** El fijo que lo creó (al pagar una responsabilidad o confirmar un ingreso fijo). */
   recurringId: string | null;
+  /** Un ingreso que no es de cada mes (prima, cesantías, una devolución…). */
+  extraordinary?: boolean;
   createdAt: string | null;
 };
 
@@ -136,6 +138,8 @@ export type BalanceRecurring = {
   amount: number;
   categoryId: string | null;
   estimated: boolean;
+  /** Un ingreso que no es de cada mes. */
+  extraordinary?: boolean;
   /** Pausado (o su cuenta está archivada): no proyecta, pero lo que ya se pagó conserva su nombre. */
   paused: boolean;
   rule: RecurrenceRule;
@@ -180,6 +184,8 @@ type Row = {
   categoryId: string | null;
   recurringId: string | null;
   creditId: string | null;
+  /** Ingresos extraordinarios: van en su propia fila, aparte de los de cada mes. */
+  extra?: boolean;
 };
 
 type Flow = {
@@ -487,8 +493,15 @@ export function buildBalance(input: BalanceInput) {
     creditId,
   });
   /** El ingreso de un fijo va con su categoría (para juntarse con lo que ya llegó); sin categoría, con su nombre. */
-  const incomeRow = (categoryId: string | null, r?: BalanceRecurring) =>
-    rootOf(categoryId) || !r ? categoryRow(categoryId) : recurringRow(r);
+  const incomeRow = (
+    categoryId: string | null,
+    r: BalanceRecurring | undefined,
+    extra: boolean,
+  ): Row => {
+    const row =
+      rootOf(categoryId) || !r ? categoryRow(categoryId) : recurringRow(r);
+    return extra ? { ...row, key: `${row.key}:extra`, extra: true } : row;
+  };
 
   const recurringById = new Map(input.recurrings.map((r) => [r.id, r]));
   // Las categorías de las responsabilidades activas (si dos comparten categoría, la primera por nombre).
@@ -591,7 +604,7 @@ export function buildBalance(input: BalanceInput) {
       f.section = 'income';
       f.income = v;
       const r = tx.recurringId ? recurringById.get(tx.recurringId) : undefined;
-      f.row = incomeRow(tx.categoryId, r);
+      f.row = incomeRow(tx.categoryId, r, !!tx.extraordinary);
     } else {
       const linked = tx.recurringId
         ? recurringById.get(tx.recurringId)
@@ -722,7 +735,7 @@ export function buildBalance(input: BalanceInput) {
         const v = view(r.amount, r.accountId, o.date) ?? ZERO;
         if (r.type === 'INCOME') {
           f.income = v;
-          f.row = incomeRow(r.categoryId, r);
+          f.row = incomeRow(r.categoryId, r, !!r.extraordinary);
         } else if (r.type === 'EXPENSE') {
           f.out.fixed = v;
           f.row = recurringRow(r);
@@ -777,6 +790,11 @@ export function buildBalance(input: BalanceInput) {
   const realOut = sumGroups(realTotals.out);
   const projOut = sumGroups(projTotals.out);
   const left = realTotals.income.minus(realOut);
+  const extraOf = (list: Flow[]) =>
+    list.reduce((s, f) => (f.row?.extra ? s.plus(f.income) : s), ZERO);
+  const extraIncome = extraOf(real);
+  const recurringIncome = realTotals.income.minus(extraIncome);
+  const leftRecurring = left.minus(extraIncome);
 
   // ---------------------------------------------------------------- tramos y saldo día a día
   const buckets = bucketsOf(range.from, range.to, granularity);
@@ -943,7 +961,10 @@ export function buildBalance(input: BalanceInput) {
     projectedDates: [...r.projectedDates].sort(),
   });
 
-  const incomeRows = collect(inRange, 'income').map(rowOut);
+  const incomeRows = collect(inRange, 'income').map((r) => ({
+    ...rowOut(r),
+    extra: !!r.extra,
+  }));
   const fixedRows = collect(inRange, 'fixed').map(rowOut);
   const debtRows = collect(inRange, 'debts').map((r) => ({
     ...rowOut(r),
@@ -1266,6 +1287,10 @@ export function buildBalance(input: BalanceInput) {
       /** Te quedó: lo que entró menos lo que salió. */
       left: money(left),
       leftPct: pctOf(left, realTotals.income),
+      /** De lo que entró, lo extraordinario; y lo que te quedó sin contarlo (sobre los ingresos de cada mes). */
+      extraIncome: money(extraIncome),
+      leftRecurring: money(leftRecurring),
+      leftRecurringPct: pctOf(leftRecurring, recurringIncome),
       /** Lo que se movió con otro libro u otra cuenta que no se mira, y los cuadres con el banco. */
       transfersIn: money(realTotals.transfersIn),
       transfersOut: money(realTotals.transfersOut),
@@ -1280,6 +1305,7 @@ export function buildBalance(input: BalanceInput) {
       projected: hasFuture
         ? {
             income: money(projTotals.income),
+            extraIncome: money(extraOf(projected)),
             outflow: money(projOut),
             groups: moneyGroups(projTotals.out),
             transfers: money(

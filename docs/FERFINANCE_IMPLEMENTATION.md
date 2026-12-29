@@ -8,8 +8,10 @@ con el «arranca» de la persona. Desplegar a producción siempre pide su «sí�
 - Cambios de la base de datos, diff en seco y cómo volver atrás: [`ferfinance-esquema-fase1.md`](ferfinance-esquema-fase1.md),
   [`ferfinance-esquema-fase2.md`](ferfinance-esquema-fase2.md), [`ferfinance-esquema-fase3.md`](ferfinance-esquema-fase3.md),
   [`ferfinance-esquema-fase4.md`](ferfinance-esquema-fase4.md), [`ferfinance-esquema-fase5.md`](ferfinance-esquema-fase5.md),
-  [`ferfinance-esquema-conciliacion.md`](ferfinance-esquema-conciliacion.md) y
-  [`ferfinance-esquema-integridad.md`](ferfinance-esquema-integridad.md).
+  [`ferfinance-esquema-conciliacion.md`](ferfinance-esquema-conciliacion.md),
+  [`ferfinance-esquema-integridad.md`](ferfinance-esquema-integridad.md),
+  [`ferfinance-esquema-dolares.md`](ferfinance-esquema-dolares.md) y
+  [`ferfinance-esquema-salud.md`](ferfinance-esquema-salud.md).
 - El informe final que pide la sección 35 de la especificación está justo después del estado por fase.
 
 ## Estado por fase
@@ -38,7 +40,7 @@ Desde el 20 dic 2026 va una **auditoría de créditos, balance y proyecciones**,
 de los créditos) está en producción desde el 21 dic 2026 (82c5f16). La fase 2 (conciliar con el banco) está en
 producción desde el 28 dic 2026 (79d8239). La fase 3 (integridad del balance) está en producción
 desde el 28 dic 2026 (5877aac). La fase 4 (créditos en dólares) está en producción desde el
-28 dic 2026 (60dbd88). El detalle está en [Auditoría de créditos](#auditoría-de-créditos-desde-el-20-dic-2026).
+28 dic 2026 (60dbd88). La fase 5 (salud financiera) está terminada y espera el «sí» para desplegarse. El detalle está en [Auditoría de créditos](#auditoría-de-créditos-desde-el-20-dic-2026).
 
 ## Auditoría de créditos (desde el 20 dic 2026)
 
@@ -418,6 +420,76 @@ errores.
 - La TRM se trae cuando la persona lo pide; no se actualiza sola.
 - La primera vez que se abre una cuenta nueva, dos lecturas a la vez de las categorías pueden dar un error 500 pasajero. Es
   de antes de esta fase.
+
+### Fase 5: salud financiera
+
+**Qué cambia para la persona (Planear › Salud):**
+- **Se ve el mes de hoy** y, con las flechas, los 12 que siguen. Cada indicador muestra su cuenta con números.
+- **«De dónde sale tu dinero libre»:** cada renglón de la cuenta, y las sumas dan. Lo ya pagado va con su valor real.
+- **Lo extraordinario va aparte.** Una prima, unas cesantías, un CDT que se vence o un reembolso no suben los porcentajes. Se
+  marca solo y se puede cambiar, en los fijos y en «Anotar». Balance y el presupuesto también lo separan.
+- **«Cuánto aguantas con lo que tienes»:** mes por mes, hasta cuándo alcanza el dinero líquido.
+- **«Cambiar mis límites»:** todos los límites se cambian. Son referencias personales, no las de un banco.
+- **Un aviso nuevo** cuando se pasa un límite (uno solo, con todo lo que pasó).
+- Sin un ingreso de cada mes anotado, lo dice y no da porcentajes.
+
+**Fórmulas** (`engine/health.ts`):
+
+| Indicador | Cuenta |
+|---|---|
+| Endeudamiento | Cuotas obligatorias del mes ÷ ingresos de cada mes |
+| Esfuerzo planificado | Pagos planeados ÷ ingresos de cada mes |
+| Dinero libre | Ingresos de cada mes − día a día − responsabilidades (las tuyas y las de tu familia) − pagos planeados |
+| Capacidad de ahorro | Dinero libre ÷ ingresos de cada mes |
+| Cobertura de gastos | Meses de obligaciones que paga el dinero líquido, después de lo que falta de este mes |
+
+- Pagos planeados = cuotas obligatorias + lo vencido + lo que se paga de más + lo ya pagado a tarjetas − lo que ya se había
+  pagado antes. Los abonos únicos van aparte.
+- Límites de fábrica: endeudamiento 20, 30 y 40 %; esfuerzo 50 %; dinero libre 10 %; cobertura 3 meses; tarjeta 80 %.
+- La cobertura no cuenta ingresos, inversiones ni cupos de tarjeta.
+
+**Errores, causa y arreglo:**
+
+| Error | Causa | Arreglo |
+|---|---|---|
+| Había dos fórmulas de «dinero libre» | Salud y el presupuesto la calculaban aparte | Una sola (`freeMoney`); el presupuesto dice «Queda para el día a día» |
+| Una deuda compartida contaba completa en la carga | Se sumaba sin tu parte | Usa el mismo compromiso del mes que Créditos |
+| No salía el mes actual | Empezaba en el siguiente | `current` |
+| Una prima subía el ingreso mensual | No se podía distinguir | `extraordinary`, con regla automática |
+| Un fijo pagado a mano contaba otra vez en el día a día | El promedio sumaba todo gasto suelto | `splitVariable` lo reconoce por categoría, fecha y valor |
+| Ese fijo pagado a mano también quedaba pendiente en la cobertura | Solo miraba si estaba marcado | Cuenta como pagado |
+| Una cuota adelantada se podía descontar en dos meses | El compromiso trae la cuota completa | Se resta lo pagado antes (`prepaid`) y sale en el mes en que se pagó (`paidApart`) |
+| Una deuda terminada este mes desaparecía del compromiso del mes | Solo se leían las activas | Sigue en lo ya pagado de este mes, también en Créditos |
+
+**API:**
+- `GET /fernance/forecast/health` cambia de forma: `current`, `months`, `coverage`, `flags`, `limits` y `position`.
+- `PUT /fernance/forecast/settings`: `effortAlertPct`, `minFreePct` y `minCoverageMonths`.
+- `extraordinary` en los movimientos y en los fijos (sin valor: la regla automática).
+- El respaldo pasa a la versión 11, y el CSV y el Excel dicen qué ingreso es extraordinario.
+
+**Base de datos:** solo agrega cinco columnas. El detalle, el diff y cómo volver atrás están en
+[`ferfinance-esquema-salud.md`](ferfinance-esquema-salud.md).
+
+**Archivos nuevos:**
+- **API:** `fernance-income.utils.ts`, `fernance-variable.utils.ts`, `fernance-salud.spec.ts` y `engine/engine-salud.spec.ts`.
+- **Web:** `income.ts` e `income.test.ts`.
+
+**Pruebas (28 dic 2026):** 1.044 en la API, con la carpeta privada, y 196 en la web, todas bien. `tsc` y `vite build`, sin
+errores.
+- **MySQL local, con datos de prueba:** 48 comprobaciones de punta a punta. Las líneas de los 13 meses suman, la cobertura da
+  lo mismo que a mano, y una cuota adelantada con un abono se descuenta una sola vez.
+- **Contra producción, solo leyendo:** el código nuevo corrió en un contenedor aparte, con las escrituras bloqueadas. Deudas,
+  compromiso y metas dieron igual, y lo que salió en el mes según Salud es lo mismo que dice Balance, al centavo.
+- **Navegador:** Salud en el teléfono (375 px) y en el computador (1280 px), en claro y en oscuro. Los fijos, Balance y
+  «Anotar», solo en el teléfono y en oscuro.
+
+**Cambios que se notan:**
+- «Lo que te queda» en Metas y en «¿Puedo permitirme esta compra?» ya no cuenta los ingresos extraordinarios.
+- El promedio del día a día baja si había pagos de deudas o de fijos anotados a mano.
+
+**Límites conocidos:**
+- Un ingreso suelto que no es extraordinario ni está en los fijos no se cuenta como de cada mes: la pantalla lo dice.
+- Reconocer un fijo pagado a mano pide la misma categoría y un valor parecido (hasta 50 % de diferencia).
 
 ## Informe final (sección 35)
 

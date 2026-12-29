@@ -487,6 +487,11 @@ export class FernanceXlsxService {
       `Totales en ${res.currency} (de todo lo filtrado): entradas ${fmtMoney(t.income, res.currency)}, salidas ${fmtMoney(t.expense + t.installments, res.currency)}, neto ${fmtMoney(t.net, res.currency)}.`,
       '«Efecto» es lo que el movimiento le hizo a tu plata (+ entró, − salió, 0 entre tus cuentas), en la moneda de los totales.',
     ];
+    const withExtra = res.items.some((m) => m.extraordinary);
+    if (withExtra)
+      notes.push(
+        '«Extraordinario» es un ingreso que no es de cada mes (prima, cesantías, una devolución…).',
+      );
     const withFx = res.items.some((m) => m.creditFx !== null);
     if (withFx)
       notes.push(
@@ -523,6 +528,7 @@ export class FernanceXlsxService {
               MONEY('Intereses y cargos'),
               TEXT('Comercio', 16),
               TEXT('Nota', 30),
+              ...(withExtra ? [TEXT('Extraordinario', 14)] : []),
               ...(withFx
                 ? [
                     MONEY('En el crédito'),
@@ -547,6 +553,7 @@ export class FernanceXlsxService {
               m.breakdown ? breakdownCost(m.breakdown) : null,
               m.merchant,
               m.note,
+              ...(withExtra ? [m.extraordinary ? 'Sí' : null] : []),
               ...(withFx
                 ? [
                     m.creditFx?.creditAmount ?? null,

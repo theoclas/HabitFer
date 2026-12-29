@@ -74,6 +74,7 @@ export function toMovementTx(row: FinanceTransaction): MovementTx {
     createdAt: row.createdAt.toISOString(),
     toAmount: row.toAmount === null ? null : decimalToNumber(row.toAmount),
     fxRate: row.fxRate === null ? null : decimalToNumber(row.fxRate),
+    extraordinary: row.extraordinary ?? null,
   };
 }
 
@@ -253,6 +254,8 @@ export class FernanceTransactionsService {
             (dto.source as FinanceTxSource | undefined) ??
             FinanceTxSource.MANUAL,
           rawText: clean(dto.rawText, 500) ?? null,
+          extraordinary:
+            type === FinanceTxType.INCOME ? (dto.extraordinary ?? null) : null,
         },
       });
       return row.id;
@@ -400,6 +403,8 @@ export class FernanceTransactionsService {
         merchant:
           type === FinanceTxType.TRANSFER ? null : clean(dto.merchant, 120),
         note: clean(dto.note, 300),
+        // undefined = no cambia; si deja de ser un ingreso, la marca se quita.
+        extraordinary: type === FinanceTxType.INCOME ? dto.extraordinary : null,
       },
     });
     return this.item(userId, row);

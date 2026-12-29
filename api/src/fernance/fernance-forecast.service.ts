@@ -31,29 +31,31 @@ import {
   applyScenario,
   buildProjection,
   cardUsage,
+  checkHealthLimits,
   checkLoadRanges,
   compareStrategies,
   daysBetween,
   daysInMonth,
   dec,
-  debtByMonth,
   debtCapacity,
   debtObligation,
   DEFAULT_WEIGHTS,
+  expenseCoverage,
   flowsByMonth,
   fmtMoney,
-  loadSeries,
+  healthFlags,
+  healthTexts,
   longDateEs,
-  loadText,
   LOAD_DISCLAIMER,
   loanForPayment,
   MAX_PROJECTION_DAYS,
+  monthHealth,
   monthlyFromEa,
   moneyStr,
   monthOf,
+  monthRange,
   occurrencesBetween,
   payMorePath,
-  percentOf,
   projectPlans,
   simulateDebts,
   sliderSteps,
@@ -65,6 +67,7 @@ import {
   type DateKey,
   type DebtSpec,
   type HealthFlow,
+  type MonthFlows,
   type PlansProjection,
   type ProjectionEvent,
   type ProjectionLine,
@@ -82,14 +85,21 @@ import {
   isCardAccount,
   viewCurrency,
 } from './fernance-planning.service';
-import { FernancePlansService, type DebtMeta } from './fernance-plans.service';
+import { isExtraMovement, isExtraRecurring } from './fernance-income.utils';
+import {
+  commitmentOf,
+  FernancePlansService,
+  type DebtMeta,
+} from './fernance-plans.service';
 import {
   FernanceRecurringService,
   pendingOccurrences,
   ruleOf,
   type ActiveRecurring,
 } from './fernance-recurring.service';
-import { decimalToNumber, roundMoney } from './fernance.utils';
+import { ownShare } from './fernance-credit-overview.utils';
+import { splitVariable } from './fernance-variable.utils';
+import { decimalToNumber, paidKeyOf, roundMoney } from './fernance.utils';
 
 /** Máximo de escenarios guardados por persona. */
 export const MAX_SCENARIOS = 30;
@@ -160,6 +170,9 @@ export function settingsOut(row: FinancePlanningSettings | null) {
     loadHigh: num(row?.loadHigh) ?? 40,
     cardAlertPct: num(row?.cardAlertPct) ?? 80,
     capacityLimitPct: num(row?.capacityLimitPct) ?? 35,
+    effortAlertPct: num(row?.effortAlertPct) ?? 50,
+    minFreePct: num(row?.minFreePct) ?? 10,
+    minCoverageMonths: num(row?.minCoverageMonths) ?? 3,
     variableMonthly: num(row?.variableMonthly),
     essentialMonthly: num(row?.essentialMonthly),
     familyMonthly: num(row?.familyMonthly),
@@ -233,6 +246,8 @@ export interface Ctx {
     } | null;
   }[];
   projection: PlansProjection;
+  /** Las cuotas de cada crédito activo (pagadas y pendientes), para el compromiso de un mes. */
+  contract: Parameters<typeof commitmentOf>[0]['contract'];
   fx: FxConverter;
   settings: PlanningSettings;
 }
@@ -242,6 +257,8 @@ export interface VariableEstimate {
   monthly: number;
   source: 'SETTING' | 'AVERAGE' | 'NONE';
   months: number;
+  /** Gastos que no entraron al promedio porque ya se cuentan en otra parte: pagos de fijos y de deudas a mano. */
+  skipped?: { fixed: number; debts: number };
 }
 
 /** Lo que se lee una vez para varios cálculos (el resumen de los meses, varias simulaciones, los avisos). */
@@ -293,7 +310,17 @@ function newDebtMeta(key: string, name: string): DebtMeta {
   };
 }
 
-const ONE_TIME_FREQ = new Set(['YEARLY', 'ONCE']);
+const VARIABLE_SELECT = {
+  id: true,
+  amount: true,
+  date: true,
+  accountId: true,
+  categoryId: true,
+  category: {
+    select: { systemKey: true, parent: { select: { systemKey: true } } },
+  },
+} satisfies Prisma.FinanceTransactionSelect;
+
 /** Cambios de un escenario que pasan una sola vez (los demás son mensuales). */
 const ONE_TIME_CHANGES: ReadonlySet<string> = new Set([
   'EXTRA_PAYMENT',
@@ -337,7 +364,14 @@ export class FernanceForecastService {
       moderate: dto.loadModerate ?? current.loadModerate,
       high: dto.loadHigh ?? current.loadHigh,
     };
-    runEngine(() => checkLoadRanges(ranges));
+    runEngine(() => {
+      checkLoadRanges(ranges);
+      checkHealthLimits({
+        effortPct: dto.effortAlertPct ?? current.effortAlertPct,
+        minFreePct: dto.minFreePct ?? current.minFreePct,
+        minCoverageMonths: dto.minCoverageMonths ?? current.minCoverageMonths,
+      });
+    });
     const data = {
       loadLow: ranges.low,
       loadModerate: ranges.moderate,
@@ -347,6 +381,13 @@ export class FernanceForecastService {
         : {}),
       ...(dto.capacityLimitPct !== undefined
         ? { capacityLimitPct: dto.capacityLimitPct }
+        : {}),
+      ...(dto.effortAlertPct !== undefined
+        ? { effortAlertPct: dto.effortAlertPct }
+        : {}),
+      ...(dto.minFreePct !== undefined ? { minFreePct: dto.minFreePct } : {}),
+      ...(dto.minCoverageMonths !== undefined
+        ? { minCoverageMonths: dto.minCoverageMonths }
         : {}),
       ...(dto.variableMonthly !== undefined
         ? { variableMonthly: dto.variableMonthly }
@@ -396,6 +437,7 @@ export class FernanceForecastService {
       notes: debts.notes,
       cards: debts.cards,
       projection,
+      contract: debts.contract ?? new Map(),
       fx: this.fx.converterFrom(rates),
       settings: settingsOut(settingsRow),
     };
@@ -413,6 +455,7 @@ export class FernanceForecastService {
       base.convert,
       ctx.settings,
       ctx.today,
+      base.recurrings,
     );
     return { ctx, base, variable, memo: new Map() };
   }
@@ -731,7 +774,7 @@ export class FernanceForecastService {
     if (r.type === FinanceTxType.INCOME)
       return fromIn
         ? {
-            line: ONE_TIME_FREQ.has(r.frequency) ? 'EXTRA_INCOME' : 'INCOME',
+            line: isExtraRecurring(r) ? 'EXTRA_INCOME' : 'INCOME',
             sign: 1,
           }
         : null;
@@ -887,7 +930,8 @@ export class FernanceForecastService {
 
   /**
    * Los gastos variables de un mes: los que escribiste en los ajustes o, si no, el promedio de los últimos 3 meses
-   * completos de gastos que no son fijos (en las cuentas de plata que se miran). Siempre es un estimado.
+   * completos de gastos que no son fijos (en las cuentas de plata que se miran). Siempre es un estimado. Un fijo
+   * pagado a mano, sin marcarlo, no entra: ya cuenta como fijo.
    */
   private async variableEstimate(
     userId: string,
@@ -899,6 +943,7 @@ export class FernanceForecastService {
     ) => number | null,
     settings: PlanningSettings,
     today: DateKey,
+    recurrings: ActiveRecurring[],
   ): Promise<VariableEstimate> {
     if (settings.variableMonthly !== null)
       return {
@@ -930,11 +975,12 @@ export class FernanceForecastService {
         date: { gte: parseDateKey(from), lte: parseDateKey(to) },
         recurringOccurrence: { is: null },
       },
-      select: { amount: true, date: true, accountId: true },
+      select: VARIABLE_SELECT,
     });
+    const split = runEngine(() => splitVariable(rows, recurrings));
     const currencyOf = new Map(accounts.map((a) => [a.id, a.currency]));
     let total = 0;
-    for (const r of rows) {
+    for (const r of split.daily) {
       const v = convert(
         decimalToNumber(r.amount),
         currencyOf.get(r.accountId) ?? 'COP',
@@ -946,6 +992,7 @@ export class FernanceForecastService {
       monthly: roundMoney(total / Math.max(1, months)),
       source: 'AVERAGE',
       months,
+      skipped: { fixed: split.fixed.length, debts: split.debts.length },
     };
   }
 
@@ -1000,6 +1047,7 @@ export class FernanceForecastService {
       base.convert,
       ctx.settings,
       today,
+      base.recurrings,
     );
     const result = runEngine(() =>
       buildProjection({
@@ -1045,7 +1093,10 @@ export class FernanceForecastService {
 
   // ---------------------------------------------------------------- salud financiera
 
-  /** Todo lo de cada mes (próximos 12) en pesos: fijos, deudas, carga y lo que te queda. */
+  /**
+   * Todo lo de cada mes en pesos (el de hoy y los 12 que siguen): ingresos, fijos, día a día, deudas, dinero libre y lo
+   * que te queda. Las deudas salen del mismo compromiso del mes que ves en Créditos, con tu parte de las compartidas.
+   */
   async snapshot(userId: string, pre?: PlanningData) {
     const ctx = pre?.ctx ?? (await this.context(userId));
     const { today, fx } = ctx;
@@ -1053,6 +1104,7 @@ export class FernanceForecastService {
       pre ? Promise.resolve(pre.base) : this.cashBase(userId, {}),
       this.accountsInCop(userId, ctx),
     ]);
+    const thisMonth = today.slice(0, 7);
     const months = Array.from({ length: 12 }, (_, k) =>
       monthOf(addMonthsKey(`${today.slice(0, 7)}-01`, k + 1)),
     );
@@ -1065,8 +1117,13 @@ export class FernanceForecastService {
       return v;
     };
 
-    // Los fijos de cada mes.
+    // Los fijos de cada mes. En el de hoy, lo ya marcado va con lo que se pagó de verdad.
+    const real = await this.monthReal(userId, base, toCop);
     const flows: HealthFlow[] = [];
+    const currentFlows: HealthFlow[] = [];
+    let pendingFixed = 0;
+    let overdueFixed = 0;
+    const range = runEngine(() => monthRange(thisMonth));
     for (const r of base.recurrings) {
       const l = this.recurringLine(r, base);
       if (!l) continue;
@@ -1086,20 +1143,49 @@ export class FernanceForecastService {
       // Lo que pagas a una tarjeta con un fijo ya está en las deudas (su proyección); lo que llega de otra cuenta no
       // es un ingreso tuyo.
       if (!kind) continue;
+      const rule = ruleOf(r);
       const skipped = r.occurrences
         .filter((o) => o.status === FinanceOccurrenceStatus.SKIPPED)
         .map((o) => toDateKey(o.dueDate));
-      flows.push({ kind, amount, rule: ruleOf(r), skip: skipped });
-    }
-    const byMonth = runEngine(() => flowsByMonth(flows, months));
+      flows.push({ kind, amount, rule, skip: skipped });
 
-    // Las deudas de cada mes, en pesos.
-    const rows: {
-      date: DateKey;
-      required: number;
-      payment: number;
-      family: boolean;
-    }[] = [];
+      const done = new Map(
+        r.occurrences.map((o) => [toDateKey(o.dueDate), o] as const),
+      );
+      const owed = kind === 'FIXED' || kind === 'FAMILY';
+      for (const o of runEngine(() =>
+        occurrencesBetween(rule, range.from, range.to),
+      )) {
+        const d = done.get(o.dueDate);
+        if (d?.status === FinanceOccurrenceStatus.SKIPPED) continue;
+        // Pagado de verdad: lo confirmado, o un gasto a mano que es ese fijo aunque no se haya marcado.
+        const byHand = real.byHand.get(`${r.id}|${o.dueDate}`);
+        const paid = d?.transactionId ? real.byId.get(d.transactionId) : byHand;
+        const value =
+          paid === null || paid === undefined
+            ? amount
+            : (toCop(paid.amount, paid.currency) ?? amount);
+        currentFlows.push({ kind, amount: value, dates: [o.date] });
+        if (!d && !byHand && owed) pendingFixed += amount;
+      }
+      // Lo que quedó sin pagar de antes también toca pagarlo.
+      if (owed)
+        overdueFixed +=
+          amount *
+          runEngine(() =>
+            pendingOccurrences(rule, new Set(done.keys()), today),
+          ).filter(
+            (o) =>
+              o.date < range.from && !real.byHand.has(`${r.id}|${o.dueDate}`),
+          ).length;
+    }
+    pendingFixed += overdueFixed;
+    const byMonth: Record<string, MonthFlows> = {
+      ...runEngine(() => flowsByMonth(currentFlows, [thisMonth])),
+      ...runEngine(() => flowsByMonth(flows, months)),
+    };
+
+    // Las deudas, en pesos.
     const debts: {
       key: string;
       name: string;
@@ -1138,27 +1224,52 @@ export class FernanceForecastService {
           !!spec?.noRateInfo ||
           m.currency !== 'COP',
       });
-      if (k === null) continue;
-      for (const r of d.rows)
-        rows.push({
-          date: r.date,
-          required: roundMoney(Number(r.required) * k),
-          payment: roundMoney(Number(r.payment) * k),
-          family: m.ownership === 'THIRD_PARTY',
-        });
     }
-    const debtMonths = runEngine(() => debtByMonth(rows, months));
+    /** Las deudas de un mes: las tuyas (con tu parte de las compartidas) y las que ayudas a pagar. */
+    const debtsOf = (month: string) => {
+      const c = commitmentOf(ctx, month, fx);
+      let family = 0;
+      let familyPending = 0;
+      // Lo de un mes que viene que ya pagaste por adelantado salió antes: no se descuenta otra vez.
+      const future = month > thisMonth;
+      for (const l of c.lines) {
+        if (Number(l.share) > 0) continue;
+        const rate = this.fxRate(ctx, l.currency);
+        if (rate === null) continue;
+        const k = Number(rate);
+        family += roundMoney(
+          (Number(l.payment) - (future ? Number(l.alreadyPaid) : 0)) * k,
+        );
+        familyPending += roundMoney(
+          (Number(l.pending) + Number(l.overdue)) * k,
+        );
+      }
+      const t = c.totals;
+      const prepaid = future ? Number(t.alreadyPaid) : real.debts.before;
+      return {
+        required: Number(t.minimum),
+        prepaid,
+        overdue: Number(t.overdue),
+        planned: roundMoney(Number(t.payment) - Number(t.oneTime) - prepaid),
+        additional: Number(t.additional),
+        shortfall: Number(t.shortfall),
+        oneTime: Number(t.oneTime),
+        pending: Number(t.pending) + Number(t.overdue),
+        family,
+        familyPending,
+      };
+    };
     const ranges = {
       low: ctx.settings.loadLow,
       moderate: ctx.settings.loadModerate,
       high: ctx.settings.loadHigh,
     };
-    const income = Object.fromEntries(
-      months.map((mo) => [mo, byMonth[mo].INCOME]),
-    );
-    const series = runEngine(() =>
-      loadSeries(months, income, debtMonths, ranges),
-    );
+    const limits = {
+      ...ranges,
+      effortPct: ctx.settings.effortAlertPct,
+      minFreePct: ctx.settings.minFreePct,
+      minCoverageMonths: ctx.settings.minCoverageMonths,
+    };
     const variable =
       pre?.variable ??
       (await this.variableEstimate(
@@ -1167,43 +1278,114 @@ export class FernanceForecastService {
         (amount, cur, on) => base.convert(amount, cur, on),
         ctx.settings,
         today,
+        base.recurrings,
       ));
     // Si la plata se ve en otra moneda (todas tus cuentas en dólares), el estimado se pasa a pesos.
     const variableCop =
       base.currency === 'COP'
         ? variable.monthly
         : (toCop(variable.monthly, base.currency) ?? 0);
-    const monthsOut = months.map((mo, i) => {
+    // El día a día de este mes: lo anotado hasta hoy y lo estimado para los días que faltan.
+    const [y, mm, dd] = today.split('-').map(Number);
+    const monthDays = daysInMonth(y, mm - 1);
+    const variableLeft = roundMoney(
+      (variableCop * (monthDays - dd)) / monthDays,
+    );
+    const inCop = (list: { amount: number; currency: string }[]) =>
+      roundMoney(
+        list.reduce((sum, x) => sum + (toCop(x.amount, x.currency) ?? 0), 0),
+      );
+    const variableReal = inCop(real.daily);
+    const extraReal = inCop(real.extra);
+    // Lo anotado como gasto en «Intereses y mora» o en una deuda: también salió este mes.
+    const debtExpenses = inCop(real.debtExpenses);
+    const cardPaid = inCop(real.cardPayments);
+
+    const debtByMonth = new Map(
+      [thisMonth, ...months].map((mo) => [mo, debtsOf(mo)] as const),
+    );
+    const monthOut = (mo: string) => {
       const f = byMonth[mo];
-      const dm = debtMonths[mo];
-      const p = series[i];
-      const inflow = Number(f.INCOME) + Number(f.EXTRA_INCOME);
-      const outflow =
-        Number(f.FIXED) +
-        variableCop +
-        Number(f.FAMILY) +
-        Number(dm.family) +
-        Number(f.SAVINGS) +
-        Number(dm.planned);
-      return {
-        month: mo,
-        income: f.INCOME,
-        extraIncome: f.EXTRA_INCOME,
-        fixed: f.FIXED,
-        variable: moneyStr(variableCop),
-        family: moneyStr(Number(f.FAMILY) + Number(dm.family)),
-        savings: f.SAVINGS,
-        required: dm.required,
-        planned: dm.planned,
-        additional: moneyStr(
-          Math.max(0, Number(dm.planned) - Number(dm.required)),
+      const d = debtByMonth.get(mo) as ReturnType<typeof debtsOf>;
+      const isNow = mo === thisMonth;
+      const h = runEngine(() =>
+        monthHealth(
+          {
+            month: mo,
+            income: f.INCOME,
+            extraIncome: Number(f.EXTRA_INCOME) + (isNow ? extraReal : 0),
+            fixed: f.FIXED,
+            variable: isNow ? variableReal + variableLeft : variableCop,
+            family: Number(f.FAMILY) + d.family,
+            savings: f.SAVINGS,
+            required: d.required,
+            // Lo que ya le pagaste este mes a una tarjeta salió de tu plata aunque la proyección ya no lo muestre.
+            planned: d.planned + (isNow ? cardPaid : 0),
+            oneTime: d.oneTime,
+            paidApart: isNow ? real.debts.apart + debtExpenses : 0,
+          },
+          limits,
         ),
-        liquidity: moneyStr(roundMoney(inflow - outflow)),
-        load: p.load,
-        budgeted: p.budgeted,
-        level: p.level,
+      );
+      return {
+        ...h,
+        current: isNow,
+        /** De los pagos planeados: lo vencido de antes, lo que pagas de más y lo que falta para la cuota. */
+        overdue: moneyStr(d.overdue),
+        /** De las cuotas del mes, lo que ya habías pagado antes: esa plata ya salió. */
+        prepaid: moneyStr(d.prepaid),
+        additional: moneyStr(d.additional),
+        shortfall: moneyStr(d.shortfall),
+        cardPaid: isNow ? moneyStr(cardPaid) : null,
+        /** De los gastos del día a día de este mes, lo que ya anotaste (el resto es estimado). */
+        variableReal: isNow ? moneyStr(variableReal) : null,
+        /** Ingresos sueltos de este mes que no son extraordinarios ni un fijo: no se cuentan como de cada mes. */
+        otherIncome: isNow ? moneyStr(inCop(real.other)) : null,
+        texts: healthTexts(h),
       };
-    });
+    };
+    const current = monthOut(thisMonth);
+    const monthsOut = months.map(monthOut);
+
+    // La cobertura: con lo líquido de hoy, cuántos meses de obligaciones (sin contar ingresos ni abonos de más).
+    const now = debtByMonth.get(thisMonth) as ReturnType<typeof debtsOf>;
+    const liquid = roundMoney(
+      accountBalances.accounts
+        .filter((a) => a.kind !== FinanceAccountKind.INVESTMENT)
+        .reduce((sum, a) => sum + (a.balanceCop ?? 0), 0),
+    );
+    const coverage = runEngine(() =>
+      expenseCoverage(
+        {
+          liquid,
+          pendingNow: roundMoney(
+            pendingFixed + variableLeft + now.pending + now.familyPending,
+          ),
+          months: monthsOut.map((m) => {
+            const d = debtByMonth.get(m.month) as ReturnType<typeof debtsOf>;
+            return {
+              month: m.month,
+              amount: roundMoney(
+                Number(m.fixed) +
+                  Number(m.variable) +
+                  Number(byMonth[m.month].FAMILY) +
+                  d.pending +
+                  d.familyPending,
+              ),
+            };
+          }),
+        },
+        limits.minCoverageMonths,
+      ),
+    );
+    if (debts.some((d) => d.ownership === 'SHARED'))
+      notes.push(
+        'De las deudas compartidas cuenta tu parte (la mitad, si no la escribiste), igual que en Créditos.',
+      );
+    if (cardPaid > 0)
+      notes.push(
+        'Lo que ya les pagaste este mes a tus tarjetas cuenta en los pagos planeados, no en las cuotas obligatorias.',
+      );
 
     // Lo que tienes y lo que debes (hoy).
     const ownDebts = debts.filter((d) => d.ownership !== 'THIRD_PARTY');
@@ -1262,9 +1444,15 @@ export class FernanceForecastService {
       today,
       ctx,
       base,
+      current,
       months: monthsOut,
-      series,
+      series: monthsOut,
+      coverage,
+      /** De lo que falta pagar, responsabilidades de meses pasados que siguen sin marcar. */
+      overdueFixed: moneyStr(overdueFixed),
+      flags: healthFlags(monthsOut[0], coverage),
       ranges,
+      limits,
       variable,
       debts,
       principal,
@@ -1317,37 +1505,213 @@ export class FernanceForecastService {
     return { accounts: out, total: roundMoney(total), converted };
   }
 
-  /** La salud financiera: indicadores del próximo mes, la carga de 12 meses, tarjetas, patrimonio y capacidad. */
+  /**
+   * Los pagos a créditos que no caen en el mes de su cuota: `apart`, lo que salió este mes y no es de las cuotas de este
+   * mes (abonos, cuotas adelantadas o vencidas); `before`, lo de las cuotas de este mes que ya habías pagado antes.
+   */
+  private async monthDebtPayments(
+    userId: string,
+    today: DateKey,
+    toCop: (amount: number, currency: string) => number | null,
+  ) {
+    const { from, to } = runEngine(() => monthRange(monthOf(today)));
+    const inMonth = { gte: parseDateKey(from), lte: parseDateKey(to) };
+    const credit = {
+      select: { currency: true, ownership: true, ownSharePct: true },
+    } as const;
+    const [payments, direct] = await Promise.all([
+      this.prisma.creditPayment.findMany({
+        where: {
+          userId,
+          status: 'ACTIVE',
+          OR: [
+            { date: { gte: parseDateKey(from), lte: parseDateKey(today) } },
+            {
+              date: { lt: parseDateKey(from) },
+              allocations: { some: { installment: { dueDate: inMonth } } },
+            },
+          ],
+        },
+        select: {
+          date: true,
+          amount: true,
+          fxRate: true,
+          credit,
+          allocations: {
+            select: {
+              amount: true,
+              installment: { select: { dueDate: true, status: true } },
+            },
+          },
+        },
+      }),
+      // Las marcadas con «Pagar».
+      this.prisma.creditInstallment.findMany({
+        where: {
+          credit: { userId },
+          status: 'PAID',
+          paidByPayments: false,
+          OR: [
+            { dueDate: inMonth },
+            { paidDate: inMonth },
+            { paidDate: null, paidAt: { not: null } },
+          ],
+        },
+        select: {
+          status: true,
+          dueDate: true,
+          paidDate: true,
+          paidAt: true,
+          amount: true,
+          paidAmount: true,
+          paidFxRate: true,
+          credit,
+        },
+      }),
+    ]);
+    let apart = 0;
+    let before = 0;
+    const add = (
+      amount: number,
+      c: (typeof payments)[number]['credit'],
+      rate: Prisma.Decimal | null,
+      where: 'apart' | 'before',
+    ) => {
+      const helping = c.ownership === 'THIRD_PARTY';
+      // Lo de las cuotas de una deuda que ayudas a pagar va con tu familia, no aquí.
+      if (amount <= 0 || (helping && where === 'before')) return;
+      const share = helping
+        ? 1
+        : ownShare({
+            ownership: c.ownership,
+            ownSharePct:
+              c.ownSharePct === null ? null : decimalToNumber(c.ownSharePct),
+          });
+      const cop =
+        c.currency !== 'COP' && rate
+          ? amount * decimalToNumber(rate)
+          : toCop(amount, c.currency);
+      if (cop === null) return;
+      if (where === 'apart') apart += roundMoney(cop * share);
+      else before += roundMoney(cop * share);
+    };
+    const ofMonth = (due: Date) =>
+      toDateKey(due) >= from && toDateKey(due) <= to;
+    for (const p of payments) {
+      const own = p.allocations
+        .filter(
+          (a) =>
+            a.installment &&
+            a.installment.status !== 'SKIPPED' &&
+            ofMonth(a.installment.dueDate),
+        )
+        .reduce((sum, a) => sum + decimalToNumber(a.amount), 0);
+      if (toDateKey(p.date) < from) add(own, p.credit, p.fxRate, 'before');
+      else
+        add(
+          roundMoney(decimalToNumber(p.amount) - own),
+          p.credit,
+          p.fxRate,
+          'apart',
+        );
+    }
+    for (const i of direct) {
+      const day = paidKeyOf(i);
+      if (!day) continue;
+      const due = ofMonth(i.dueDate);
+      const amount = decimalToNumber(i.paidAmount ?? i.amount);
+      if (due && day < from) add(amount, i.credit, i.paidFxRate, 'before');
+      if (!due && day >= from && day <= today)
+        add(amount, i.credit, i.paidFxRate, 'apart');
+    }
+    return { apart: roundMoney(apart), before: roundMoney(before) };
+  }
+
+  /** Lo que ya pasó este mes: gastos del día a día, ingresos sueltos, pagos a tarjetas y lo confirmado de los fijos. */
+  private async monthReal(
+    userId: string,
+    base: CashBase,
+    toCop: (amount: number, currency: string) => number | null,
+  ) {
+    const from = `${base.today.slice(0, 7)}-01`;
+    const confirmed = base.recurrings.flatMap((r) =>
+      r.occurrences
+        .filter(
+          (o) =>
+            o.transactionId && toDateKey(o.dueDate) >= addDaysKey(from, -7),
+        )
+        .map((o) => o.transactionId as string),
+    );
+    const ids = [...base.ids];
+    const [debts, loose, fixed] = await Promise.all([
+      this.monthDebtPayments(userId, base.today, toCop),
+      this.prisma.financeTransaction.findMany({
+        where: {
+          userId,
+          accountId: { in: ids },
+          date: { gte: parseDateKey(from), lte: parseDateKey(base.today) },
+          OR: [
+            {
+              type: { in: [FinanceTxType.EXPENSE, FinanceTxType.INCOME] },
+              recurringOccurrence: { is: null },
+            },
+            {
+              type: FinanceTxType.TRANSFER,
+              toAccount: { kind: FinanceAccountKind.CREDIT_CARD },
+            },
+          ],
+        },
+        select: { ...VARIABLE_SELECT, type: true, extraordinary: true },
+      }),
+      this.prisma.financeTransaction.findMany({
+        where: { userId, id: { in: confirmed } },
+        select: { id: true, amount: true, accountId: true },
+      }),
+    ]);
+    const value = (t: { amount: Prisma.Decimal; accountId: string }) => ({
+      amount: decimalToNumber(t.amount),
+      currency: base.byId.get(t.accountId)?.currency ?? 'COP',
+    });
+    const expenses = loose.filter((t) => t.type === FinanceTxType.EXPENSE);
+    const incomes = loose.filter((t) => t.type === FinanceTxType.INCOME);
+    const isExtra = (t: (typeof loose)[number]) =>
+      isExtraMovement(t, t.category);
+    const split = runEngine(() => splitVariable(expenses, base.recurrings));
+    return {
+      debts,
+      daily: split.daily.map(value),
+      debtExpenses: split.debts.map(value),
+      byHand: new Map(
+        split.matched.map(
+          (m) => [`${m.recurringId}|${m.dueDate}`, value(m.tx)] as const,
+        ),
+      ),
+      extra: incomes.filter(isExtra).map(value),
+      other: incomes.filter((t) => !isExtra(t)).map(value),
+      cardPayments: loose
+        .filter((t) => t.type === FinanceTxType.TRANSFER)
+        .map(value),
+      byId: new Map(fixed.map((t) => [t.id, value(t)])),
+    };
+  }
+
+  /** La salud financiera: los indicadores de cada mes (el de hoy y 12 más), la cobertura, tarjetas, patrimonio y capacidad. */
   async health(userId: string) {
     const s = await this.snapshot(userId);
-    const next = s.months[0];
-    const load =
-      next.load === null ? null : percentOf(next.required, next.income);
-    const savingsRate = percentOf(next.savings, next.income);
-    const capacity = this.capacityFrom(s, {});
     return {
       today: s.today,
-      month: next.month,
-      indicators: {
-        income: next.income,
-        extraIncome: next.extraIncome,
-        extraIncomeYear: moneyStr(
-          s.months.reduce((t, m) => t + Number(m.extraIncome), 0),
-        ),
-        fixed: next.fixed,
-        variable: next.variable,
-        variableSource: s.variable.source,
-        family: next.family,
-        savings: next.savings,
-        required: next.required,
-        additional: next.additional,
-        planned: next.planned,
-        liquidity: next.liquidity,
-        savingsRate: savingsRate ? savingsRate.toFixed(2) : null,
-        load: next.load,
-        budgeted: next.budgeted,
-        level: next.level,
-        loadText: loadText(next.required, next.income, load),
+      current: s.current,
+      months: s.months,
+      coverage: { ...s.coverage, overdueFixed: s.overdueFixed },
+      flags: s.flags,
+      limits: s.limits,
+      ranges: s.ranges,
+      disclaimer: LOAD_DISCLAIMER,
+      variable: s.variable,
+      extraIncomeYear: moneyStr(
+        s.months.reduce((t, m) => t + Number(m.extraIncome), 0),
+      ),
+      position: {
         principal: moneyStr(s.principal),
         interestLeft: moneyStr(s.interestLeft),
         totalDebt: moneyStr(s.principal + s.interestLeft),
@@ -1358,14 +1722,11 @@ export class FernanceForecastService {
         netWorth: moneyStr(s.netWorth),
         netWorthEstimated: s.netWorthEstimated,
       },
-      months: s.months,
-      ranges: s.ranges,
-      disclaimer: LOAD_DISCLAIMER,
       cards: s.usage,
       cardAlertPct: s.ctx.settings.cardAlertPct,
       debts: s.debts,
       accounts: s.accounts,
-      capacity,
+      capacity: this.capacityFrom(s, {}),
       settings: s.ctx.settings,
       notes: s.notes,
       missingRates: s.missingRates,

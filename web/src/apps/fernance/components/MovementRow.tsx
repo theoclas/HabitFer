@@ -73,6 +73,11 @@ export function MovementRow({ m, onOpen, selectable = false, selected = false, o
             <span className="ff-dot" style={{ background: m.accountColor ?? undefined }} />
             <span>{where}</span>
             {m.type === "ADJUSTMENT" && <span className="ff-chip">Cuadre</span>}
+            {m.extraordinary && (
+              <span className="ff-chip" title="No es un ingreso de cada mes: en Salud va aparte">
+                Extraordinario
+              </span>
+            )}
             {m.history && (
               <span className="ff-chip" title="Es de antes del saldo inicial de la cuenta: ya está dentro de ese saldo y no lo cambia">
                 Antes de tu saldo inicial

@@ -204,6 +204,8 @@ function planning() {
         }),
       ),
     },
+    creditPayment: { findMany: jest.fn(async () => []) },
+    creditInstallment: { findMany: jest.fn(async () => []) },
     financeTransaction: {
       findFirst: jest.fn(() => Promise.resolve(null)),
       findMany: jest.fn(() => Promise.resolve([])),

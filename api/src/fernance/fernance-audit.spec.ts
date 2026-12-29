@@ -775,6 +775,36 @@ describe('El compromiso del mes en la API y en «Tu camino»', () => {
     });
   });
 
+  it('una deuda que terminaste este mes sigue contando en lo ya pagado de este mes, y solo de este', async () => {
+    const done = () =>
+      creditRow({
+        id: 'c3',
+        name: 'Deuda terminada',
+        status: 'PAID_OFF',
+        mode: CreditMode.SIMPLE,
+        terms: [],
+        installments: [
+          ['2026-11-20', 90_000],
+          ['2026-12-20', 120_000],
+          ['2027-01-20', 130_000],
+        ].map(([due, amount], k) => ({
+          ...inst(k + 1, due as string, InstallmentStatus.PAID, null),
+          id: `t${k}`,
+          creditId: 'c3',
+          amount: money(amount as number),
+        })),
+      });
+    const service = plansServiceFx([loanRow(), done()]);
+    const dic = await service.commitment('u1', '2026-12');
+    expect(dic.lines.find((l) => l.key === 'credit:c3')).toMatchObject({
+      minimum: '120000.00',
+      alreadyPaid: '120000.00',
+      pending: '0.00',
+    });
+    const jan = await service.commitment('u1', '2027-01');
+    expect(jan.lines.map((l) => l.key)).toEqual(['credit:c1']);
+  });
+
   it('el mes que viene: la cuota completa y lo planeado; un mes mal escrito se rechaza', async () => {
     const service = plansServiceFx([loanRow()]);
     const jan = await service.commitment('u1', '2027-01');

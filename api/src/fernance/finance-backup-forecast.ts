@@ -56,6 +56,11 @@ const pct = (v: unknown): number | null =>
   typeof v === 'number' && Number.isFinite(v) && v >= 1 && v <= 100
     ? Math.round(v * 100) / 100
     : null;
+/** Un número entre 0 y un máximo, con los decimales de su columna. */
+const between = (v: unknown, max: number, decimals: number): number | null =>
+  typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max
+    ? Number(v.toFixed(decimals))
+    : null;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const timeOf = (v: unknown): string | null =>
   typeof v === 'string' && TIME.test(v) ? v : null;
@@ -88,6 +93,9 @@ export async function exportForecast(prisma: PrismaService, userId: string) {
           loadHigh: num(settings.loadHigh),
           cardAlertPct: num(settings.cardAlertPct),
           capacityLimitPct: num(settings.capacityLimitPct),
+          effortAlertPct: num(settings.effortAlertPct),
+          minFreePct: num(settings.minFreePct),
+          minCoverageMonths: num(settings.minCoverageMonths),
           variableMonthly: num(settings.variableMonthly),
           essentialMonthly: num(settings.essentialMonthly),
           familyMonthly: num(settings.familyMonthly),
@@ -215,6 +223,9 @@ async function importSettings(
       loadHigh: ranges.high,
       cardAlertPct: pct(value.cardAlertPct) ?? 80,
       capacityLimitPct: pct(value.capacityLimitPct) ?? 35,
+      effortAlertPct: pct(value.effortAlertPct) ?? 50,
+      minFreePct: between(value.minFreePct, 100, 2) ?? 10,
+      minCoverageMonths: between(value.minCoverageMonths, 12, 1) ?? 3,
       variableMonthly: moneyOrZero(value.variableMonthly),
       essentialMonthly: moneyOrZero(value.essentialMonthly),
       familyMonthly: moneyOrZero(value.familyMonthly),

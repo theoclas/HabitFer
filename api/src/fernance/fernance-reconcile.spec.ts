@@ -564,7 +564,7 @@ describe('Respaldo de las conciliaciones', () => {
     const file = fromJson(
       JSON.stringify(await service(w.client).exportJson('u1')),
     );
-    expect(file.version).toBe(10);
+    expect(file.version).toBe(11);
 
     const { client } = memoryPrisma();
     const report = await service(client).importJson('u1', file);

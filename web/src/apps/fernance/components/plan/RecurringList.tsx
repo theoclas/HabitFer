@@ -118,6 +118,7 @@ export function RecurringList({ items, archived, showArchived, onShowArchived, e
                         {r.name}
                         {r.estimated && <span className="ff-chip ff-chip--gold">estimado</span>}
                         {r.family && <span className="ff-chip">familia</span>}
+                        {r.extraordinary && <span className="ff-chip">extraordinario</span>}
                       </span>
                       <span className="ff-row__meta">
                         {recurrenceText(r)} · <span aria-hidden="true">{ACCOUNT_KIND_ICONS[r.accountKind]}</span> {r.accountName}
