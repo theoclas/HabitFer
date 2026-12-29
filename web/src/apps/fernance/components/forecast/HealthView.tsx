@@ -65,7 +65,13 @@ export function HealthView() {
   const load = useCallback(async () => {
     try {
       setError(null);
-      setData(await fetchHealth());
+      const fresh = await fetchHealth();
+      // Sin conexión puede llegar la copia guardada de una versión anterior, sin estos datos.
+      if (!fresh?.current || !fresh.coverage) {
+        setError("La copia guardada es de una versión anterior. Conéctate a internet y vuelve a intentar.");
+        return;
+      }
+      setData(fresh);
     } catch (err) {
       setError(apiErrorMessage(err, "No se pudo calcular tu salud financiera."));
     }
