@@ -41,8 +41,8 @@ de los créditos) está en producción desde el 21 dic 2026 (82c5f16). La fase 2
 producción desde el 28 dic 2026 (79d8239). La fase 3 (integridad del balance) está en producción
 desde el 28 dic 2026 (5877aac). La fase 4 (créditos en dólares) está en producción desde el
 28 dic 2026 (60dbd88). La fase 5 (salud financiera) está en
-producción desde el 28 dic 2026 (b3c8958). La fase 6 (tablero de créditos con gráficas), la última, está lista en la
-rama `ferfinance` y espera el «sí» de la persona para desplegarla. El detalle está en [Auditoría de créditos](#auditoría-de-créditos-desde-el-20-dic-2026).
+producción desde el 28 dic 2026 (b3c8958). La fase 6 (tablero de créditos con gráficas), la última, está en
+producción desde el 29 dic 2026 (cddd805). El detalle está en [Auditoría de créditos](#auditoría-de-créditos-desde-el-20-dic-2026).
 
 ## Auditoría de créditos (desde el 20 dic 2026)
 
@@ -546,7 +546,7 @@ límite de peticiones). `GET /fernance/credits/overview` trae además `distribut
 - Las pruebas privadas con los créditos reales, fuera de git, siguen iguales.
 - Base local con datos inventados: 41 comprobaciones entre pantallas, todas bien.
 - Navegador, con datos inventados: a 375 y a 1280 px, en claro y en oscuro.
-- Falta comparar con producción, solo leyendo; se hace al desplegar.
+- Contra producción, solo leyendo: ver [el despliegue](#despliegue-de-la-fase-6-de-la-auditoría-de-créditos-29-dic-2026).
 
 ## Informe final (sección 35)
 
@@ -2320,6 +2320,21 @@ Con el «sí» de la persona. Producción pasó de 60dbd88 a b3c8958; `main` no 
   mensaje en vez de tumbar la pantalla.
 - **Respaldo:** `~/backups/habitfer-antes-ff-auditoria-f5-20261229-020534.sql`.
 - **Para volver atrás:** imágenes `habitfer-api:60dbd88` y `habitfer-web:60dbd88`, con `PRISMA_DB_PUSH=false`.
+- No se revisó con la sesión de la persona.
+
+## Despliegue de la fase 6 de la auditoría de créditos (29 dic 2026)
+
+Con el «sí» de la persona. Producción pasó de b3c8958 a cddd805; `main` no traía nada más.
+
+- **Diff en seco:** vacío; esta fase no cambia la base de datos.
+- **Datos:** conteos y huellas de las 26 tablas iguales antes y después.
+- **Cifras, solo leyendo:** 27.713 valores iguales y ninguno distinto. Solo aparece el campo nuevo `distribution`.
+- **El tablero, con los datos reales y antes de encender:** los tres escenarios cuadran en cada mes, la dona suma el capital
+  pendiente y 100 %, y «Tu plan» da los mismos intereses y la misma fecha que antes. Guion: `~/ff-aud6-tablero.js`.
+- **La API** arrancó sin reinicios ni errores; sus dos rutas nuevas responden 401 sin sesión. La web publicada trae los textos
+  nuevos.
+- **Respaldo:** `~/backups/habitfer-antes-ff-auditoria-f6-20261229-154930.sql` (890.915 bytes, completo).
+- **Para volver atrás:** imágenes `habitfer-api:b3c8958` y `habitfer-web:b3c8958`.
 - No se revisó con la sesión de la persona.
 
 ## Cómo desplegar (cada fase, con el «sí» de la persona)
