@@ -1,5 +1,5 @@
 import { Checkbox } from "antd";
-import { formatMoney, formatMoneyIn, formatMoneyInSigned } from "../money";
+import { formatMoneyIn, formatMoneyInSigned } from "../money";
 import type { MovementItem } from "../types";
 import { Money } from "./Money";
 
@@ -28,7 +28,7 @@ export function MovementRow({ m, onOpen, selectable = false, selected = false, o
   const where =
     m.type === "TRANSFER" ? `${m.accountName} → ${m.toAccountName ?? "Cuenta"}` : m.accountName;
   const category = m.categoryName && m.categoryName !== m.title ? m.categoryName : null;
-  // Lo pagado a un crédito, por partes (si se sabe): cuánto bajó la deuda y cuánto fue costo.
+  // Lo pagado a un crédito, por partes (si se sabe) y en la moneda de la cuenta: cuánto bajó la deuda y cuánto fue costo.
   const b = m.breakdown;
   const principal = b ? b.principal : 0;
   const cost = b ? Math.round((b.interest + b.charges + b.other) * 100) / 100 : 0;
@@ -40,6 +40,11 @@ export function MovementRow({ m, onOpen, selectable = false, selected = false, o
       ? `salieron ${formatMoneyIn(m.amount, currency)}`
       : `llegaron ${formatMoneyIn(m.toAmount, m.toCurrency)}`
     : null;
+  // Un pago a una deuda en otra moneda: cuánto pagó de ella, a qué tasa y lo que se debe solo al cambio.
+  const x = m.creditFx ?? null;
+  const paidChip = x
+    ? `${x.creditCurrency !== currency ? formatMoneyIn(x.creditAmount, x.creditCurrency) : ""}${x.rate !== null ? `${x.creditCurrency !== currency ? " a " : "a "}${formatMoneyIn(x.rate)}${x.real ? "" : " (referencia)"}` : ""}`
+    : "";
   const otherCurrency = !fx && currency !== scopeCurrency ? formatMoneyIn(m.amount, currency) : null;
   const amountLabel =
     m.effect === 0
@@ -74,19 +79,21 @@ export function MovementRow({ m, onOpen, selectable = false, selected = false, o
               </span>
             )}
             {fxChip && <span className="ff-chip ff-chip--gold">{fxChip}</span>}
+            {paidChip && <span className="ff-chip ff-chip--gold">{paidChip}</span>}
             {otherCurrency && <span className="ff-chip">{otherCurrency}</span>}
             {b && (principal > 0 || cost > 0) && (
               <span className="ff-mrow__parts">
                 {principal > 0 && (
                   <span>
-                    <i className="ff-swatch ff-swatch--capital" aria-hidden="true" /> capital {formatMoney(principal)}
+                    <i className="ff-swatch ff-swatch--capital" aria-hidden="true" /> capital {formatMoneyIn(principal, currency)}
                   </span>
                 )}
                 {cost > 0 && (
                   <span>
-                    <i className="ff-swatch ff-swatch--interest" aria-hidden="true" /> intereses y cargos {formatMoney(cost)}
+                    <i className="ff-swatch ff-swatch--interest" aria-hidden="true" /> intereses y cargos {formatMoneyIn(cost, currency)}
                   </span>
                 )}
+                {x?.diff ? <span title="Los pesos que se deben solo a que la tasa cambió desde que anotaste la deuda">diferencia en cambio {formatMoneyInSigned(x.diff)}</span> : null}
               </span>
             )}
             {m.source === "TEXT" && (

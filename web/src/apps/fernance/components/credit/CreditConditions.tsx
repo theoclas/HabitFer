@@ -16,8 +16,9 @@ import {
   RATE_TYPE_LABELS,
   SYSTEM_LABELS,
 } from "../../credit-form";
-import { formatCop, formatMoney, formatRateInput, fullDate } from "../../money";
-import { TERMS_REASON_LABELS, type Credit, type CreditCharge, type CreditTerms } from "../../types";
+import { useMoneyFormat, useWholeFormat } from "../../context/CurrencyContext";
+import { formatMoneyIn, formatRateInput, fullDate, unitWord } from "../../money";
+import { CURRENCY_LABELS, TERMS_REASON_LABELS, type Currency, type Credit, type CreditCharge, type CreditTerms } from "../../types";
 import { FfHelp } from "../FfHelp";
 import { BankReconcileHistory } from "./BankReconcileHistory";
 
@@ -30,7 +31,7 @@ function Item({ label, children }: { label: ReactNode; children: ReactNode }) {
   );
 }
 
-function chargeValue(c: CreditCharge): string {
+function chargeValue(c: CreditCharge, formatMoney: (v: string | number) => string): string {
   if (c.calc === "FIXED") return formatMoney(c.value);
   const pct = `${String(Number(c.value)).replace(".", ",")} %`;
   return c.calc === "PCT_BALANCE" ? `${pct} del saldo` : `${pct} del capital prestado`;
@@ -50,6 +51,8 @@ type Props = {
   /** Abre «Completar información financiera» (crédito de antes) o «Cambiar condiciones» (crédito con tasa). */
   onFinancial: (() => void) | null;
   onEdit: () => void;
+  /** Abre «Pasar a otra moneda» (null si no aplica). */
+  onCurrency: (() => void) | null;
   /** Abre «Conciliar con el banco» (null si no aplica). */
   onReconcile: (() => void) | null;
   /** Se deshizo una corrección con el banco. */
@@ -57,7 +60,9 @@ type Props = {
 };
 
 /** Las condiciones del crédito (tasa, sistema, seguros) y sus datos generales, con lo que se puede hacer con ellos. */
-export function CreditConditions({ credit: c, onFinancial, onEdit, onReconcile, onChanged }: Props) {
+export function CreditConditions({ credit: c, onFinancial, onEdit, onCurrency, onReconcile, onChanged }: Props) {
+  const formatMoney = useMoneyFormat();
+  const formatCop = useWholeFormat();
   const t = c.terms;
   return (
     <div className="ff-conditions">
@@ -129,7 +134,7 @@ export function CreditConditions({ credit: c, onFinancial, onEdit, onReconcile, 
                 <ul className="ff-charges-list">
                   {c.charges.map((ch) => (
                     <li key={ch.id}>
-                      <strong>{ch.name}</strong> · {chargeValue(ch)} · {CHARGE_FREQUENCY_LABELS[ch.frequency].toLowerCase()} ·{" "}
+                      <strong>{ch.name}</strong> · {chargeValue(ch, formatMoney)} · {CHARGE_FREQUENCY_LABELS[ch.frequency].toLowerCase()} ·{" "}
                       {ch.included ? "dentro de la cuota" : "aparte de la cuota"}
                       {ch.startDate || ch.endDate ? ` · ${ch.startDate ? `desde ${fullDate(ch.startDate)}` : ""}${ch.endDate ? ` hasta ${fullDate(ch.endDate)}` : ""}` : ""}
                       <span className="ff-sr"> ({CHARGE_CALC_LABELS[ch.calc]})</span>
@@ -160,6 +165,22 @@ export function CreditConditions({ credit: c, onFinancial, onEdit, onReconcile, 
         </div>
         <dl className="ff-deflist">
           <Item label="Tipo">{c.kind ? `${CREDIT_KIND_ICONS[c.kind]} ${CREDIT_KIND_LABELS[c.kind]}` : "Sin escoger"}</Item>
+          <Item label="Moneda">
+            {CURRENCY_LABELS[c.currency as Currency] ?? c.currency}
+            {onCurrency && (
+              <>
+                {" · "}
+                <button type="button" className="ff-linkbtn" onClick={onCurrency}>
+                  Pasar a otra moneda
+                </button>
+              </>
+            )}
+          </Item>
+          {c.currency !== "COP" && (
+            <Item label="Tasa con que anotaste la deuda">
+              {c.fxBaseRate ? `${formatMoneyIn(c.fxBaseRate)} por ${unitWord(c.currency)}${c.fxBaseDate ? `, del ${fullDate(c.fxBaseDate)}` : ""}` : "Sin dato"}
+            </Item>
+          )}
           <Item label="¿Quién te prestó?">
             {c.lenderType ? LENDER_TYPE_LABELS[c.lenderType] : "Sin dato"}
             {c.institution ? ` · ${c.institution}` : ""}

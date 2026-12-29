@@ -2,7 +2,8 @@ import { SearchOutlined } from "@ant-design/icons";
 import { Button, Input, Segmented, Select, Table, type TableColumnsType } from "antd";
 import { useMemo, useState } from "react";
 import { useIsMobile } from "../../../../hooks/useIsMobile";
-import { formatMoney, fullDate, toAmount } from "../../money";
+import { useMoneyFormat } from "../../context/CurrencyContext";
+import { fullDate, toAmount } from "../../money";
 import type { CreditInstallment, CreditScheduleResponse, ScheduleRow } from "../../types";
 import { FfHelp } from "../FfHelp";
 import { PartHead } from "./SolvePreview";
@@ -95,6 +96,7 @@ type Props = { data: CreditScheduleResponse; today: string };
 
 /** La tabla de amortización: el contrato (o tu plan de pago), con filtros, acumulados y el estado de cada cuota. */
 export function AmortizationTable({ data, today }: Props) {
+  const formatMoney = useMoneyFormat();
   const isMobile = useIsMobile();
   const planAvailable = data.plan?.available === true;
   const [view, setView] = useState<"contract" | "plan">("contract");

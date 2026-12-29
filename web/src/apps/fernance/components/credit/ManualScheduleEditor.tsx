@@ -3,7 +3,8 @@ import { Button, DatePicker, Input, InputNumber } from "antd";
 import dayjs from "dayjs";
 import { useState } from "react";
 import { parseScheduleText, type ManualRowForm } from "../../credit-form";
-import { addMonthsKey, formatMoney } from "../../money";
+import { useMoneyFormat } from "../../context/CurrencyContext";
+import { addMonthsKey } from "../../money";
 import { MoneyInput } from "../MoneyInput";
 
 type Props = {
@@ -19,6 +20,7 @@ const newKey = () => `row-${Date.now()}-${seq++}`;
 
 /** Escribir o pegar el cronograma del banco: una cuota por línea, con su fecha y su valor. */
 export function ManualScheduleEditor({ value, onChange, variant, maxRows = 600 }: Props) {
+  const formatMoney = useMoneyFormat();
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasted, setPasted] = useState("");
   const [pasteNote, setPasteNote] = useState<string | null>(null);

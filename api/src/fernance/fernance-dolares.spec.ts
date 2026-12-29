@@ -13,7 +13,9 @@ import { FernanceCreditsService } from './fernance-credits.service';
 import { FernanceFxService } from './fernance-fx.service';
 import { FernanceLedgerService } from './fernance-ledger.service';
 import { FernanceLookalikesService } from './fernance-lookalikes.service';
+import { FernancePlanningService } from './fernance-planning.service';
 import { FernancePlansService } from './fernance-plans.service';
+import { FernanceRecurringService } from './fernance-recurring.service';
 import { FernanceRequestKeysService } from './fernance-request-keys.service';
 import { FernanceSummaryService } from './fernance-summary.service';
 import { FernanceTransactionsService } from './fernance-transactions.service';
@@ -75,6 +77,13 @@ function world() {
     overview: async () =>
       finance.overview('u1', (await plans.pathInputs('u1')) ?? undefined),
     payments: new FernanceCreditPaymentsService(db, credits, accounts),
+    planning: new FernancePlanningService(
+      db,
+      ledger,
+      fx,
+      new FernanceRecurringService(db, accounts, transactions),
+      plans,
+    ),
     summary: new FernanceSummaryService(db, ledger, fx),
     balance: new FernanceBalanceService(db, ledger, fx),
     backup: new FinanceExportService(db, {
@@ -454,6 +463,16 @@ describe('Las pantallas dicen lo mismo', () => {
       Number(c.lines[0].minimum) * 4200,
       1,
     );
+  });
+
+  it('el calendario de Planear empieza y va igual que el Balance, aunque la tasa cambie en el mes', async () => {
+    const w = await setup();
+    await w.pay({ accountAmount: 480_000 });
+    const b = await w.balance.view('u1', DEC);
+    const c = await w.planning.calendar('u1', DEC);
+    expect(Number(c.opening)).toBe(b.totals.opening);
+    const today = c.days.find((d) => d.date === '2026-12-20');
+    expect(Number(today?.closing)).toBe(b.totals.today);
   });
 
   it('un gasto igual a lo que salió por el pago avisa que ya está anotado', async () => {

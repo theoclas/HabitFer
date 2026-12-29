@@ -427,13 +427,10 @@ export class FernancePlanningService {
     );
     const { convert, missing } = converter(rates, currency, 'REFERENCE');
     const notes: string[] = [];
+    // Los saldos se valoran con la tasa más reciente, como en el Balance y el Resumen; los movimientos, con la suya.
     let opening = 0;
     for (const a of cash) {
-      const v = convert(
-        openingBalances.get(a.id) ?? 0,
-        a.currency,
-        addDaysKey(from, -1),
-      );
+      const v = convert(openingBalances.get(a.id) ?? 0, a.currency);
       if (v !== null) opening += v;
     }
     const events: CashEvent[] = [];

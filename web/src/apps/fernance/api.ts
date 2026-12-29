@@ -90,6 +90,8 @@ import type {
   AlertsResponse,
   AlertTestResult,
   CreditCharts,
+  CreditFx,
+  ExchangeInput,
   PurchaseInputs,
   PurchasePreview,
   SavedPurchase,
@@ -267,7 +269,7 @@ export async function updateCredit(id: string, payload: CreditUpdate) {
 }
 
 /** Cuántas cuotas salen de un total y una cuota (sin tasa), y cuándo termina. No guarda. */
-export async function previewSimpleCredit(payload: { totalAmount: number; installmentAmount: number; firstDueDate: string }, signal?: AbortSignal) {
+export async function previewSimpleCredit(payload: { totalAmount: number; installmentAmount: number; firstDueDate: string; currency?: string }, signal?: AbortSignal) {
   const { data } = await api.post<PlanDraft>("/fernance/credits/simple/preview", payload, { signal });
   return data;
 }
@@ -280,6 +282,18 @@ export async function previewReplan(payload: ReplanPayload, signal?: AbortSignal
 
 export async function replanCredit(id: string, payload: ReplanPayload) {
   const { data } = await api.put<Credit>("/fernance/credits/" + id + "/plan", payload);
+  return data;
+}
+
+/** El crédito visto en pesos: la tasa con que se anotó, la de hoy, la diferencia en cambio y las tasas de cada pago. */
+export async function fetchCreditFx(id: string) {
+  const { data } = await api.get<CreditFx>("/fernance/credits/" + id + "/fx");
+  return data;
+}
+
+/** Deshace el paso a otra moneda: devuelve el crédito de antes, otra vez activo. */
+export async function undoCreditCurrency(id: string) {
+  const { data } = await api.post<Credit>("/fernance/credits/" + id + "/undo-currency");
   return data;
 }
 
@@ -389,7 +403,7 @@ export async function fetchCreditPayments(id: string) {
 }
 
 /** Corrige la cuenta, el día (si no tiene abono) o la nota de un pago. */
-export async function updateCreditPayment(paymentId: string, payload: { accountId?: string; date?: string; note?: string }) {
+export async function updateCreditPayment(paymentId: string, payload: ExchangeInput & { accountId?: string; date?: string; note?: string }) {
   const { data } = await api.patch<{ payment: CreditPayment; credit: Credit }>("/fernance/credit-payments/" + paymentId, payload);
   return data;
 }

@@ -170,7 +170,7 @@ export function BalanceChart({ data }: { data: CreditCharts }) {
           tickLine={false}
           minTickGap={28}
         />
-        <YAxis tickFormatter={(v: number) => formatMoneyShort(v)} tick={AXIS_TICK} axisLine={false} tickLine={false} width={78} />
+        <YAxis tickFormatter={(v: number) => formatMoneyShort(v, data.currency)} tick={AXIS_TICK} axisLine={false} tickLine={false} width={78} />
         {inRange && <ReferenceLine x={todayMs} stroke="var(--ff-muted)" strokeDasharray="2 3" label={{ value: "Hoy", position: "insideTopRight", fill: "var(--ff-muted)", fontSize: 11 }} />}
         <Tooltip
           cursor={{ stroke: "var(--ff-muted)", strokeWidth: 1 }}
@@ -267,7 +267,7 @@ export function YearsChart({ data }: { data: CreditCharts }) {
       <BarChart data={points} margin={{ top: 8, right: 12, left: 0, bottom: 0 }} barCategoryGap="18%" maxBarSize={56}>
         <CartesianGrid vertical={false} stroke="var(--ff-line)" strokeDasharray="0" />
         <XAxis dataKey="year" tick={AXIS_TICK} axisLine={{ stroke: "var(--ff-line)" }} tickLine={false} />
-        <YAxis tickFormatter={(v: number) => formatMoneyShort(v)} tick={AXIS_TICK} axisLine={false} tickLine={false} width={78} />
+        <YAxis tickFormatter={(v: number) => formatMoneyShort(v, data.currency)} tick={AXIS_TICK} axisLine={false} tickLine={false} width={78} />
         <Tooltip
           cursor={{ fill: "var(--ff-sunk)" }}
           content={({ active, payload }) => {
@@ -326,7 +326,7 @@ export function InstallmentsChart({ data }: { data: CreditCharts }) {
     <>
       <CartesianGrid vertical={false} stroke="var(--ff-line)" strokeDasharray="0" />
       <XAxis dataKey="seq" tick={AXIS_TICK} axisLine={{ stroke: "var(--ff-line)" }} tickLine={false} minTickGap={16} />
-      <YAxis tickFormatter={(v: number) => formatMoneyShort(v)} tick={AXIS_TICK} axisLine={false} tickLine={false} width={78} />
+      <YAxis tickFormatter={(v: number) => formatMoneyShort(v, data.currency)} tick={AXIS_TICK} axisLine={false} tickLine={false} width={78} />
       {next && next.seq !== first.seq && (
         <ReferenceLine x={next.seq} stroke="var(--ff-muted)" strokeDasharray="2 3" label={{ value: "Hoy", position: "insideTopRight", fill: "var(--ff-muted)", fontSize: 11 }} />
       )}
@@ -461,7 +461,7 @@ export function PaidVsExpectedChart({ data }: { data: CreditCharts }) {
       <LineChart data={points} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
         <CartesianGrid vertical={false} stroke="var(--ff-line)" strokeDasharray="0" />
         <XAxis dataKey="month" tickFormatter={(v: string) => monthYear(v)} tick={AXIS_TICK} axisLine={{ stroke: "var(--ff-line)" }} tickLine={false} minTickGap={24} />
-        <YAxis tickFormatter={(v: number) => formatMoneyShort(v)} tick={AXIS_TICK} axisLine={false} tickLine={false} width={78} />
+        <YAxis tickFormatter={(v: number) => formatMoneyShort(v, data.currency)} tick={AXIS_TICK} axisLine={false} tickLine={false} width={78} />
         <Tooltip
           cursor={{ stroke: "var(--ff-muted)", strokeWidth: 1 }}
           content={({ active, payload }) => {
@@ -558,7 +558,7 @@ function TwoLines({
           tickLine={false}
           minTickGap={28}
         />
-        <YAxis tickFormatter={(v: number) => formatMoneyShort(v)} tick={AXIS_TICK} axisLine={false} tickLine={false} width={78} />
+        <YAxis tickFormatter={(v: number) => formatMoneyShort(v, currency)} tick={AXIS_TICK} axisLine={false} tickLine={false} width={78} />
         {inRange && <ReferenceLine x={todayMs} stroke="var(--ff-muted)" strokeDasharray="2 3" label={{ value: "Hoy", position: "insideTopRight", fill: "var(--ff-muted)", fontSize: 11 }} />}
         <Tooltip
           cursor={{ stroke: "var(--ff-muted)", strokeWidth: 1 }}

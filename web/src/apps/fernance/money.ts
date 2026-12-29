@@ -123,16 +123,30 @@ export function currencyHasCents(currency: string | null | undefined): boolean {
   return Boolean(currency && currency !== "COP");
 }
 
-/** Para el eje de una gráfica: «$ 6,4 M», «$ 850 mil», «$ 0». */
-export function formatMoneyShort(amount: number): string {
+/** Para el eje de una gráfica: «$ 6,4 M», «$ 850 mil», «$ 0». En otra moneda, «1,2 mil USD» (los valores son más chicos). */
+export function formatMoneyShort(amount: number, currency: string | null | undefined = "COP"): string {
   const a = Math.abs(amount);
   const sign = amount < 0 ? "−" : "";
+  if (currency && currency !== "COP") {
+    const short = (n: number) => n.toFixed(1).replace(/\.0$/, "").replace(".", ",");
+    if (a >= 1_000_000) return `${sign}${short(a / 1_000_000)} M ${currency}`;
+    if (a >= 1_000) return `${sign}${short(a / 1_000)} mil ${currency}`;
+    return `${sign}${Math.round(a)} ${currency}`;
+  }
   if (a >= 1_000_000) {
     const m = a / 1_000_000;
     return `${sign}$ ${(m >= 100 ? Math.round(m).toString() : m.toFixed(1).replace(/\.0$/, "")).replace(".", ",")} M`;
   }
   if (a >= 1_000) return `${sign}$ ${Math.round(a / 1_000)} mil`;
   return `${sign}$ ${Math.round(a)}`;
+}
+
+/** Las monedas en palabras: «en dólares». */
+export const CURRENCY_WORDS: Record<string, string> = { COP: "pesos", USD: "dólares", EUR: "euros" };
+
+/** Una unidad de la moneda: «pesos por dólar». */
+export function unitWord(currency: string): string {
+  return currency === "USD" ? "dólar" : currency === "EUR" ? "euro" : currency;
 }
 
 /** Una tasa (fracción) como porcentaje: 0.2925 → «29,25%». */

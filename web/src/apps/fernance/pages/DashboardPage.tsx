@@ -21,7 +21,7 @@ import { ACCOUNT_KIND_ICONS, ACCOUNT_TYPE_LABELS, type DueItem, type FinanceSumm
 const BASE = "/app/fernance";
 
 function payTargetOf(item: DueItem): PayTarget {
-  return { id: item.id, creditName: item.creditName, dueDate: item.dueDate, amount: item.amount, accountId: item.accountId };
+  return { id: item.id, creditName: item.creditName, dueDate: item.dueDate, amount: item.amount, accountId: item.accountId, currency: item.currency };
 }
 
 export function DashboardPage() {
@@ -136,6 +136,12 @@ export function DashboardPage() {
                   </>
                 )}
                 .
+                {(totals.creditFxDiff ?? 0) !== 0 && (
+                  <>
+                    {" "}
+                    De lo pagado, {formatMoneyIn(Math.abs(totals.creditFxDiff ?? 0))} {(totals.creditFxDiff ?? 0) > 0 ? "son de más" : "son de menos"} por la diferencia en cambio.
+                  </>
+                )}
                 {totals.transfersOut > 0 && <> Pasaste {fm(totals.transfersOut)} a otro libro.</>}
                 {totals.committed > 0 && (
                   <>
@@ -245,7 +251,7 @@ export function DashboardPage() {
                         <span className="ff-row__title">{item.creditName}</span>
                         <span className="ff-row__meta">
                           <span className="ff-chip ff-chip--late">{dueLabel(item.dueDate, summary.today)}</span>
-                          <Money value={item.amount} />
+                          <Money value={item.amount} currency={item.currency} />
                         </span>
                       </span>
                       <Button size="small" type="primary" onClick={() => pay(item)}>
@@ -276,7 +282,7 @@ export function DashboardPage() {
                       <span className="ff-row__main">
                         <span className="ff-row__title">{item.creditName}</span>
                         <span className="ff-row__meta">
-                          {dueLabel(item.dueDate, summary.today)} · <Money value={item.amount} />
+                          {dueLabel(item.dueDate, summary.today)} · <Money value={item.amount} currency={item.currency} />
                         </span>
                       </span>
                       <Button size="small" onClick={() => pay(item)}>
@@ -299,7 +305,7 @@ export function DashboardPage() {
                   {summary.projection.slice(0, 6).map((p) => {
                     const [y, m] = p.month.split("-").map(Number);
                     return (
-                      <div key={p.month} className="ff-proj__row" title={p.installments.map((i) => `${i.creditName}: ${fm(i.amount)}`).join("\n")}>
+                      <div key={p.month} className="ff-proj__row" title={p.installments.map((i) => `${i.creditName}: ${formatMoneyIn(i.amount, i.currency ?? summary.currency)}`).join("\n")}>
                         <span className="ff-proj__month">{new Date(y, m - 1, 1).toLocaleDateString("es-CO", { month: "short", year: "2-digit" })}</span>
                         <span className="ff-proj__bar" aria-hidden="true">
                           <i style={{ width: `${Math.max(4, (p.total / maxProjection) * 100)}%` }} />

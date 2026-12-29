@@ -7,10 +7,12 @@ import { apiErrorMessage } from "../../../habitfer/format";
 import { fetchCreditPayments, reverseCreditPayment, updateCreditPayment } from "../../api";
 import { useFinanceContext } from "../../context/FinanceContext";
 import { paymentParts, paymentTitle } from "../../credit-payments";
-import { formatMoney, fullDate } from "../../money";
+import { useCurrency, useMoneyFormat } from "../../context/CurrencyContext";
+import { formatMoneyIn, fullDate, unitWord } from "../../money";
 import { ALLOCATION_PART_LABELS, type Credit, type CreditPaymentHistory } from "../../types";
 import { FfHelp } from "../FfHelp";
 import { Money } from "../Money";
+import { EMPTY_EXCHANGE, ExchangeFields, exchangePayload, exchangeReady, type ExchangeValue } from "./ExchangeFields";
 import { Field } from "./Field";
 
 type HistoryPayment = CreditPaymentHistory["payments"][number];
@@ -25,6 +27,7 @@ type Props = {
 
 /** Los pagos de verdad del crédito: lo mínimo para quedar al día, lo pagado y el historial, con corregir y reversar. */
 export function CreditPaymentsPanel({ credit, canPay, onPay, onChanged }: Props) {
+  const formatMoney = useMoneyFormat();
   const { accounts } = useFinanceContext();
   const [data, setData] = useState<CreditPaymentHistory | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -45,6 +48,7 @@ export function CreditPaymentsPanel({ credit, canPay, onPay, onChanged }: Props)
   }, [credit]);
 
   const accountName = (id: string) => accounts.find((a) => a.id === id)?.name ?? (id === credit.accountId ? credit.account.name : "Otra cuenta");
+  const currencyOf = (id: string) => accounts.find((a) => a.id === id)?.currency ?? (id === credit.accountId ? credit.account.currency : null) ?? "COP";
 
   if (error)
     return (
@@ -127,11 +131,13 @@ export function CreditPaymentsPanel({ credit, canPay, onPay, onChanged }: Props)
                 <div className="ff-payhist__head">
                   <span className="ff-row__main">
                     <span className="ff-row__title">
-                      {paymentTitle(p)} · <Money value={p.amount} cents />
+                      {paymentTitle(p)} · <Money value={p.amount} cents currency={credit.currency} />
                     </span>
                     <span className="ff-row__meta">
                       {reversed ? <span className="ff-chip">Reversado</span> : null}
                       {fullDate(p.date)} · desde {accountName(p.accountId)}
+                      {p.accountAmount ? ` · salieron ${formatMoneyIn(p.accountAmount, currencyOf(p.accountId))}` : ""}
+                      {p.fxRate ? ` · a ${formatMoneyIn(p.fxRate)} por ${unitWord(credit.currency !== "COP" ? credit.currency : currencyOf(p.accountId))}${p.accountAmount ? "" : " (referencia)"}` : ""}
                       {p.extraAmount > 0 && p.extraStrategy ? ` · ${p.extraStrategy === "REDUCE_TERM" ? "reduce el plazo" : "reduce la cuota"}` : ""}
                     </span>
                   </span>
@@ -201,7 +207,7 @@ export function CreditPaymentsPanel({ credit, canPay, onPay, onChanged }: Props)
       )}
 
       <EditPaymentModal payment={editing} today={today} from={editing?.dateFrom ?? credit.terms?.paymentsFrom ?? credit.terms?.effectiveFrom ?? null} creditAccount={credit.account} onClose={() => setEditing(null)} onDone={onChanged} />
-      <ReversePaymentModal payment={reversing} accountName={reversing ? accountName(reversing.accountId) : ""} onClose={() => setReversing(null)} onDone={onChanged} />
+      <ReversePaymentModal payment={reversing} accountName={reversing ? accountName(reversing.accountId) : ""} accountCurrency={reversing ? currencyOf(reversing.accountId) : "COP"} onClose={() => setReversing(null)} onDone={onChanged} />
     </div>
   );
 }
@@ -221,8 +227,11 @@ function EditPaymentModal({
   onClose: () => void;
   onDone: (credit: Credit) => void;
 }) {
+  const formatMoney = useMoneyFormat();
+  const creditCurrency = useCurrency();
   const { message } = App.useApp();
   const { accounts } = useFinanceContext();
+  const [cambio, setCambio] = useState<ExchangeValue>(EMPTY_EXCHANGE);
   const [accountId, setAccountId] = useState("");
   const [date, setDate] = useState(today);
   const [note, setNote] = useState("");
@@ -233,18 +242,31 @@ function EditPaymentModal({
     setAccountId(payment.accountId);
     setDate(payment.date);
     setNote(payment.note ?? "");
+    setCambio({ by: "AMOUNT", accountAmount: payment.accountAmount ?? null, fxRate: payment.accountAmount ? (payment.fxRate ?? null) : null });
   }, [payment]);
 
-  const options = accounts.map((a) => ({ value: a.id, label: a.name }));
+  const currencyOf = (id: string) => accounts.find((a) => a.id === id)?.currency ?? (id === creditAccount.id ? creditAccount.currency : null) ?? "COP";
+  const accountCurrency = currencyOf(accountId);
+  const crosses = Boolean(payment) && accountCurrency !== creditCurrency;
+  const options = accounts.map((a) => ({ value: a.id, label: a.currency === creditCurrency ? a.name : `${a.name} (${a.currency})` }));
+  const changeAccount = (id: string) => {
+    if (currencyOf(id) !== accountCurrency) setCambio(EMPTY_EXCHANGE);
+    setAccountId(id);
+  };
   if (payment && !accounts.some((a) => a.id === payment.accountId))
     options.unshift({ value: payment.accountId, label: payment.accountId === creditAccount.id ? `${creditAccount.name} (archivada)` : "Cuenta archivada" });
 
   const save = async () => {
     if (!payment) return;
-    const patch: { accountId?: string; date?: string; note?: string } = {};
+    const patch: { accountId?: string; date?: string; note?: string; accountAmount?: number; fxRate?: number } = {};
     if (accountId !== payment.accountId) patch.accountId = accountId;
     if (date !== payment.date) patch.date = date;
     if (note.trim() !== (payment.note ?? "")) patch.note = note.trim();
+    if (crosses) {
+      const typed = exchangePayload(cambio);
+      const same = typed.accountAmount !== undefined && typed.accountAmount === payment.accountAmount && accountCurrency === currencyOf(payment.accountId);
+      if (!same) Object.assign(patch, typed);
+    }
     if (!Object.keys(patch).length) {
       onClose();
       return;
@@ -264,15 +286,27 @@ function EditPaymentModal({
   };
 
   return (
-    <Modal open={Boolean(payment)} title="Corregir el pago" okText="Guardar" cancelText="Cancelar" confirmLoading={saving} onOk={() => void save()} onCancel={onClose} destroyOnHidden>
+    <Modal open={Boolean(payment)} title="Corregir el pago" okText="Guardar" cancelText="Cancelar" confirmLoading={saving} okButtonProps={{ disabled: crosses && !exchangeReady(cambio) }} onOk={() => void save()} onCancel={onClose} destroyOnHidden>
       {payment && (
         <div className="ff-form-stack">
           <p className="ff-hint">
             {paymentTitle(payment)} de {formatMoney(payment.amount)}. El valor y el reparto no se cambian aquí: si el valor está mal, reversa el pago y regístralo de nuevo.
           </p>
           <Field id="edit-pay-account" label="Salió de la cuenta">
-            <Select id="edit-pay-account" value={accountId} onChange={setAccountId} options={options} />
+            <Select id="edit-pay-account" value={accountId} onChange={changeAccount} options={options} />
           </Field>
+          {crosses && (
+            <ExchangeFields
+              creditCurrency={creditCurrency}
+              accountCurrency={accountCurrency}
+              accountName={accounts.find((a) => a.id === accountId)?.name ?? creditAccount.name}
+              value={cambio}
+              onChange={setCambio}
+              date={date}
+              amount={payment.amount}
+              idPrefix="edit-pay-fx"
+            />
+          )}
           <Field
             id="edit-pay-date"
             label="Día en que pagaste"
@@ -304,14 +338,18 @@ function EditPaymentModal({
 function ReversePaymentModal({
   payment,
   accountName,
+  accountCurrency,
   onClose,
   onDone,
 }: {
   payment: HistoryPayment | null;
   accountName: string;
+  accountCurrency: string;
   onClose: () => void;
   onDone: (credit: Credit) => void;
 }) {
+  const formatMoney = useMoneyFormat();
+  const back = payment ? formatMoneyIn(payment.accountAmount ?? payment.amount, accountCurrency) : "";
   const { message } = App.useApp();
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
@@ -325,7 +363,7 @@ function ReversePaymentModal({
     setSaving(true);
     try {
       const r = await reverseCreditPayment(payment.id, reason.trim() || undefined);
-      message.success(`Pago reversado: ${formatMoney(payment.amount)} vuelven a ${accountName}.`);
+      message.success(`Pago reversado: ${back} vuelven a ${accountName}.`);
       onDone(r.credit);
       onClose();
     } catch (err) {
@@ -350,7 +388,7 @@ function ReversePaymentModal({
       {payment && (
         <div className="ff-form-stack">
           <p>
-            {paymentTitle(payment)} de {formatMoney(payment.amount)} del {fullDate(payment.date)}. {formatMoney(payment.amount)} vuelven a {accountName}
+            {paymentTitle(payment)} de {formatMoney(payment.amount)} del {fullDate(payment.date)}. {back} vuelven a {accountName}
             {payment.extraAmount > 0 ? " y las cuotas vuelven a las de antes del abono" : " y las cuotas que pagó vuelven a quedar por pagar"}. El pago queda en el historial como
             reversado. <FfHelp term="reversar" />
           </p>

@@ -234,7 +234,7 @@ function CreditKpis({ o, today }: { o: CreditsOverview; today: string }) {
         </span>
         <span className="ff-tile__value">{o.counts.financial ? formatMoney(o.principalOutstanding) : "Sin dato"}</span>
         <span className="ff-tile__sub">
-          {o.counts.withoutInfo ? `Sin contar ${o.counts.withoutInfo === 1 ? "1 crédito" : `${o.counts.withoutInfo} créditos`} sin tasa` : "De los créditos con tasa"}
+          {o.counts.withoutInfo ? `Sin contar ${o.counts.withoutInfo === 1 ? "1 crédito" : `${o.counts.withoutInfo} créditos`} sin tasa de interés` : "De los créditos con tasa de interés"}
         </span>
       </div>
       {d && (

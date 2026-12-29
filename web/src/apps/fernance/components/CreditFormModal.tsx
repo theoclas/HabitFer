@@ -1,9 +1,12 @@
-import { App, Input, Modal, Select } from "antd";
+import { App, DatePicker, Input, Modal, Select } from "antd";
+import dayjs from "dayjs";
 import { useEffect, useState } from "react";
 import { apiErrorMessage } from "../../habitfer/format";
 import { updateCredit } from "../api";
+import { todayKey } from "../../../utils/dates";
 import { useFinanceContext } from "../context/FinanceContext";
 import { generalFormFromCredit, generalPayload, type GeneralForm } from "../credit-form";
+import { unitWord } from "../money";
 import type { Credit } from "../types";
 import { Field } from "./credit/Field";
 import { GeneralFields, referenceError } from "./credit/GeneralFields";
@@ -25,6 +28,9 @@ export function CreditFormModal({ open, credit, onClose, onDone }: Props) {
   const [accountId, setAccountId] = useState(credit.accountId);
   const [installment, setInstallment] = useState<number | null>(credit.installmentAmount);
   const [general, setGeneral] = useState<GeneralForm>(() => generalFormFromCredit(credit));
+  const [baseRate, setBaseRate] = useState<number | null>(credit.fxBaseRate ?? null);
+  const [baseDate, setBaseDate] = useState<string | null>(credit.fxBaseDate ?? null);
+  const foreign = credit.currency !== "COP";
   const [saving, setSaving] = useState(false);
   const [tried, setTried] = useState(false);
   const simple = credit.mode === "SIMPLE";
@@ -35,6 +41,8 @@ export function CreditFormModal({ open, credit, onClose, onDone }: Props) {
     setAccountId(credit.accountId);
     setInstallment(credit.installmentAmount);
     setGeneral(generalFormFromCredit(credit));
+    setBaseRate(credit.fxBaseRate ?? null);
+    setBaseDate(credit.fxBaseDate ?? null);
     setTried(false);
   }, [open, credit]);
 
@@ -51,6 +59,7 @@ export function CreditFormModal({ open, credit, onClose, onDone }: Props) {
         name: name.trim(),
         accountId,
         ...(simple && installment ? { installmentAmount: installment } : {}),
+        ...(foreign && baseRate && (baseRate !== credit.fxBaseRate || baseDate !== credit.fxBaseDate) ? { fxBaseRate: baseRate, ...(baseDate ? { fxBaseDate: baseDate } : {}) } : {}),
         ...generalPayload(general, true),
       });
       message.success("Crédito actualizado");
@@ -63,7 +72,7 @@ export function CreditFormModal({ open, credit, onClose, onDone }: Props) {
     }
   };
 
-  const options = accounts.map((a) => ({ value: a.id, label: a.name }));
+  const options = accounts.map((a) => ({ value: a.id, label: a.currency === credit.currency ? a.name : `${a.name} (${a.currency})` }));
   if (!accounts.some((a) => a.id === credit.accountId)) options.unshift({ value: credit.accountId, label: credit.account.name });
 
   return (
@@ -93,6 +102,23 @@ export function CreditFormModal({ open, credit, onClose, onDone }: Props) {
           </Field>
         )}
         {!simple && <p className="ff-hint">La cuota de este crédito sale de su tabla: para cambiarla usa «Cambiar condiciones».</p>}
+        {foreign && (
+          <div className="ff-grid2">
+            <Field id="ed-fx-rate" label={`Tasa con que anotaste la deuda (pesos por ${unitWord(credit.currency)})`} extra="Desde ella se mide la diferencia en cambio. No cambia lo que debes ni lo ya pagado.">
+              <MoneyInput id="ed-fx-rate" cents currency="COP" value={baseRate ?? undefined} onChange={(v) => setBaseRate(v ?? null)} />
+            </Field>
+            <Field id="ed-fx-date" label="Día de esa tasa">
+              <DatePicker
+                id="ed-fx-date"
+                format="D MMM YYYY"
+                style={{ width: "100%" }}
+                value={baseDate ? dayjs(baseDate) : null}
+                disabledDate={(d) => d.format("YYYY-MM-DD") > todayKey()}
+                onChange={(d) => setBaseDate(d ? d.format("YYYY-MM-DD") : null)}
+              />
+            </Field>
+          </div>
+        )}
         <h3 className="ff-terms__title">Datos generales</h3>
         <GeneralFields value={general} onChange={(patch) => setGeneral((g) => ({ ...g, ...patch }))} idPrefix="ed-g" showKind />
       </div>

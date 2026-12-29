@@ -1,5 +1,6 @@
 import { IMPLIED_RATE_TEXT, missingText } from "../../credit-form";
-import { formatMoney, fullDate, shortDate, toAmount } from "../../money";
+import { useMoneyFormat } from "../../context/CurrencyContext";
+import { fullDate, shortDate, toAmount } from "../../money";
 import type { DebtCheck, EngineMessage, ScheduleRow, SolveResponse } from "../../types";
 import { FfHelp } from "../FfHelp";
 
@@ -91,6 +92,7 @@ export function MiniSchedule({ rows, total }: { rows: ScheduleRow[]; total: numb
 }
 
 function MiniRow({ r, gap, withCharges }: { r: ScheduleRow; gap: boolean; withCharges: boolean }) {
+  const formatMoney = useMoneyFormat();
   return (
     <>
       {gap && (
@@ -126,6 +128,7 @@ type Props = {
 
 /** Lo que el motor resolvió con lo que sabes: la cuota o lo que faltaba, la tasa, los totales y los supuestos. */
 export function SolvePreview({ result, loading, error, emptyText }: Props) {
+  const formatMoney = useMoneyFormat();
   if (error) {
     return (
       <div className="ff-solve" aria-busy={loading}>

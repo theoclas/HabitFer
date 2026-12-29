@@ -322,6 +322,11 @@ export function MovementsPage() {
               A créditos: capital <b>{formatMoneyIn(data.totals.creditPrincipal ?? 0, cur)}</b> · intereses y cargos <b>{formatMoneyIn(data.totals.creditCost ?? 0, cur)}</b>
             </span>
           )}
+          {(data.totals.creditFxDiff ?? 0) !== 0 && (
+            <span title="De lo que bajó tu deuda en otra moneda, los pesos que se deben solo a que la tasa cambió desde que la anotaste. No es interés ni es un abono.">
+              Diferencia en cambio <b>{formatMoneyInSigned(data.totals.creditFxDiff ?? 0, "COP")}</b> (dentro del capital)
+            </span>
+          )}
           <span className="ff-totals__net">
             Neto <Money value={data.totals.net} signed tone="auto" currency={cur} />
           </span>

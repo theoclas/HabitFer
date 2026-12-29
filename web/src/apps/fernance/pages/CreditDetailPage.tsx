@@ -25,17 +25,21 @@ import { AmortizationTable } from "../components/credit/AmortizationTable";
 import { CompleteFinancialInfo } from "../components/credit/CompleteFinancialInfo";
 import { BankReconcileSheet } from "../components/credit/BankReconcileSheet";
 import { BalanceChart, ChartAssumptions, ExtrasChart, InstallmentsChart, PaidVsExpectedChart, PlansChart, YearsChart } from "../components/credit/CreditCharts";
+import { CreditFxCard } from "../components/credit/CreditFxCard";
+import { CreditWizard } from "../components/credit/CreditWizard";
 import { CreditConditions } from "../components/credit/CreditConditions";
 import { CreditPaymentsPanel } from "../components/credit/CreditPaymentsPanel";
 import { ExtraPaymentSimulator } from "../components/credit/ExtraPaymentSimulator";
 import { RegisterPaymentSheet, type PaymentIntent } from "../components/credit/RegisterPaymentSheet";
 import { CreditFormModal } from "../components/CreditFormModal";
 import { FfHelp } from "../components/FfHelp";
+import { InPesos } from "../components/InPesos";
 import { InstallmentEditModal } from "../components/InstallmentEditModal";
 import { Money } from "../components/Money";
 import { PayInstallmentModal, type PayTarget } from "../components/PayInstallmentModal";
 import { PlanEditor } from "../components/plan/PlanEditor";
 import { ReplanModal } from "../components/ReplanModal";
+import { CurrencyProvider } from "../context/CurrencyContext";
 import { useFinanceContext } from "../context/FinanceContext";
 import { CREDIT_KIND_ICONS, capitalProgressSince, creditTags } from "../credit-form";
 import { dueLabel, formatMoneyIn, shortDate } from "../money";
@@ -65,6 +69,7 @@ export function CreditDetailPage() {
   const [replanOpen, setReplanOpen] = useState(false);
   const [financialOpen, setFinancialOpen] = useState(false);
   const [reconcileOpen, setReconcileOpen] = useState(false);
+  const [currencyOpen, setCurrencyOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [schedule, setSchedule] = useState<CreditScheduleResponse | null>(null);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
@@ -196,6 +201,8 @@ export function CreditDetailPage() {
             paidAmount: first.paidAmount,
             paidAccountId: first.paidAccountId,
             cents: false,
+            currency: credit.currency,
+            paidAccountAmount: first.paidAccountAmount,
           });
       }
     }
@@ -377,9 +384,14 @@ export function CreditDetailPage() {
     paidAmount: inst.paidAmount,
     paidAccountId: inst.paidAccountId,
     cents: financial,
+    currency: credit.currency,
+    paidAccountAmount: inst.paidAccountAmount,
   });
 
+  const accountCurrencyOf = (accId: string | null) => (accId ? accounts.find((a) => a.id === accId)?.currency : credit.account.currency) ?? "COP";
+
   return (
+    <CurrencyProvider value={credit.currency}>
     <div className="ff-page" style={{ maxWidth: 1200 }}>
       <Link to={`${BASE}/credits`} style={{ justifySelf: "start" }}>
         <Button icon={<ArrowLeftOutlined />}>Créditos</Button>
@@ -423,6 +435,7 @@ export function CreditDetailPage() {
                   Capital pendiente <FfHelp term="capital" />
                 </span>
                 <b>{credit.principalOutstanding !== null ? fmc(credit.principalOutstanding) : "—"}</b>
+                {credit.principalOutstanding !== null && <InPesos amount={credit.principalOutstanding} currency={credit.currency} className="ff-kv__sub" />}
               </div>
               <div>
                 <span>Falta con intereses</span>
@@ -446,6 +459,7 @@ export function CreditDetailPage() {
               <div>
                 <span>Falta</span>
                 <b>{fmc(credit.pendingTotal)}</b>
+                <InPesos amount={credit.pendingTotal} currency={credit.currency} className="ff-kv__sub" />
               </div>
             </>
           )}
@@ -526,6 +540,14 @@ export function CreditDetailPage() {
       <Segmented aria-label="Secciones del crédito" className="ff-tabs" value={tab} onChange={(v) => setTab(v as Tab)} options={tabs} block />
 
       {tab === "resumen" && (
+        <CreditFxCard
+          credit={credit}
+          onEdit={() => setEditOpen(true)}
+          onUndone={(previous) => navigate(`${BASE}/credits/${previous.id}`)}
+        />
+      )}
+
+      {tab === "resumen" && (
         <section className="ff-card" aria-labelledby="ff-charts-title">
           <div className="ff-card__head">
             <h2 id="ff-charts-title" className="ff-section-title">
@@ -578,6 +600,7 @@ export function CreditDetailPage() {
                           el {longDate(inst.paidDate ?? inst.dueDate, today)}
                           {!byPayments && inst.paidAmount !== null && inst.paidAmount !== inst.amount ? <> · pagaste {fmc(inst.paidAmount)}</> : null}
                           {inst.paidAccountId ? <> · desde {accountName(inst.paidAccountId)}</> : null}
+                          {!byPayments && inst.paidAccountAmount ? <> · salieron {formatMoneyIn(inst.paidAccountAmount, accountCurrencyOf(inst.paidAccountId))}</> : null}
                           {inst.notCharged ? <> · el banco no te cobró los {fmc(inst.notCharged)} que faltaban</> : null}
                         </>
                       ) : (
@@ -727,6 +750,7 @@ export function CreditDetailPage() {
           credit={credit}
           onFinancial={openFinancial}
           onEdit={() => setEditOpen(true)}
+          onCurrency={changeable ? () => setCurrencyOpen(true) : null}
           onReconcile={cancelled ? null : () => setReconcileOpen(true)}
           onChanged={updated}
         />
@@ -805,6 +829,13 @@ export function CreditDetailPage() {
         }}
         onStale={load}
       />
+      <CreditWizard
+        open={currencyOpen}
+        replaces={credit}
+        onClose={() => setCurrencyOpen(false)}
+        onDone={(c) => navigate(`${BASE}/credits/${c.id}`)}
+      />
     </div>
+    </CurrencyProvider>
   );
 }

@@ -3,7 +3,8 @@ import dayjs from "dayjs";
 import { useMemo, useState } from "react";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { simulateExtraPayment } from "../../api";
-import { formatMoney, formatMoneyShort, fullDate, monthYear, toAmount } from "../../money";
+import { useCurrency, useMoneyFormat } from "../../context/CurrencyContext";
+import { formatMoneyShort, fullDate, monthYear, toAmount } from "../../money";
 import type { ExtraComparison, ScenarioMetrics } from "../../types";
 import { FfHelp } from "../FfHelp";
 import { MoneyInput } from "../MoneyInput";
@@ -45,6 +46,7 @@ function chartPoints(c: ExtraComparison): Point[] {
 }
 
 function ChartTip({ active, payload }: { active?: boolean; payload?: { payload: Point }[] }) {
+  const formatMoney = useMoneyFormat();
   if (!active || !payload?.length) return null;
   const p = payload[0].payload;
   return (
@@ -62,7 +64,7 @@ function ChartTip({ active, payload }: { active?: boolean; payload?: { payload: 
   );
 }
 
-function metricRows(c: ExtraComparison) {
+function metricRows(c: ExtraComparison, formatMoney: (v: string | number | null | undefined) => string) {
   const b = c.before;
   const t = c.reduceTerm;
   const q = c.reduceInstallment;
@@ -94,6 +96,8 @@ function metricRows(c: ExtraComparison) {
 
 /** ¿Qué pasa si abono? Antes, reducir el plazo y reducir la cuota, lado a lado. No guarda nada. */
 export function ExtraPaymentSimulator({ creditId, today, from, onRegister }: Props) {
+  const currency = useCurrency();
+  const formatMoney = useMoneyFormat();
   const minDate = from && from > today ? from : today;
   const [amount, setAmount] = useState<number | null>(null);
   const [picked, setDate] = useState(minDate);
@@ -179,7 +183,7 @@ export function ExtraPaymentSimulator({ creditId, today, from, onRegister }: Pro
                     </tr>
                   </thead>
                   <tbody>
-                    {metricRows(c).map((r) => (
+                    {metricRows(c, formatMoney).map((r) => (
                       <tr key={r.label} className={r.strong ? "is-strong" : undefined}>
                         <th scope="row">{r.label}</th>
                         {r.values.map((v, k) => (
@@ -264,7 +268,7 @@ export function ExtraPaymentSimulator({ creditId, today, from, onRegister }: Pro
                         interval="preserveStartEnd"
                       />
                       <YAxis
-                        tickFormatter={(v: number) => formatMoneyShort(v)}
+                        tickFormatter={(v: number) => formatMoneyShort(v, currency)}
                         tick={{ fill: "var(--ff-muted)", fontSize: 11 }}
                         axisLine={false}
                         tickLine={false}

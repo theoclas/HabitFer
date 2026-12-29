@@ -2552,3 +2552,12 @@ article.ff-credit:focus-within { border-color: var(--ff-oro-fill); }
 @media (prefers-reduced-motion: reduce) {
   .ff-recon__plan { transition: none; }
 }
+
+/* ---------- Créditos en otra moneda: el cambio de un pago y las tasas usadas ---------- */
+.ff-exch { padding: 12px 14px; border: 1px solid var(--ff-line); border-radius: 14px; }
+.ff-exch > legend { width: auto; margin: 0; padding: 0 6px; border: 0; color: var(--ff-ink); }
+.ff-exch__ref { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
+.ff-exch__ref > .ff-hint { flex: 1 1 200px; }
+.ff-fxhist { font-variant-numeric: tabular-nums; }
+.ff-fxnote { display: grid; gap: 8px; justify-items: start; }
+.ff-fxnote p { margin: 0; }

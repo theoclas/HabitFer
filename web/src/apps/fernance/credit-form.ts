@@ -23,6 +23,8 @@ import type {
   SolveField,
 } from "./types";
 
+import { CURRENCY_WORDS } from "./money.ts";
+
 export const CREDIT_KIND_LABELS: Record<CreditKind, string> = {
   PERSONAL_LOAN: "Libre inversión",
   CONSUMER: "Consumo",
@@ -477,8 +479,9 @@ export function parseScheduleText(text: string): { rows: { dueDate: string; amou
 /* ---------- Lo que se ve de un crédito ---------- */
 
 /** Las etiquetas de la tarjeta: «Tasa estimada», «De un familiar», «Compartida 50 %», «Falta información». */
-export function creditTags(c: Pick<Credit, "mode" | "status" | "lenderType" | "kind" | "ownership" | "ownSharePct" | "terms">): string[] {
+export function creditTags(c: Pick<Credit, "mode" | "status" | "lenderType" | "kind" | "ownership" | "ownSharePct" | "terms"> & { currency?: string }): string[] {
   const tags: string[] = [];
+  if (c.currency && c.currency !== "COP") tags.push(`En ${CURRENCY_WORDS[c.currency] ?? c.currency}`);
   if (c.mode === "SIMPLE" && c.status === "ACTIVE") tags.push("Falta información");
   if (c.terms && (c.terms.rateSource === "IMPLIED" || c.terms.rateSource === "USER_ESTIMATE")) tags.push("Tasa estimada");
   if (c.lenderType === "FAMILY" || c.kind === "FAMILY_LOAN") tags.push("De un familiar");

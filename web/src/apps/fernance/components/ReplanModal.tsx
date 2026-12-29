@@ -3,7 +3,7 @@ import dayjs, { type Dayjs } from "dayjs";
 import { useEffect, useState } from "react";
 import { apiErrorMessage } from "../../habitfer/format";
 import { previewReplan, replanCredit } from "../api";
-import { formatCop } from "../money";
+import { useWholeFormat } from "../context/CurrencyContext";
 import type { Credit } from "../types";
 import { longDate } from "./bits";
 import { useLiveApi } from "./credit/useLiveApi";
@@ -20,6 +20,7 @@ type Values = { count: number; amount: number; firstDueDate: Dayjs; lastAmount?:
 
 /** Rehacer las cuotas que faltan (las pagadas se quedan como están). */
 export function ReplanModal({ credit, open, onClose, onDone }: Props) {
+  const formatCop = useWholeFormat();
   const { message } = App.useApp();
   const [form] = Form.useForm<Values>();
   const [saving, setSaving] = useState(false);
@@ -42,7 +43,7 @@ export function ReplanModal({ credit, open, onClose, onDone }: Props) {
   // Las cuotas las calcula la API, con la misma regla con que se guardan.
   const live = useLiveApi(
     open && n && n <= 600 && amount && first
-      ? { count: n, amount, firstDueDate: first.format("YYYY-MM-DD"), ...(lastAmount ? { lastAmount } : {}) }
+      ? { count: n, amount, firstDueDate: first.format("YYYY-MM-DD"), ...(lastAmount ? { lastAmount } : {}), ...(credit ? { currency: credit.currency } : {}) }
       : null,
     previewReplan,
     300,

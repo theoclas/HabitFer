@@ -8,10 +8,12 @@ import { apiErrorMessage } from "../../../habitfer/format";
 import { createCreditPayment, previewCreditPayment } from "../../api";
 import { useFinanceContext } from "../../context/FinanceContext";
 import { keyFor, minimumDueOn, paymentParts } from "../../credit-payments";
-import { formatMoney, fullDate, toAmount } from "../../money";
-import type { Credit, CreditExtraStrategy, CreditPayment, CreditPaymentInput, CreditPaymentKind, ExtraComparison, PaymentPreview } from "../../types";
+import { CurrencyProvider, useMoneyFormat } from "../../context/CurrencyContext";
+import { formatMoneyIn, fullDate, toAmount, unitWord } from "../../money";
+import type { Credit, CreditExtraStrategy, CreditPayment, CreditPaymentInput, CreditPaymentKind, ExtraComparison, PaymentExchange, PaymentPreview } from "../../types";
 import { FfHelp } from "../FfHelp";
 import { MoneyInput } from "../MoneyInput";
+import { EMPTY_EXCHANGE, ExchangeFields, exchangePayload, exchangeReady, type ExchangeValue } from "./ExchangeFields";
 import { Field } from "./Field";
 import { Assumptions, EngineNote } from "./SolvePreview";
 import { useLiveApi } from "./useLiveApi";
@@ -57,17 +59,22 @@ export function RegisterPaymentSheet({ intent, credit, onClose, onDone, onStale 
       destroyOnHidden
       styles={{ body: { padding: 0, display: "flex", flexDirection: "column", overflow: "hidden" }, wrapper: isMobile ? { maxWidth: "100vw" } : undefined }}
     >
-      {intent && <Body intent={intent} credit={credit} onClose={onClose} onDone={onDone} onStale={onStale} />}
+      {intent && (
+        <CurrencyProvider value={credit.currency}>
+          <Body intent={intent} credit={credit} onClose={onClose} onDone={onDone} onStale={onStale} />
+        </CurrencyProvider>
+      )}
     </Drawer>
   );
 }
 
-function successText(p: CreditPayment, accountName: string) {
+function successText(p: CreditPayment, accountName: string, accountCurrency: string) {
   const what = p.kind === "PAYOFF" ? "Crédito cancelado: quedó en cero" : p.kind === "EXTRA" ? "Abono registrado" : p.extraAmount > 0 ? "Cuota y abono registrados" : "Pago de la cuota registrado";
-  return `${what}. ${accountName} baja ${formatMoney(p.amount)}.`;
+  return `${what}. ${accountName} baja ${formatMoneyIn(p.accountAmount ?? p.amount, accountCurrency)}.`;
 }
 
 function Body({ intent, credit, onClose, onDone, onStale }: Omit<Props, "intent"> & { intent: PaymentIntent }) {
+  const formatMoney = useMoneyFormat();
   const { message } = App.useApp();
   const { accounts } = useFinanceContext();
   const today = todayKey();
@@ -80,6 +87,7 @@ function Body({ intent, credit, onClose, onDone, onStale }: Omit<Props, "intent"
   const [strategy, setStrategy] = useState<CreditExtraStrategy>("REDUCE_TERM");
   const [bankCharged, setBankCharged] = useState(false);
   const [note, setNote] = useState("");
+  const [cambio, setCambio] = useState<ExchangeValue>(EMPTY_EXCHANGE);
   const [saving, setSaving] = useState(false);
   // Sube cuando el crédito se vuelve a cargar: la vista previa se pide otra vez.
   const [version, setVersion] = useState(0);
@@ -92,6 +100,9 @@ function Body({ intent, credit, onClose, onDone, onStale }: Omit<Props, "intent"
     [credit.id],
   );
   // Al cancelar: cuánto se necesita ese día (la API lo calcula con un valor de sobra y responde lo justo).
+  const accountCurrency = accounts.find((a) => a.id === accountId)?.currency ?? credit.account.currency ?? "COP";
+  // Si la cuenta está en otra moneda hay que decir cuánto salió (o la tasa): no se supone.
+  const crosses = accountCurrency !== credit.currency;
   const probe = useLiveApi(kind === "PAYOFF" ? { kind: "PAYOFF" as const, date, amount: PAYOFF_PROBE, accountId, v: version } : null, fetcher, 250);
   const needed = probe.data ? toAmount(probe.data.needed) : null;
 
@@ -106,19 +117,26 @@ function Body({ intent, credit, onClose, onDone, onStale }: Omit<Props, "intent"
           accountId,
           ...(kind !== "PAYOFF" ? { strategy } : {}),
           ...(kind === "INSTALLMENT" && bankCharged ? { bankCharged: true } : {}),
+          ...(crosses ? exchangePayload(cambio) : {}),
         }
       : null;
   const live = useLiveApi(input ? { ...input, v: version } : null, fetcher, 350);
   const p = live.data && input ? live.data : null;
   const fresh = Boolean(p && !live.loading && !live.error);
+  const canSave = fresh && (!crosses || exchangeReady(cambio));
   // Al cancelar no hay nada que recalcular: la estrategia solo cuenta en un abono (o en la cuota pagada con algo de más).
   const showStrategy = kind === "EXTRA" || (kind === "INSTALLMENT" && Boolean(p?.extra));
   const reduceInstallmentOk = p ? p.supportsReduceInstallment : true;
   const effectiveStrategy: CreditExtraStrategy = strategy === "REDUCE_INSTALLMENT" && !reduceInstallmentOk ? "REDUCE_TERM" : strategy;
 
-  const options = accounts.map((a) => ({ value: a.id, label: a.name }));
+  const options = accounts.map((a) => ({ value: a.id, label: a.currency === credit.currency ? a.name : `${a.name} (${a.currency})` }));
   if (!accounts.some((a) => a.id === credit.accountId)) options.unshift({ value: credit.accountId, label: `${credit.account.name} (cuenta del crédito)` });
-  const accountName = options.find((o) => o.value === accountId)?.label ?? "La cuenta";
+  const accountName = accounts.find((a) => a.id === accountId)?.name ?? (accountId === credit.accountId ? credit.account.name : "La cuenta");
+  const changeAccount = (id: string) => {
+    const next = accounts.find((a) => a.id === id)?.currency ?? "COP";
+    if (next !== accountCurrency) setCambio(EMPTY_EXCHANGE);
+    setAccountId(id);
+  };
 
   const setAmount = (v: number | null) => {
     setTouched(true);
@@ -131,7 +149,7 @@ function Body({ intent, credit, onClose, onDone, onStale }: Omit<Props, "intent"
   };
 
   const submit = async () => {
-    if (!input || !p || !fresh) return;
+    if (!input || !p || !canSave) return;
     const body = { ...input, ...(input.strategy ? { strategy: effectiveStrategy } : {}), ...(note.trim() ? { note: note.trim() } : {}) };
     // El mismo pago reenviado (doble clic, reintento) lleva la misma clave: la API lo guarda una sola vez.
     keyRef.current = keyFor(keyRef.current, body);
@@ -139,7 +157,7 @@ function Body({ intent, credit, onClose, onDone, onStale }: Omit<Props, "intent"
     try {
       const r = await createCreditPayment(credit.id, { ...body, idempotencyKey: keyRef.current.key, stateToken: p.stateToken });
       if (r.duplicate) message.info("Ese pago ya estaba registrado: no se anotó dos veces.");
-      else message.success(successText(r.payment, accountName));
+      else message.success(successText(r.payment, accountName, accountCurrency));
       // Quien abre la hoja recarga los datos con onDone (una sola vez).
       onDone(r.credit);
       onClose();
@@ -201,12 +219,26 @@ function Body({ intent, credit, onClose, onDone, onStale }: Omit<Props, "intent"
 
         <div className="ff-grid2">
           <Field id="pay-account" label="Salió de la cuenta">
-            <Select id="pay-account" value={accountId} onChange={setAccountId} options={options} />
+            <Select id="pay-account" value={accountId} onChange={changeAccount} options={options} />
           </Field>
           <Field id="pay-note" label="Nota (opcional)">
             <Input id="pay-note" value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} placeholder="Ej.: pago por la app del banco" />
           </Field>
         </div>
+
+        {crosses && (
+          <ExchangeFields
+            creditCurrency={credit.currency}
+            accountCurrency={accountCurrency}
+            accountName={accountName}
+            value={cambio}
+            onChange={setCambio}
+            date={date}
+            amount={amount}
+            exchange={p?.exchange}
+            idPrefix="pay-fx"
+          />
+        )}
 
         {kind === "INSTALLMENT" && (
           <div className="ff-pay__check">
@@ -264,7 +296,8 @@ function Body({ intent, credit, onClose, onDone, onStale }: Omit<Props, "intent"
             </div>
           )}
           {input && live.loading && !p && <p className="ff-hint">Calculando…</p>}
-          {p && <PreviewBody p={p} strategy={effectiveStrategy} loading={live.loading} />}
+          {p && <PreviewBody p={p} accountName={accountName} strategy={effectiveStrategy} loading={live.loading} />}
+          {p && crosses && !exchangeReady(cambio) && <p className="ff-note ff-note--info">Escribe cuánto salió de {accountName} (o la tasa) para poder guardar.</p>}
         </section>
       </div>
 
@@ -272,7 +305,7 @@ function Body({ intent, credit, onClose, onDone, onStale }: Omit<Props, "intent"
         <Button size="large" onClick={onClose}>
           Cancelar
         </Button>
-        <Button size="large" type="primary" loading={saving} disabled={!fresh || saving} onClick={() => void submit()}>
+        <Button size="large" type="primary" loading={saving} disabled={!canSave || saving} onClick={() => void submit()}>
           {kind === "PAYOFF" ? "Cancelar el crédito" : "Registrar pago"}
         </Button>
       </footer>
@@ -280,8 +313,10 @@ function Body({ intent, credit, onClose, onDone, onStale }: Omit<Props, "intent"
   );
 }
 
-function PreviewBody({ p, strategy, loading }: { p: PaymentPreview; strategy: CreditExtraStrategy; loading: boolean }) {
+function PreviewBody({ p, accountName, strategy, loading }: { p: PaymentPreview; accountName: string; strategy: CreditExtraStrategy; loading: boolean }) {
+  const formatMoney = useMoneyFormat();
   const parts = paymentParts(p.totals, p.kind);
+  const x = p.exchange ?? null;
   const waived = toAmount(p.waived) ?? 0;
   const excess = toAmount(p.excess) ?? 0;
   return (
@@ -302,10 +337,20 @@ function PreviewBody({ p, strategy, loading }: { p: PaymentPreview; strategy: Cr
           </li>
         ))}
         <li className="ff-pay__total">
-          <span>Sale de la cuenta</span>
+          <span>{x && x.accountCurrency !== x.creditCurrency ? "Pagas del crédito" : "Sale de la cuenta"}</span>
           <b>{formatMoney(p.amount)}</b>
         </li>
+        {x && x.accountCurrency !== x.creditCurrency && (
+          <li className="ff-pay__total">
+            <span>
+              Sale de {accountName}
+              {x.suggested ? " (estimado)" : ""}
+            </span>
+            <b>{x.accountAmount === null ? "Falta decirlo" : formatMoneyIn(x.accountAmount, x.accountCurrency)}</b>
+          </li>
+        )}
       </ul>
+      {x && <ExchangeLine x={x} />}
       {waived > 0 && <p className="ff-hint">El banco no cobró {formatMoney(waived)} de la cuota: queda anotado aparte y la cuota queda pagada.</p>}
       {excess > 0 && <p className="ff-hint">Pagas {formatMoney(excess)} más de lo calculado para cancelar: queda anotado como cobrado de más (no baja el capital).</p>}
 
@@ -336,8 +381,29 @@ function PreviewBody({ p, strategy, loading }: { p: PaymentPreview; strategy: Cr
   );
 }
 
+/** La tasa del pago y lo que se debe solo a que cambió desde que se anotó la deuda: aparte de intereses y capital. */
+function ExchangeLine({ x }: { x: PaymentExchange }) {
+  if (x.rate === null) return null;
+  const unit = unitWord(x.creditCurrency !== "COP" ? x.creditCurrency : x.accountCurrency);
+  const estimated = x.suggested || !x.real;
+  return (
+    <p className="ff-hint">
+      A {formatMoneyIn(x.rate)} por {unit}
+      {estimated ? `, la tasa de referencia${x.rateDate ? ` del ${fullDate(x.rateDate)}` : ""} (estimado)` : ""}.
+      {x.diff !== null && x.diff !== 0 && x.baseRate !== null && (
+        <>
+          {" "}
+          Diferencia en cambio: <strong>{formatMoneyIn(Math.abs(x.diff))}</strong> {x.diff > 0 ? "de más" : "de menos"} frente a los {formatMoneyIn(x.baseRate)} con que anotaste la deuda. No
+          es interés ni abono. <FfHelp term="diferenciaCambio" />
+        </>
+      )}
+    </p>
+  );
+}
+
 /** Lo que cambia en la tabla con el abono: sin él y con él (la estrategia elegida). */
 function ExtraEffect({ c, strategy, extraAmount, extraDate }: { c: ExtraComparison; strategy: CreditExtraStrategy; extraAmount: string; extraDate: string }) {
+  const formatMoney = useMoneyFormat();
   const s = strategy === "REDUCE_INSTALLMENT" ? c.reduceInstallment : c.reduceTerm;
   const b = c.before;
   if (!s) return null;

@@ -127,6 +127,13 @@ export function BalanceSpending({ data, go, onAddExpense }: { data: FinanceBalan
             ) : (
               "."
             )}
+            {debts.fxDiff ? (
+              <>
+                {" "}
+                Del capital, <strong>{fm(Math.abs(debts.fxDiff))}</strong> {debts.fxDiff > 0 ? "son de más porque la tasa subió" : "son de menos porque la tasa bajó"} desde que anotaste la deuda (diferencia en
+                cambio).
+              </>
+            ) : null}
           </p>
         )}
         <span className="ff-bal-links">

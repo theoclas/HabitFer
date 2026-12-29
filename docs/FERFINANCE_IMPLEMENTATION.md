@@ -37,7 +37,8 @@ Después se arregló el calendario del rango en el teléfono y la tableta: se sa
 Desde el 20 dic 2026 va una **auditoría de créditos, balance y proyecciones**, en seis fases. La fase 1 (números exactos
 de los créditos) está en producción desde el 21 dic 2026 (82c5f16). La fase 2 (conciliar con el banco) está en
 producción desde el 28 dic 2026 (79d8239). La fase 3 (integridad del balance) está en producción
-desde el 28 dic 2026 (5877aac). El detalle está en [Auditoría de créditos](#auditoría-de-créditos-desde-el-20-dic-2026).
+desde el 28 dic 2026 (5877aac). La fase 4 (créditos en dólares) está hecha y espera el «sí» para
+desplegar. El detalle está en [Auditoría de créditos](#auditoría-de-créditos-desde-el-20-dic-2026).
 
 ## Auditoría de créditos (desde el 20 dic 2026)
 
@@ -50,7 +51,7 @@ pide su «sí».
 | 1 | Números exactos de los créditos | En producción desde el 21 dic 2026 (82c5f16) |
 | 2 | Conciliar con el banco | En producción desde el 28 dic 2026 (79d8239) |
 | 3 | Integridad del balance | En producción desde el 28 dic 2026 (5877aac) |
-| 4 | Créditos en dólares | Espera su «arranca» |
+| 4 | Créditos en dólares | Hecha el 28 dic 2026; espera el «sí» para desplegar |
 | 5 | Salud financiera | Espera su «arranca» |
 | 6 | Tablero de créditos con gráficas | Espera su «arranca» |
 
@@ -347,6 +348,77 @@ columna «monto» se puede sumar.
 - Al importar un respaldo, dos movimientos iguales de verdad (misma fecha, cuenta, valor y nota) quedan como uno. Pasaba
   igual antes de esta fase.
 
+### Fase 4: créditos en dólares
+
+**Qué cambia para la persona:**
+- **El crédito tiene su moneda.** Se escoge al crearlo («¿En qué moneda está la deuda?»). El saldo, las cuotas, el mínimo y
+  el pago planeado van en esa moneda, aunque se pague desde una cuenta en pesos.
+- **Cada pago guarda lo que salió de la cuenta.** «El cambio»: se escribe cuánto salió o a qué tasa. Propone la tasa de
+  referencia, pero no guarda nada sin que la persona lo diga. La cuenta baja lo que de verdad salió.
+- **«Tu deuda en pesos»** en el detalle: cuánto es hoy (estimado, con su tasa y fecha), cuánto era al anotarla, la diferencia
+  en cambio, lo pagado por partes y las tasas usadas en cada pago.
+- **La diferencia en cambio va aparte** de los intereses y del abono a capital, en el detalle, el Resumen, el Balance y
+  Movimientos.
+- **Pasar un crédito a otra moneda** (Condiciones › Datos generales). Se escriben los datos de hoy en la moneda nueva: el
+  saldo no se convierte solo. El de antes queda cancelado con su historia. Se deshace mientras el nuevo no tenga pagos.
+
+**La regla de las tasas, una sola para todas las pantallas:**
+
+| Qué | Con qué tasa |
+|---|---|
+| Un pago hecho | La suya, guardada; no cambia después |
+| Un pago sin cambio (cuenta y deuda en la misma moneda) | La de referencia de ese día, marcada como estimada |
+| Lo que falta y los saldos de hoy | La de referencia más reciente (estimado) |
+| Capital pagado y costo de la deuda al empezar | La tasa con que se anotó la deuda |
+
+**Fórmulas** (en pesos; `engine/fx.ts`):
+- Diferencia en cambio de un pago = capital pagado × (tasa del pago − tasa con que se anotó la deuda).
+- Diferencia en cambio de lo que falta = capital pendiente × (tasa de hoy − tasa con que se anotó).
+- Lo que salió = capital a la tasa de cuando se anotó + costos a la tasa del pago + diferencia en cambio.
+
+**Errores, causa y arreglo:**
+
+| Error | Causa | Arreglo |
+|---|---|---|
+| Un crédito no podía estar en otra moneda que su cuenta | Tomaba la de la cuenta | `currency` propia (`currencySet`) |
+| Un pago entre monedas restaba el mismo número en las dos | No se guardaba lo que salió | `accountAmount`, `fxRate` y `fxRateDate` |
+| Había tres tasas distintas para lo mismo | Cada pantalla convertía por su cuenta | Una sola regla (arriba) |
+| Planear empezaba el mes con otro saldo que el Balance, con cuentas en dólares | Valoraba el saldo con la tasa vieja | Los saldos, siempre con la más reciente |
+| «Al terminar X» pasaba el mismo número a una deuda en otra moneda | No convertía | Convierte con la tasa de referencia |
+
+**API:**
+- `currency`, `fxBaseRate`, `fxBaseDate` y `replacesCreditId` al crear un crédito; la tasa y su fecha, también al editarlo.
+- `accountAmount` o `fxRate` al pagar, al marcar una cuota y al corregir un pago. Si hacen falta y no vienen, responde 400
+  `EXCHANGE_NEEDED`. La vista previa trae `exchange` con la propuesta.
+- `GET /fernance/credits/:id/fx`: la posición en pesos y el historial de tasas.
+- `POST /fernance/credits/:id/undo-currency`: vuelve al crédito de antes.
+- El respaldo pasa a la versión 10.
+
+**Base de datos:** solo agrega diez columnas. El detalle, el diff y cómo volver atrás están en
+[`ferfinance-esquema-dolares.md`](ferfinance-esquema-dolares.md).
+
+**Archivos nuevos:**
+- **API:** `fernance-credit-currency.utils.ts`, `fernance-dolares.spec.ts` y `engine/engine-fx-credits.spec.ts`.
+- **Web:** `fx-rates.ts`, `context/CurrencyContext.tsx`, `components/useReferenceRate.ts` y, en `components/credit/`,
+  `ExchangeFields.tsx` y `CreditFxCard.tsx`.
+
+**Pruebas (28 dic 2026):** 1.013 en la API, con la carpeta privada, y 193 en la web, todas bien. `tsc` y `vite build`, sin
+errores.
+- **Servicios completos, con una base en memoria:** pagar desde pesos y desde dólares, variación de la TRM, un abono todo a
+  capital, corregir y reversar, el doble envío, pasar a otra moneda y deshacer, las pantallas cuadradas y el respaldo de ida
+  y vuelta.
+- **MySQL local, con datos de prueba:** 28 comprobaciones de punta a punta. Tres envíos a la vez dejan un solo pago, y al
+  cambiar la tasa solo cambia el valor en pesos de lo que falta.
+- **Navegador:** en el teléfono (375 px, oscuro), el detalle, el historial, marcar una cuota, editar, y pasar a otra moneda y
+  deshacer. En el computador (1280 px, claro), el detalle, registrar un pago, Movimientos, Condiciones y el asistente.
+  Cada pantalla se vio en uno de los dos temas, no en los dos.
+
+**Límites conocidos:**
+- Un crédito sin tasa de interés no separa capital y costos: toda la diferencia en cambio se mide sobre lo pagado.
+- La TRM se trae cuando la persona lo pide; no se actualiza sola.
+- La primera vez que se abre una cuenta nueva, dos lecturas a la vez de las categorías pueden dar un error 500 pasajero. Es
+  de antes de esta fase.
+
 ## Informe final (sección 35)
 
 Resume las cinco fases. El detalle de cada una está más abajo y en los documentos enlazados. Ningún documento lleva
@@ -622,7 +694,8 @@ con `PRISMA_DB_PUSH=false` y las imágenes con nombre. Los pasos completos está
 ## Fase 3: qué se puede hacer
 
 - **Varias monedas**: cada cuenta lleva la suya (pesos, dólares o euros). Se escoge al crearla, y solo se cambia
-  mientras la cuenta no tenga movimientos, créditos, fijos ni compras. Un crédito toma la moneda de su cuenta.
+  mientras la cuenta no tenga movimientos, créditos, fijos ni compras. Un crédito nace en la moneda de su cuenta, o
+  en la que se escoja (desde la fase 4 de la auditoría).
   - Pasar plata entre monedas es una transferencia que guarda lo que salió, lo que llegó y la tasa real: en Anotar
     aparece «Llegan USD…».
   - Lo que está en dólares o euros muestra también su equivalente en pesos, con la tasa de referencia y su fecha

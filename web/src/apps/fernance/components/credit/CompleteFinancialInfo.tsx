@@ -8,7 +8,8 @@ import { apiErrorMessage } from "../../../habitfer/format";
 import { applyFinancial, engineSolve, previewFinancial } from "../../api";
 import { useFinanceContext } from "../../context/FinanceContext";
 import { buildTermsPayload, LEGACY_MEANING_LABELS, termsFormFromCredit, type TermsForm } from "../../credit-form";
-import { formatCop, formatMoney, fullDate } from "../../money";
+import { useMoneyFormat, useWholeFormat } from "../../context/CurrencyContext";
+import { fullDate } from "../../money";
 import { TERMS_REASON_LABELS, type CompleteFinancialPayload, type Credit, type CreditTermsReason, type FinancialPreview, type LegacyTotalMeaning, type OverdueAction, type SolveResponse } from "../../types";
 import { SolvePreview } from "./SolvePreview";
 import { TermsFields } from "./TermsFields";
@@ -56,6 +57,7 @@ export function CompleteFinancialInfo({ open, credit, mode, onClose, onDone, onS
 }
 
 function Body({ credit, mode, onClose, onDone, onStale, initialReason }: Omit<Props, "open">) {
+  const formatCop = useWholeFormat();
   const { message } = App.useApp();
   const { bumpData } = useFinanceContext();
   const steps = mode === "complete" ? ["El total de antes", "Los datos de hoy", "Antes y después"] : ["Las condiciones de hoy", "Antes y después"];
@@ -86,7 +88,7 @@ function Body({ credit, mode, onClose, onDone, onStale, initialReason }: Omit<Pr
     [credit.terms?.version, mode, legacy, overdueAction, reason, termsPayload],
   );
   // Mientras se escriben los datos, una línea con la cuota; en la revisión, el antes y después completo.
-  const quick = useLiveApi(step === formStep ? termsPayload : null, engineSolve, 450);
+  const quick = useLiveApi(step === formStep ? { ...termsPayload, currency: credit.currency } : null, engineSolve, 450);
   const fetchPreview = useMemo(() => (p: CompleteFinancialPayload, signal: AbortSignal) => previewFinancial(credit.id, p, signal), [credit.id]);
   const preview = useLiveApi(step === reviewStep ? payload : null, fetchPreview, 250);
   const p = preview.data;
@@ -225,6 +227,7 @@ function Body({ credit, mode, onClose, onDone, onStale, initialReason }: Omit<Pr
 }
 
 function QuickLine({ data, loading, error }: { data: SolveResponse | null; loading: boolean; error: string | null }) {
+  const formatMoney = useMoneyFormat();
   if (error)
     return (
       <p className="ff-note ff-note--error" role="alert">
@@ -246,6 +249,7 @@ function QuickLine({ data, loading, error }: { data: SolveResponse | null; loadi
 
 /** Lo que cambia con las condiciones nuevas, en una frase: intereses y cargos que faltan, cuota, cuotas y fecha de fin. */
 function SavingsLine({ s }: { s: NonNullable<FinancialPreview["savings"]> }) {
+  const formatMoney = useMoneyFormat();
   const plural = (n: number, one: string, many: string) => (n === 1 ? one : `${n} ${many}`);
   const extras = [
     s.installment > 0 ? `la cuota baja ${formatMoney(s.installment)}` : s.installment < 0 ? `la cuota sube ${formatMoney(-s.installment)}` : null,
@@ -281,6 +285,7 @@ function SavingsLine({ s }: { s: NonNullable<FinancialPreview["savings"]> }) {
 
 /** Cómo quedan las cuotas pendientes: antes (lo anotado) y después (con la tasa y los datos de hoy). */
 function Comparison({ p }: { p: FinancialPreview }) {
+  const formatMoney = useMoneyFormat();
   const b = p.before;
   const a = p.after!;
   const rows: { label: string; before: string; after: string }[] = [
@@ -329,6 +334,7 @@ function Comparison({ p }: { p: FinancialPreview }) {
 
 /** Las cuotas vencidas sin marcar: o ya se pagaron, o el saldo de hoy ya las incluye. */
 function OverdueChoice({ p, value, onChange }: { p: FinancialPreview; value: OverdueAction | null; onChange: (v: OverdueAction) => void }) {
+  const formatMoney = useMoneyFormat();
   const total = p.overdue.reduce((s, i) => s + i.amount, 0);
   const n = p.overdue.length;
   return (

@@ -1,8 +1,9 @@
 import { ArrowLeftOutlined, DownOutlined, UpOutlined } from "@ant-design/icons";
-import { App, Button, Checkbox, DatePicker, Drawer, Input, Select } from "antd";
+import { App, Button, Checkbox, DatePicker, Drawer, Input, Segmented, Select } from "antd";
 import dayjs from "dayjs";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useIsMobile } from "../../../../hooks/useIsMobile";
+import { todayKey } from "../../../../utils/dates";
 import { apiErrorMessage } from "../../../habitfer/format";
 import { createCredit, createFinancialCredit, engineSolve, previewSimpleCredit, updateCredit } from "../../api";
 import { useFinanceContext } from "../../context/FinanceContext";
@@ -11,13 +12,16 @@ import {
   CREDIT_KIND_ICONS,
   CREDIT_KIND_LABELS,
   CREDIT_KINDS,
+  generalFormFromCredit,
   generalPayload,
   type GeneralForm,
   type TermsForm,
 } from "../../credit-form";
-import { formatCop, formatMoney, fullDate } from "../../money";
-import type { Credit, CreditKind, LoanTermsPayload, PlanDraft, SolveResponse } from "../../types";
+import { CurrencyProvider, useMoneyFormat, useWholeFormat } from "../../context/CurrencyContext";
+import { CURRENCY_WORDS, formatMoneyIn, fullDate, unitWord } from "../../money";
+import { CURRENCIES, type Credit, type CreditKind, type LoanTermsPayload, type PlanDraft, type SolveResponse } from "../../types";
 import { MoneyInput } from "../MoneyInput";
+import { useReferenceRate } from "../useReferenceRate";
 import { Field } from "./Field";
 import { GeneralFields, referenceError } from "./GeneralFields";
 import { SolvePreview } from "./SolvePreview";
@@ -28,6 +32,8 @@ type Props = {
   open: boolean;
   onClose: () => void;
   onDone: (credit: Credit) => void;
+  /** «Pasar a otra moneda»: el crédito que se reemplaza (queda cancelado con su historia y se puede deshacer). */
+  replaces?: Credit | null;
 };
 
 const STEPS = ["Tipo", "Lo que sabes", "Revisar"];
@@ -55,11 +61,11 @@ function hasTermsData(p: LoanTermsPayload): boolean {
 }
 
 /** La hoja para registrar un crédito: el tipo, lo que sabes (rápido o con detalles) y la revisión antes de guardar. */
-export function CreditWizard({ open, onClose, onDone }: Props) {
+export function CreditWizard({ open, onClose, onDone, replaces = null }: Props) {
   const isMobile = useIsMobile();
   return (
     <Drawer
-      title="Nuevo crédito"
+      title={replaces ? "Pasar a otra moneda" : "Nuevo crédito"}
       open={open}
       onClose={onClose}
       placement={isMobile ? "bottom" : "right"}
@@ -68,29 +74,40 @@ export function CreditWizard({ open, onClose, onDone }: Props) {
       destroyOnHidden
       styles={{ body: { padding: 0, display: "flex", flexDirection: "column", overflow: "hidden" }, wrapper: isMobile ? { maxWidth: "100vw" } : undefined }}
     >
-      {open && <WizardBody onClose={onClose} onDone={onDone} />}
+      {open && <WizardBody onClose={onClose} onDone={onDone} replaces={replaces} />}
     </Drawer>
   );
 }
 
-function WizardBody({ onClose, onDone }: { onClose: () => void; onDone: (credit: Credit) => void }) {
+/** Los datos generales del crédito que se pasa a otra moneda. Los valores en plata no: están en la moneda de antes. */
+function generalToMove(c: Credit): GeneralForm {
+  return { ...generalFormFromCredit(c), minimumPayment: null, plannedPayment: null, originalPrincipal: null };
+}
+
+function WizardBody({ onClose, onDone, replaces }: { onClose: () => void; onDone: (credit: Credit) => void; replaces: Credit | null }) {
   const { message } = App.useApp();
   const { accounts, accountId, bumpData } = useFinanceContext();
-  const [step, setStep] = useState(0);
+  const [step, setStep] = useState(replaces ? 1 : 0);
   const scrollRef = useRef<HTMLDivElement>(null);
   // Cada paso empieza arriba, con los pasos a la vista.
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: 0 });
   }, [step]);
-  const [kind, setKind] = useState<CreditKind | null>(null);
-  const [name, setName] = useState("");
-  const [account, setAccount] = useState<string | undefined>(accountId ?? accounts[0]?.id);
+  const [kind, setKind] = useState<CreditKind | null>(replaces?.kind ?? null);
+  const [name, setName] = useState(replaces?.name ?? "");
+  const [account, setAccount] = useState<string | undefined>(() => {
+    const wanted = replaces?.accountId ?? accountId;
+    return accounts.find((a) => a.id === wanted)?.id ?? accounts[0]?.id;
+  });
+  // La moneda del crédito: la de la cuenta mientras no se escoja otra (una deuda en dólares se puede pagar en pesos).
+  const [picked, setPicked] = useState<string | null>(null);
+  const [baseRate, setBaseRate] = useState<number | null>(null);
   const [simple, setSimple] = useState(false);
   const [simpleTotal, setSimpleTotal] = useState<number | null>(null);
   const [simpleCuota, setSimpleCuota] = useState<number | null>(null);
   const [simpleFirst, setSimpleFirst] = useState<string | null>(null);
   const [terms, setTerms] = useState<TermsForm>(EMPTY_TERMS);
-  const [general, setGeneral] = useState<GeneralForm>({ ownership: "OWN" });
+  const [general, setGeneral] = useState<GeneralForm>(() => (replaces ? generalToMove(replaces) : { ownership: "OWN" }));
   const [advanced, setAdvanced] = useState(false);
   const [saving, setSaving] = useState(false);
   const [tried, setTried] = useState(false);
@@ -99,13 +116,22 @@ function WizardBody({ onClose, onDone }: { onClose: () => void; onDone: (credit:
     if (!account && accounts[0]) setAccount(accounts[0].id);
   }, [account, accounts]);
 
+  const accountCurrency = accounts.find((a) => a.id === account)?.currency ?? "COP";
+  const currencies = CURRENCIES.filter((c) => c !== replaces?.currency);
+  const currency = picked ?? (replaces ? (replaces.currency === "COP" ? "USD" : "COP") : accountCurrency);
+  const foreign = currency !== "COP";
+  const today = todayKey();
+  // El día del que viene la deuda: el del saldo, si ya pasó (igual que la API).
+  const debtDate = !simple && terms.startDate && terms.startDate < today ? terms.startDate : today;
+  const reference = useReferenceRate(currency, debtDate);
+
   const payload = useMemo(() => buildTermsPayload(terms), [terms]);
-  const live = useLiveApi(!simple && step >= 1 && hasTermsData(payload) ? payload : null, engineSolve, 450);
+  const live = useLiveApi(!simple && step >= 1 && hasTermsData(payload) ? { ...payload, currency } : null, engineSolve, 450);
   const result = live.data;
   // Las cuotas las calcula la API, con la misma regla con que se guardan.
   const simpleLive = useLiveApi(
     simple && simpleTotal && simpleCuota && simpleFirst && simpleCuota <= simpleTotal
-      ? { totalAmount: simpleTotal, installmentAmount: simpleCuota, firstDueDate: simpleFirst }
+      ? { totalAmount: simpleTotal, installmentAmount: simpleCuota, firstDueDate: simpleFirst, currency }
       : null,
     previewSimpleCredit,
     300,
@@ -149,6 +175,11 @@ function WizardBody({ onClose, onDone }: { onClose: () => void; onDone: (credit:
     setTried(true);
     if (!canSave || !account) return;
     setSaving(true);
+    const money = {
+      currency,
+      ...(foreign && baseRate ? { fxBaseRate: baseRate } : {}),
+      ...(replaces ? { replacesCreditId: replaces.id } : {}),
+    };
     try {
       let saved: Credit;
       if (simple) {
@@ -158,6 +189,7 @@ function WizardBody({ onClose, onDone }: { onClose: () => void; onDone: (credit:
           totalAmount: simpleTotal!,
           installmentAmount: simpleCuota!,
           firstDueDate: simpleFirst!,
+          ...money,
         });
         // Los datos generales van aparte: el cuerpo de siempre no los lleva.
         try {
@@ -171,10 +203,12 @@ function WizardBody({ onClose, onDone }: { onClose: () => void; onDone: (credit:
           accountId: account,
           name: name.trim(),
           terms: payload,
+          ...money,
           ...generalPayload(general),
         });
       }
-      message.success(simple ? "Crédito creado con sus cuotas" : "Crédito creado con su tabla de amortización");
+      if (replaces) message.success(`«${replaces.name}» quedó en ${CURRENCY_WORDS[currency]}. El de antes se guarda cancelado, con su historia.`);
+      else message.success(simple ? "Crédito creado con sus cuotas" : "Crédito creado con su tabla de amortización");
       bumpData();
       onDone(saved);
       onClose();
@@ -186,7 +220,7 @@ function WizardBody({ onClose, onDone }: { onClose: () => void; onDone: (credit:
   };
 
   return (
-    <>
+    <CurrencyProvider value={currency}>
       <div className="ff-wizard__scroll" ref={scrollRef}>
         <ol className="ff-steps" aria-label="Pasos">
           {STEPS.map((label, k) => (
@@ -227,6 +261,12 @@ function WizardBody({ onClose, onDone }: { onClose: () => void; onDone: (credit:
 
         {step === 1 && (
           <section className="ff-wizard__form" aria-label="Lo que sabes">
+            {replaces && (
+              <p className="ff-note ff-note--info">
+                Escribe los datos de hoy en {CURRENCY_WORDS[currency]}, como salen en el extracto: FerFinance no convierte el saldo solo. «{replaces.name}» queda cancelado con su historia y
+                este lo reemplaza. Lo puedes deshacer mientras no anotes pagos aquí.
+              </p>
+            )}
             <div className="ff-grid2">
               <Field id="wz-name" label="Nombre" error={nameError}>
                 <Input id="wz-name" maxLength={120} value={name} placeholder="Moto, préstamo del banco…" status={nameError ? "error" : undefined} onChange={(e) => setName(e.target.value)} />
@@ -238,10 +278,43 @@ function WizardBody({ onClose, onDone }: { onClose: () => void; onDone: (credit:
                   status={accountError ? "error" : undefined}
                   placeholder={accounts.length ? "Elige la cuenta" : "Primero crea una cuenta"}
                   onChange={(v: string) => setAccount(v)}
-                  options={accounts.map((a) => ({ value: a.id, label: a.name }))}
+                  options={accounts.map((a) => ({ value: a.id, label: a.currency === "COP" ? a.name : `${a.name} (${a.currency})` }))}
                 />
               </Field>
             </div>
+            <div className="ff-field">
+              <div className="ff-field__head">
+                <span className="ff-field__label" aria-hidden="true">
+                  ¿En qué moneda está la deuda?
+                </span>
+              </div>
+              <Segmented
+                aria-label="¿En qué moneda está la deuda?"
+                block
+                value={currency}
+                onChange={(v) => setPicked(v as string)}
+                options={currencies.map((c) => ({ value: c, label: CURRENCY_WORDS[c].replace(/^./, (l) => l.toUpperCase()) }))}
+              />
+              {currency !== accountCurrency && (
+                <p className="ff-field__extra">
+                  La pagas desde una cuenta en {CURRENCY_WORDS[accountCurrency]}: en cada pago escribes cuánto salió y la tasa queda guardada.
+                </p>
+              )}
+            </div>
+            {foreign && (
+              <Field
+                id="wz-fx"
+                label={`Tasa con que la anotas, en pesos por ${unitWord(currency)} (opcional)`}
+                help="trm"
+                extra={
+                  reference
+                    ? `Si la dejas vacía uso la de referencia: ${formatMoneyIn(reference.rate)}, del ${fullDate(reference.date)}.`
+                    : "No hay una tasa guardada: escríbela aquí o trae la TRM en Cuentas › Dólares y euros. Sin ella no se ve la deuda en pesos."
+                }
+              >
+                <MoneyInput id="wz-fx" cents currency="COP" value={baseRate ?? undefined} onChange={(v) => setBaseRate(v ?? null)} />
+              </Field>
+            )}
 
             <Checkbox checked={simple} onChange={(e) => setSimple(e.target.checked)}>
               Intereses incluidos en el total
@@ -312,6 +385,7 @@ function WizardBody({ onClose, onDone }: { onClose: () => void; onDone: (credit:
             <p className="ff-hint">
               {kind ? `${CREDIT_KIND_ICONS[kind]} ${CREDIT_KIND_LABELS[kind]} · ` : ""}
               Se paga desde {accounts.find((a) => a.id === account)?.name ?? "—"}.
+              {foreign ? ` Está en ${CURRENCY_WORDS[currency]}${baseRate || reference ? `; se anota a ${formatMoneyIn(baseRate ?? reference?.rate)} por ${unitWord(currency)}` : ""}.` : ""}
             </p>
             {simple ? (
               simplePreview ? (
@@ -342,16 +416,17 @@ function WizardBody({ onClose, onDone }: { onClose: () => void; onDone: (credit:
           </Button>
         ) : (
           <Button size="large" type="primary" loading={saving} disabled={!canSave} onClick={() => void save()}>
-            Guardar crédito
+            {replaces ? `Pasar a ${CURRENCY_WORDS[currency]}` : "Guardar crédito"}
           </Button>
         )}
       </footer>
-    </>
+    </CurrencyProvider>
   );
 }
 
 /** El resumen de un crédito «como antes» (total y cuota, sin tasa). */
 function SimpleSummary({ preview }: { preview: PlanDraft }) {
+  const formatCop = useWholeFormat();
   const { count, amount, last, total } = preview;
   const end = fullDate(preview.lastKey ?? "");
   return (
@@ -367,6 +442,7 @@ function SimpleSummary({ preview }: { preview: PlanDraft }) {
 
 /** Lo que va saliendo mientras se escribe: la cuota o lo que falta, en una línea. */
 function QuickResult({ result, loading, error }: { result: SolveResponse | null; loading: boolean; error: string | null }) {
+  const formatMoney = useMoneyFormat();
   if (error)
     return (
       <p className="ff-note ff-note--error" role="alert">

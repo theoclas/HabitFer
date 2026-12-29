@@ -103,6 +103,14 @@ export const GLOSSARY = {
     title: "TRM",
     text: "La tasa representativa del mercado: el valor oficial del dólar en pesos de cada día, que publica el Gobierno. FerFinance la puede traer de datos.gov.co (solo descarga el número; no envía nada tuyo).",
   },
+  tasaPago: {
+    title: "La tasa del pago",
+    text: "A cuántos pesos te salió cada dólar (o euro) ese día. Queda guardada con el pago y no cambia aunque la TRM suba o baje después: así el saldo de tu cuenta baja lo que de verdad salió.",
+  },
+  diferenciaCambio: {
+    title: "Diferencia en cambio",
+    text: "Los pesos de más o de menos que te cuesta la deuda solo porque el dólar subió o bajó desde que la anotaste. No es interés ni es un abono: la deuda en dólares sigue siendo la misma.",
+  },
   tasaPresupuesto: {
     title: "Tasa de presupuesto",
     text: "La tasa del dólar o del euro con la que tú decides planear (por ejemplo, un poco más alta que la de hoy, para no quedarte corto). No cambia lo ya anotado: cada movimiento guarda su propia tasa.",

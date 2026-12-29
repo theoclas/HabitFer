@@ -96,6 +96,24 @@ export type MovementItem = {
   fxRate?: number | null;
   /** Es de antes del saldo inicial de su cuenta: ya está dentro de ese saldo y no lo cambia. */
   history?: boolean;
+  /** Lo pagado a un crédito en otra moneda (o desde una cuenta en otra moneda): en su moneda y con su tasa. */
+  creditFx?: OutflowFx | null;
+};
+
+/** El cambio de un pago ya hecho, con la tasa que quedó guardada. */
+export type OutflowFx = {
+  /** Lo que se pagó, en la moneda del crédito. */
+  creditAmount: number;
+  creditCurrency: string;
+  /** Pesos por unidad de la otra moneda, y de qué día (null = falta la tasa). */
+  rate: number | null;
+  rateDate: string | null;
+  principal: number | null;
+  /** La tasa es la del cambio que se hizo; false = la de referencia de ese día (estimada). */
+  real: boolean;
+  base: number | null;
+  /** De lo abonado a capital, los pesos que se deben solo a que la tasa cambió (positivo = costó más). */
+  diff: number | null;
 };
 
 /** Una responsabilidad por pagar que este gasto puede estar pagando. */
@@ -134,6 +152,8 @@ export type MovementTotals = {
   /** De lo pagado a créditos con reparto conocido: lo que bajó la deuda y lo que costó. */
   creditPrincipal?: number;
   creditCost?: number;
+  /** De lo que bajó la deuda en otra moneda, los pesos que se deben solo al cambio de la tasa (ya están en el capital). */
+  creditFxDiff?: number;
 };
 
 export type MovementsResponse = {
@@ -174,6 +194,10 @@ export type CreditInstallment = {
   paidAmount: number | null;
   /** Cuenta de donde salió; null = la del crédito. */
   paidAccountId: string | null;
+  /** Desde una cuenta en otra moneda: lo que salió de ella, en su moneda, y la tasa de ese día. */
+  paidAccountAmount?: number | null;
+  paidFxRate?: number | null;
+  paidFxRateDate?: string | null;
   /** Número de la cuota en la tabla (créditos con tasa). */
   seq: number | null;
   termsId: string | null;
@@ -320,7 +344,7 @@ export type Credit = {
   status: CreditStatus;
   createdAt: string;
   updatedAt: string;
-  account: { id: string; name: string; color: string | null; archived: boolean };
+  account: { id: string; name: string; color: string | null; archived: boolean; currency?: string };
   mode: CreditMode;
   kind: CreditKind | null;
   lenderType: CreditLenderType | null;
@@ -330,7 +354,13 @@ export type Credit = {
   reference: string | null;
   description: string | null;
   holderName: string | null;
+  /** La moneda del crédito: capital, cuotas y pagos van en ella (puede no ser la de la cuenta). */
   currency: string;
+  /** En otra moneda: la tasa con que se anotó la deuda (pesos por unidad) y su día. */
+  fxBaseRate?: number | null;
+  fxBaseDate?: string | null;
+  /** El crédito que reemplazó al pasarlo a otra moneda. */
+  replacesCreditId?: string | null;
   originalPrincipal: number | null;
   disbursementDate: string | null;
   originalTermPeriods: number | null;
@@ -881,7 +911,12 @@ export type LoanTermsPayload = {
   customDefault?: number;
   manualRows?: { dueDate: string; amount: number; principal?: number; interest?: number; insurance?: number; fees?: number }[];
   note?: string;
+  /** Solo para calcular sin guardar: al guardar manda la del crédito. */
+  currency?: string;
 };
+
+/** En qué moneda queda un crédito nuevo y con qué tasa se anota. */
+export type CreditCurrencyPayload = { currency?: string; fxBaseRate?: number; fxBaseDate?: string; replacesCreditId?: string };
 
 /** Datos generales: se agregan o cambian sin recalcular nada. `null` borra el dato. */
 export type GeneralInfoPayload = {
@@ -902,7 +937,7 @@ export type GeneralInfoPayload = {
   installmentsPaidDeclared?: number | null;
 };
 
-export type CreateFinancialPayload = GeneralInfoPayload & { mode: "FINANCIAL"; accountId: string; name: string; terms: LoanTermsPayload };
+export type CreateFinancialPayload = GeneralInfoPayload & CreditCurrencyPayload & { mode: "FINANCIAL"; accountId: string; name: string; terms: LoanTermsPayload };
 
 export type CompleteFinancialPayload = GeneralInfoPayload & {
   /** La versión de condiciones que viste (0 si no tenía): si cambió mientras tanto, la API responde 409. */
@@ -925,13 +960,15 @@ export type DueItem = {
   daysLate?: number;
   /** Cuota de un crédito con tasa: se paga con «Registrar pago» en su crédito, no con «Pagar». */
   financial?: boolean;
+  /** La moneda del crédito si no es pesos (`amount` va en ella). */
+  currency?: string;
 };
 
 export type FinanceProjectionMonth = {
   month: string;
   label: string;
   total: number;
-  installments: { id: string; creditId: string; creditName: string; dueDate: string; amount: number }[];
+  installments: { id: string; creditId: string; creditName: string; dueDate: string; amount: number; currency?: string }[];
 };
 
 export type AccountBalance = {
@@ -965,6 +1002,8 @@ export type FinanceSummary = {
     available: number;
     committed: number;
     overdue: number;
+    /** De lo que bajó la deuda en otra moneda, los pesos que se deben solo al cambio de la tasa. */
+    creditFxDiff?: number;
   };
   recent: MovementItem[];
   movementCount: number;
@@ -1082,10 +1121,12 @@ export type ShortcutPayload = {
   categoryId?: string | null;
   merchant?: string;
 };
-export type CreditPayload = { accountId: string; name: string; totalAmount: number; installmentAmount: number; firstDueDate: string };
-export type CreditUpdate = GeneralInfoPayload & { name?: string; accountId?: string; status?: CreditStatus; installmentAmount?: number };
-export type ReplanPayload = { count: number; amount: number; firstDueDate: string; lastAmount?: number };
-export type PayPayload = { paidDate?: string; paidAmount?: number; accountId?: string };
+export type CreditPayload = CreditCurrencyPayload & { accountId: string; name: string; totalAmount: number; installmentAmount: number; firstDueDate: string };
+export type CreditUpdate = GeneralInfoPayload & { name?: string; accountId?: string; status?: CreditStatus; installmentAmount?: number; fxBaseRate?: number; fxBaseDate?: string };
+export type ReplanPayload = { count: number; amount: number; firstDueDate: string; lastAmount?: number; currency?: string };
+/** Desde una cuenta en otra moneda: lo que salió de ella o la tasa (uno de los dos; el otro lo calcula la API). */
+export type ExchangeInput = { accountAmount?: number; fxRate?: number };
+export type PayPayload = ExchangeInput & { paidDate?: string; paidAmount?: number; accountId?: string };
 export type InstallmentUpdate = { dueDate?: string; amount?: number };
 export type ReconcileResult = { account: FinanceAccount; adjustment: number; previousBalance: number; duplicate: boolean };
 export type FinanceImportReport = {
@@ -1230,8 +1271,14 @@ export type CreditPayment = {
   kind: CreditPaymentKind;
   status: CreditPaymentStatus;
   date: string;
+  /** En la moneda del crédito. */
   amount: number;
   accountId: string;
+  currency?: string;
+  /** Desde una cuenta en otra moneda: lo que salió de ella (null = lo mismo que `amount`) y la tasa. */
+  accountAmount?: number | null;
+  fxRate?: number | null;
+  fxRateDate?: string | null;
   termsId: string | null;
   extraAmount: number;
   extraDate: string | null;
@@ -1244,7 +1291,7 @@ export type CreditPayment = {
   allocations: CreditPaymentAllocation[];
 };
 
-export type CreditPaymentInput = {
+export type CreditPaymentInput = ExchangeInput & {
   kind: CreditPaymentKind;
   date: string;
   amount: number;
@@ -1267,11 +1314,56 @@ export type InstallmentEffect = {
   charged: string;
 };
 
+/** Cómo sale de la cuenta un pago cuando el crédito o la cuenta no están en pesos. */
+export type PaymentExchange = {
+  creditCurrency: string;
+  accountCurrency: string;
+  accountAmount: number | null;
+  /** Pesos por unidad de la otra moneda, y de qué día. */
+  rate: number | null;
+  rateDate: string | null;
+  real: boolean;
+  /** Falta decir lo que salió: el valor es una propuesta con la tasa de referencia. */
+  suggested: boolean;
+  reference: { rate: number; date: string } | null;
+  warning: string | null;
+  base: number | null;
+  baseRate: number | null;
+  /** Lo que se debe solo a que la tasa cambió desde que se anotó la deuda. */
+  diff: number | null;
+};
+
+/** Un crédito en otra moneda visto en pesos, con lo que cambió la tasa aparte (`GET /credits/:id/fx`). */
+export type CreditFx = {
+  currency: string;
+  today: string;
+  base: { rate: number; date: string | null } | null;
+  reference: { rate: number; date: string; source: FxSource } | null;
+  position: {
+    outstanding: string;
+    outstandingBase: string | null;
+    outstandingAtStart: string | null;
+    unrealized: string | null;
+    realized: string | null;
+    principal: string;
+    principalBase: string | null;
+    costsBase: string | null;
+    paid: string;
+    paidBase: string | null;
+    averageRate: string | null;
+    withoutRate: number;
+  } | null;
+  history: (OutflowFx & { id: string; source: "payment" | "installment"; date: string; accountName: string; accountCurrency: string; accountAmount: number })[];
+  replaces: { id: string; canUndo: boolean } | null;
+};
+
 export type PaymentPreview = {
   kind: CreditPaymentKind;
   date: string;
   amount: number;
   accountId: string;
+  currency?: string;
+  exchange?: PaymentExchange | null;
   allocations: CreditPaymentAllocation[];
   installments: InstallmentEffect[];
   totals: PaymentTotals;
@@ -2644,6 +2736,8 @@ export type FinanceBalance = {
       projectedCapital: number;
       projectedCosts: number;
       projectedUnsplit: number;
+      /** Créditos en otra moneda: de lo abonado a capital, lo que se debe solo al cambio de la tasa (ya está en `capital`). */
+      fxDiff?: number;
       items: BalanceDebtRow[];
     };
     daily: { total: number; items: (BalanceRow & { pct: number | null })[] };
