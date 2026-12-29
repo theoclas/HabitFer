@@ -478,8 +478,8 @@ errores.
 errores.
 - **MySQL local, con datos de prueba:** 48 comprobaciones de punta a punta. Las líneas de los 13 meses suman, la cobertura da
   lo mismo que a mano, y una cuota adelantada con un abono se descuenta una sola vez.
-- **Contra producción, solo leyendo:** el código nuevo corrió en un contenedor aparte, con las escrituras bloqueadas. Deudas,
-  compromiso y metas dieron igual, y lo que salió en el mes según Salud es lo mismo que dice Balance, al centavo.
+- **Contra producción, solo leyendo:** el código nuevo corrió en un contenedor aparte, con las escrituras bloqueadas. Las deudas,
+  las metas y el compromiso del mes que viene dieron igual (el de este mes suma ahora las deudas terminadas), y lo que salió en el mes según Salud es lo mismo que dice Balance, al centavo.
 - **Navegador:** Salud en el teléfono (375 px) y en el computador (1280 px), en claro y en oscuro. Los fijos, Balance y
   «Anotar», solo en el teléfono y en oscuro.
 
