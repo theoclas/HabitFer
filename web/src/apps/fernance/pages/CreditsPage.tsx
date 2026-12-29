@@ -4,10 +4,13 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { todayKey } from "../../../utils/dates";
 import { apiErrorMessage } from "../../habitfer/format";
-import { downloadXlsx, fetchCredits, fetchCreditsOverview } from "../api";
+import { downloadXlsx, fetchCredits, fetchCreditsDashboard, fetchCreditsOverview } from "../api";
 import { CardsSection } from "../components/card/CardsSection";
 import { ScopeSelector } from "../components/ScopeSelector";
 import { EmptyState, longDate } from "../components/bits";
+import { CashflowCard, CommitmentCard } from "../components/dashboard/CashflowCard";
+import { DebtDonut } from "../components/dashboard/DebtDonut";
+import { DebtEvolutionCard } from "../components/dashboard/DebtEvolutionCard";
 import { CreditWizard } from "../components/credit/CreditWizard";
 import { DebtFreePath } from "../components/credit/DebtFreePath";
 import { PayMoreSlider } from "../components/forecast/PayMoreSlider";
@@ -17,7 +20,7 @@ import { useFinanceContext } from "../context/FinanceContext";
 import { CREDIT_KIND_ICONS, capitalProgressSince, creditTags } from "../credit-form";
 import { creditFacts, creditStateText, kindText, requiredPayment } from "../credit-facts";
 import { dueLabel, formatMoney, formatMoneyIn, fullDate, monthYear, keepMoneyTogether } from "../money";
-import type { Credit, CreditsOverview } from "../types";
+import type { Credit, CreditsDashboard, CreditsOverview } from "../types";
 
 const BASE = "/app/fernance";
 type Tab = "active" | "done";
@@ -322,12 +325,41 @@ function CreditKpis({ o, today }: { o: CreditsOverview; today: string }) {
   );
 }
 
+/** Los bloques de la página, para llegar a cada uno sin bajar toda la pantalla. */
+const JUMPS = [
+  { id: "ff-dash-mes", label: "Este mes" },
+  { id: "ff-dash-evolucion", label: "Evolución" },
+  { id: "ff-dash-reparto", label: "Reparto" },
+  { id: "ff-dash-caja", label: "Flujo de caja" },
+  { id: "ff-dash-lista", label: "Mis créditos" },
+];
+function JumpNav() {
+  const go = (id: string) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "start" });
+    el.focus({ preventScroll: true });
+  };
+  return (
+    <nav className="ff-jump" aria-label="Ir a una parte de Créditos">
+      {JUMPS.map((j) => (
+        <button key={j.id} type="button" onClick={() => go(j.id)}>
+          {j.label}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
 export function CreditsPage() {
   const navigate = useNavigate();
   const { scopeParams, accounts, dataVersion } = useFinanceContext();
   const [credits, setCredits] = useState<Credit[] | null>(null);
   const [overview, setOverview] = useState<CreditsOverview | null>(null);
   const [overviewError, setOverviewError] = useState<string | null>(null);
+  const [dash, setDash] = useState<CreditsDashboard | null>(null);
+  const [dashError, setDashError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("active");
   const [createOpen, setCreateOpen] = useState(false);
@@ -356,6 +388,16 @@ export function CreditsPage() {
     }
   }, []);
 
+  const loadDash = useCallback(async () => {
+    try {
+      setDashError(null);
+      setDash(await fetchCreditsDashboard());
+    } catch (err) {
+      setDash(null);
+      setDashError(apiErrorMessage(err, "No se pudo calcular tu mes ni tu flujo de caja."));
+    }
+  }, []);
+
   useEffect(() => {
     setCredits(null);
   }, [scopeParams]);
@@ -367,6 +409,10 @@ export function CreditsPage() {
   useEffect(() => {
     void loadOverview();
   }, [loadOverview, dataVersion]);
+
+  useEffect(() => {
+    void loadDash();
+  }, [loadDash, dataVersion]);
 
   const exportAll = async () => {
     setExporting(true);
@@ -462,14 +508,32 @@ export function CreditsPage() {
       )}
       {overview && overview.counts.active + overview.counts.finished > 0 && (
         <section className="ff-credits-top" aria-label="Todos tus créditos">
+          {overview.counts.active > 0 && <JumpNav />}
           <DebtFreePath overview={overview} />
-          {overview.counts.active > 0 && <PayMoreSlider />}
           <CreditKpis o={overview} today={today} />
+          {overview.counts.active > 0 && (
+            <>
+              {dashError && (
+                <div className="ff-note ff-note--error" role="alert">
+                  {dashError}{" "}
+                  <Button size="small" onClick={() => void loadDash()}>
+                    Reintentar
+                  </Button>
+                </div>
+              )}
+              {!dash && !dashError && <Skeleton active paragraph={{ rows: 3 }} />}
+              {dash && <CommitmentCard d={dash} />}
+              <DebtEvolutionCard />
+              <PayMoreSlider />
+              {overview.distribution && <DebtDonut d={overview.distribution} />}
+              {dash && <CashflowCard d={dash} />}
+            </>
+          )}
           {scoped && <p className="ff-hint">Estas cifras son de todos tus créditos; la lista de abajo, de lo que escogiste.</p>}
         </section>
       )}
 
-      <div className="ff-toolbar">
+      <div className="ff-toolbar" id="ff-dash-lista" tabIndex={-1}>
         <ScopeSelector />
         <Segmented
           aria-label="Qué créditos ver"

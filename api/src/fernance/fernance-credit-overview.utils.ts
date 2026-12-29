@@ -91,6 +91,24 @@ export type DebtTotals = {
   estimated: boolean;
 };
 
+/**
+ * Reparte 100 % entre valores con un decimal, de modo que lo que se muestra sume 100 (lo que falta por el redondeo va a
+ * los que más perdieron al redondear).
+ */
+export function percentShares(values: Dec[]): number[] {
+  const total = values.reduce((s, v) => s.plus(v), ZERO);
+  if (total.lte(0)) return values.map(() => 0);
+  const exact = values.map((v) => v.times(1000).div(total));
+  const out = exact.map((v) => v.floor().toNumber());
+  const missing = 1000 - out.reduce((s, v) => s + v, 0);
+  exact
+    .map((v, i) => ({ i, rest: v.minus(v.floor()) }))
+    .sort((a, b) => b.rest.comparedTo(a.rest) || a.i - b.i)
+    .slice(0, missing)
+    .forEach(({ i }) => (out[i] += 1));
+  return out.map((v) => v / 10);
+}
+
 const toMoney = (d: Dec) => Number(d.toDecimalPlaces(2).toFixed(2));
 
 /** Los totales del compromiso de un mes (en pesos, con tu parte) y las deudas a las que no les alcanza lo planeado. */
@@ -400,6 +418,59 @@ export function buildCreditsOverview(
   );
   const next = own.find((c) => c.endDate) ?? null;
 
+  // Cuánto es cada crédito dentro del «Capital pendiente»: las mismas filas y el mismo redondeo que ese total.
+  const withPrincipal = active.filter(
+    (c) =>
+      c.mode === 'FINANCIAL' &&
+      c.principalOutstanding !== null &&
+      pesos(c, c.principalOutstanding).gt(0),
+  );
+  const shares = percentShares(
+    withPrincipal.map((c) => pesos(c, c.principalOutstanding)),
+  );
+  const distribution = {
+    total: toMoney(principalOutstanding),
+    slices: withPrincipal.map((c, i) => {
+      const p = positions?.get(c.id) ?? null;
+      const plan = planOf.get(`credit:${c.id}`);
+      return {
+        creditId: c.id,
+        name: c.name,
+        /** Todo lo de aquí va en pesos (lo de otra moneda, con la tasa de referencia). */
+        converted: (c.currency ?? 'COP') !== 'COP',
+        ownership: c.ownership,
+        principal: toMoney(pesos(c, c.principalOutstanding)),
+        pct: shares[i],
+        currentDebt: p ? toMoney(pesos(c, p.currentDebt)) : null,
+        accruedInterest: p
+          ? toMoney(pesos(c, p.interest).plus(pesos(c, p.lateInterest)))
+          : null,
+        pendingCost: p ? toMoney(pesos(c, p.pendingCost)) : null,
+        projectedTotal: p ? toMoney(pesos(c, p.projectedTotal)) : null,
+        payoffDate: plan ? plan.payoffDate : lastPendingDate(c),
+      };
+    }),
+    /** Lo que se debe y no está en la dona: créditos sin tasa (no dicen cuánto es capital) y tarjetas. */
+    apart: [
+      ...active
+        .filter((c) => c.mode !== 'FINANCIAL' && c.pendingTotal > 0)
+        .map((c) => ({
+          id: c.id,
+          kind: 'credit' as const,
+          name: c.name,
+          amount: toMoney(pesos(c, c.pendingTotal)),
+        })),
+      ...cardsWithDebt
+        .filter((c) => c.baseDebt !== null)
+        .map((c) => ({
+          id: c.id,
+          kind: 'card' as const,
+          name: c.name,
+          amount: toMoney(dec(c.baseDebt ?? -c.balance)),
+        })),
+    ],
+  };
+
   return {
     today: todayKey,
     /** Los valores van en pesos; lo de otra moneda, con la tasa de referencia más reciente (estimado). */
@@ -421,6 +492,7 @@ export function buildCreditsOverview(
     othersPending: toMoney(othersPending),
     /** Capital pendiente de los créditos con información financiera (los demás no lo dicen). */
     principalOutstanding: toMoney(principalOutstanding),
+    distribution,
     month: {
       key: month,
       total: toMoney(monthTotal),

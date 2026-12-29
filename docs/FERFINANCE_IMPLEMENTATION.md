@@ -41,7 +41,8 @@ de los créditos) está en producción desde el 21 dic 2026 (82c5f16). La fase 2
 producción desde el 28 dic 2026 (79d8239). La fase 3 (integridad del balance) está en producción
 desde el 28 dic 2026 (5877aac). La fase 4 (créditos en dólares) está en producción desde el
 28 dic 2026 (60dbd88). La fase 5 (salud financiera) está en
-producción desde el 28 dic 2026 (b3c8958). El detalle está en [Auditoría de créditos](#auditoría-de-créditos-desde-el-20-dic-2026).
+producción desde el 28 dic 2026 (b3c8958). La fase 6 (tablero de créditos con gráficas), la última, está lista en la
+rama `ferfinance` y espera el «sí» de la persona para desplegarla. El detalle está en [Auditoría de créditos](#auditoría-de-créditos-desde-el-20-dic-2026).
 
 ## Auditoría de créditos (desde el 20 dic 2026)
 
@@ -491,6 +492,61 @@ errores.
 **Límites conocidos:**
 - Un ingreso suelto que no es extraordinario ni está en los fijos no se cuenta como de cada mes: la pantalla lo dice.
 - Reconocer un fijo pagado a mano pide la misma categoría y un valor parecido (hasta 50 % de diferencia).
+
+### Fase 6: tablero de créditos con gráficas
+
+La pantalla Créditos responde de un vistazo cuánto se debe, cuánto toca este mes, cuándo se termina, qué deuda atacar
+primero y cuánto se ahorra abonando. Sin cambios en la base de datos: todo es lectura o proyección, y nada se guarda.
+
+**Qué se ve, en orden** (con botones para saltar a cada parte):
+
+- **Tu camino** y los seis indicadores de la fase 1, como estaban.
+- **Tu compromiso del mes** (este o el próximo): cuotas mínimas, pagos planificados, abonos adicionales, pagos
+  extraordinarios, pagos realizados, lo que falta, qué parte del ingreso se va en deudas y cuánto queda. Sin ingreso
+  mensual anotado no inventa el porcentaje: pide escribirlo.
+- **Cómo baja tu deuda:** tres escenarios (solo las cuotas; tu plan; tu plan con abonos y las cuotas liberadas). La
+  gráfica cambia entre pendiente, pagado, intereses y abonos, y la tabla compara fecha final, total por pagar, intereses y
+  ahorro potencial. Se puede escribir un abono mensual y uno de una sola vez con su fecha.
+- **¿Cuál deuda atacar primero?** Las cuatro estrategias de Planear, con su razón, su fecha y su ahorro.
+- **¿En qué está repartida tu deuda?** Dona del capital por crédito; al tocar uno sale su detalle. Hasta ocho porciones; las
+  demás se juntan en «Otros».
+- **Tu flujo de caja:** ingresos, responsabilidades, cuotas y tarjetas, abonos, gastos personales, ahorro y dinero libre.
+  Lo real va sólido y sale de los movimientos; lo proyectado va rayado y sale de los fijos y los planes.
+
+Todas las gráficas tienen su tabla.
+
+**Reglas de cálculo:**
+
+- En cada mes de cada escenario: capital de hoy = pendiente + pagado, y lo pagado = capital + intereses + cargos, al centavo.
+- Ahorro potencial = intereses y cargos pagando solo las cuotas − los del escenario. Si un escenario no termina, no se
+  compara.
+- De las deudas compartidas cuenta la parte propia; las de alguien a quien se ayuda no cuentan. La dona, como «Capital
+  pendiente», las muestra completas, y la pantalla lo dice.
+- Una tarjeta solo informa el mínimo de su último extracto. Desde ahí, «solo las cuotas» usa lo que se planea pagar, que
+  cuenta como cuota y no como abono en los tres escenarios.
+- Comprar con tarjeta no saca plata ese día: cuenta al pagarla, en «Cuotas y tarjetas». Las transferencias entre cuentas
+  propias no son ni ingreso ni gasto.
+- Dinero libre = ingresos − lo que sale, con la misma fórmula en lo real y en lo proyectado.
+- Las partes de la dona siempre suman 100 % y su total es el capital pendiente del indicador.
+
+**Error que se encontró y se corrigió:** con un paso «al terminar X, pasar a Y», las estrategias contaban dos veces la
+cuota que X liberaba: en los pagos de Y y otra vez como plata libre. Ahora la que ya tiene destino no se suma
+(`redirectedMonthly` en `plan-projection.ts`, `passedOn` en `strategies.ts`). Solo cambia para quien tenga un paso así.
+
+**API:** `GET /fernance/forecast/dashboard` y `POST /fernance/forecast/evolution` (no guarda nada; valida los datos y tiene
+límite de peticiones). `GET /fernance/credits/overview` trae además `distribution`.
+
+**Archivos nuevos:** `engine/debt-evolution.ts`, `fernance-cashflow.utils.ts` y `fernance-dashboard.service.ts` en la API;
+`dashboard.ts` y `components/dashboard/` (`CashflowCard`, `DebtDonut`, `DebtEvolutionCard`) en la web.
+
+**Pruebas (29 dic 2026):**
+
+- API: 1.073 pasan. Entre las nuevas: casos hechos a mano, 150 combinaciones al azar que cuadran al centavo, aislamiento
+  entre usuarios y que el tablero no escribe nada. Web: 200 pasan. Tipos y construcción, bien.
+- Las pruebas privadas con los créditos reales, fuera de git, siguen iguales.
+- Base local con datos inventados: 41 comprobaciones entre pantallas, todas bien.
+- Navegador, con datos inventados: a 375 y a 1280 px, en claro y en oscuro.
+- Falta comparar con producción, solo leyendo; se hace al desplegar.
 
 ## Informe final (sección 35)
 

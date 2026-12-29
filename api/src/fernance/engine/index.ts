@@ -13,6 +13,7 @@ export * from './cashflow';
 export * from './charges';
 export * from './credit-charts';
 export * from './dates';
+export * from './debt-evolution';
 export * from './debt-position';
 export * from './decimal';
 export * from './errors';

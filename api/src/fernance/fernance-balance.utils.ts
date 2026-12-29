@@ -62,7 +62,13 @@ export const DEBT_KEYS = new Set(['deudas']);
 
 export type BalanceGranularity = 'day' | 'week' | 'month';
 
-export type BalanceAccount = { id: string; name: string; currency: string };
+export type BalanceAccount = {
+  id: string;
+  name: string;
+  currency: string;
+  /** Solo para el flujo de caja: a dónde va una transferencia (pagar una tarjeta, ahorrar u otra cuenta). */
+  kind?: 'CARD' | 'SAVINGS' | 'CASH';
+};
 
 export type BalanceCategory = {
   id: string;
@@ -110,6 +116,10 @@ export type BalanceDebtPayment = {
   base?: number | null;
   /** De lo abonado a capital, los pesos que se deben solo a que la tasa cambió (ya están en el capital). */
   fxDiff?: number | null;
+  /** De lo que salió, lo que fue abono a capital aparte de las cuotas. */
+  extra?: number | null;
+  /** Es de alguien a quien ayudas (no es una deuda tuya). */
+  helping?: boolean;
   createdAt: string | null;
 };
 
@@ -171,6 +181,8 @@ export type BalanceInput = {
   pendingInstallments: BalancePendingInstallment[];
   /** Los fijos (ingresos, responsabilidades y transferencias), también los pausados (por sus nombres). */
   recurrings: BalanceRecurring[];
+  /** Devuelve también el flujo de caja de cada mes (cuentas de plata, con `kind` en las cuentas). */
+  cashflow?: boolean;
 };
 
 type Section =
@@ -216,6 +228,12 @@ type Flow = {
   shown?: Dec;
   /** Pago de un crédito en otra moneda: la diferencia en cambio, en pesos. */
   fxDiff?: Dec;
+  /** Una transferencia: qué cuenta está al otro lado y si es de un fijo. */
+  other?: BalanceAccount['kind'];
+  fromRecurring?: boolean;
+  /** De un pago a un crédito, lo que fue abono; o que la deuda es de alguien a quien ayudas. */
+  extraPaid?: Dec;
+  helping?: boolean;
 };
 
 const money = (d: Dec) => Number(cents(d).toFixed(2));
@@ -425,6 +443,67 @@ function totalsOf(flows: Flow[]): Totals {
   return t;
 }
 
+/** El flujo de caja de un mes (o de lo que falta de él), en la moneda de lo que se mira. */
+export type CashParts = {
+  /** Ingresos de cada mes y extraordinarios. */
+  income: number;
+  extraIncome: number;
+  /** Lo que sacaste de tus ahorros e inversiones (más de lo que apartaste). */
+  fromSavings: number;
+  /** Gastos del día a día. */
+  personal: number;
+  /** Responsabilidades y lo que ayudas a pagar. */
+  responsibilities: number;
+  /** Cuotas de créditos y pagos a tarjetas, con sus intereses y seguros. */
+  installments: number;
+  /** Abonos aparte de las cuotas. */
+  extraPayments: number;
+  /** Lo que apartaste para ahorrar o invertir. */
+  savings: number;
+};
+
+/**
+ * El flujo de caja de unos movimientos: las reglas del Balance, pero mirando solo la plata que se mueve. Comprar con una
+ * tarjeta no saca plata; pagarla, sí: por eso lo que se mira son las cuentas de plata, sin tarjetas ni inversiones, y
+ * una transferencia a una tarjeta cuenta con las cuotas.
+ */
+function cashOf(flows: Flow[]): CashParts {
+  let income = ZERO;
+  let extraIncome = ZERO;
+  let personal = ZERO;
+  let responsibilities = ZERO;
+  let installments = ZERO;
+  let extraPayments = ZERO;
+  let savings = ZERO;
+  for (const f of flows) {
+    if (f.row?.extra) extraIncome = extraIncome.plus(f.income);
+    else income = income.plus(f.income);
+    personal = personal.plus(f.out.daily);
+    responsibilities = responsibilities.plus(f.out.fixed);
+    const debt = f.out.capital.plus(f.out.costs).plus(f.out.unsplit);
+    if (f.helping) responsibilities = responsibilities.plus(debt);
+    else {
+      const extra = f.extraPaid ?? ZERO;
+      extraPayments = extraPayments.plus(extra);
+      installments = installments.plus(debt.minus(extra));
+    }
+    if (f.other === 'CARD') installments = installments.minus(f.transfer);
+    else if (f.other === 'SAVINGS') savings = savings.minus(f.transfer);
+    else if (f.fromRecurring && f.transfer.isNegative())
+      responsibilities = responsibilities.minus(f.transfer);
+  }
+  return {
+    income: money(income),
+    extraIncome: money(extraIncome),
+    fromSavings: money(maxZero(savings.neg())),
+    personal: money(personal),
+    responsibilities: money(responsibilities),
+    installments: money(installments),
+    extraPayments: money(extraPayments),
+    savings: money(maxZero(savings)),
+  };
+}
+
 export function buildBalance(input: BalanceInput) {
   const { range, today, scope, accounts, categories } = input;
   const window = balanceWindow(range, today);
@@ -574,6 +653,10 @@ export function buildBalance(input: BalanceInput) {
       if (toIn && tx.toAccountId)
         f.deltas.push({ accountId: tx.toAccountId, amount: arrived });
       // Lo que se movió (para la lista del día), aunque sea entre tus cuentas y no cambie el total.
+      f.other = accounts.get(
+        (fromIn ? tx.toAccountId : tx.accountId) ?? '',
+      )?.kind;
+      f.fromRecurring = tx.recurringId !== null;
       f.shown = view(tx.amount, tx.accountId, tx.dateKey) ?? ZERO;
       if (fromIn && !toIn) f.transfer = f.shown.neg();
       else if (toIn && !fromIn && tx.toAccountId) {
@@ -672,7 +755,10 @@ export function buildBalance(input: BalanceInput) {
         ? dec(p.base)
         : view(p.amount, p.accountId, p.dateKey);
     if (input.currency === 'COP' && p.fxDiff) f.fxDiff = dec(p.fxDiff);
+    f.helping = !!p.helping;
     if (v && p.amount > 0) {
+      if (p.extra)
+        f.extraPaid = minDec(cents(v.times(p.extra).div(p.amount)), v);
       if (p.parts) {
         // En la moneda de lo que se mira, con la misma tasa del pago (sin conversión, las partes quedan exactas).
         const k = v.div(p.amount);
@@ -742,6 +828,10 @@ export function buildBalance(input: BalanceInput) {
         } else {
           f.shown = v;
           f.transfer = out ? v.neg() : v;
+          f.other = accounts.get(
+            (out ? r.toAccountId : r.accountId) ?? '',
+          )?.kind;
+          f.fromRecurring = true;
         }
         flows.push(f);
       }
@@ -1036,6 +1126,20 @@ export function buildBalance(input: BalanceInput) {
       count: t.count,
     };
   });
+
+  // ---------------------------------------------------------------- flujo de caja (tablero de créditos)
+  const cashflow = input.cashflow
+    ? {
+        months: window.months.map((month) => {
+          const list = flows.filter(
+            (f) => !f.projected && f.date.slice(0, 7) === month,
+          );
+          return { month, count: list.length, ...cashOf(list) };
+        }),
+        /** Lo que se espera de hoy al final del periodo, sin las cuotas: esas salen de tus planes. */
+        expected: cashOf(projected.filter((f) => f.section !== 'debts')),
+      }
+    : undefined;
 
   // ---------------------------------------------------------------- comparado con el periodo anterior
   const prevRange = window.previous;
@@ -1366,6 +1470,7 @@ export function buildBalance(input: BalanceInput) {
       },
     },
     months,
+    ...(cashflow ? { cashflow } : {}),
     movements,
     insights: insights.slice(0, MAX_INSIGHTS),
     notes,

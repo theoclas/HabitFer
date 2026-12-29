@@ -40,6 +40,7 @@ import {
   FernanceGoalsController,
   FernanceScenariosController,
 } from './fernance-forecast.controller';
+import { FernanceDashboardService } from './fernance-dashboard.service';
 import { FernanceForecastService } from './fernance-forecast.service';
 import { FernanceGoalsService } from './fernance-goals.service';
 import { FernanceCardsService } from './fernance-cards.service';
@@ -115,6 +116,7 @@ import { FinanceExportService } from './finance-export.service';
     FernancePlansService,
     FernancePlanningService,
     FernanceForecastService,
+    FernanceDashboardService,
     FernanceGoalsService,
     FernanceAlertsService,
     FernancePurchasesService,

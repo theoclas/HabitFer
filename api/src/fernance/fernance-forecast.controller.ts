@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   Param,
   Patch,
   Post,
@@ -18,6 +19,7 @@ import {
 } from '../common/decorators/current-user.decorator';
 import {
   CapacityDto,
+  EvolutionDto,
   GoalDto,
   PreviewScenarioDto,
   ProjectionQuery,
@@ -26,6 +28,7 @@ import {
   StrategiesDto,
   UpdateGoalDto,
 } from './dto/forecast.dto';
+import { FernanceDashboardService } from './fernance-dashboard.service';
 import { FernanceForecastService } from './fernance-forecast.service';
 import { FernanceGoalsService } from './fernance-goals.service';
 
@@ -39,7 +42,10 @@ const PREVIEW_LIMIT = { default: { limit: 300, ttl: 60000 } };
 @Controller('fernance/forecast')
 @UseGuards(JwtAuthGuard)
 export class FernanceForecastController {
-  constructor(private forecast: FernanceForecastService) {}
+  constructor(
+    private forecast: FernanceForecastService,
+    private dashboard: FernanceDashboardService,
+  ) {}
 
   @Get('projection')
   projection(
@@ -74,6 +80,20 @@ export class FernanceForecastController {
   @Throttle(PREVIEW_LIMIT)
   strategies(@CurrentUser() user: AuthUserPayload, @Body() dto: StrategiesDto) {
     return this.forecast.strategies(user.userId, dto);
+  }
+
+  /** Tablero de créditos: el compromiso frente a tus ingresos y el flujo de caja mes a mes (real y proyectado). */
+  @Get('dashboard')
+  dashboardView(@CurrentUser() user: AuthUserPayload) {
+    return this.dashboard.view(user.userId);
+  }
+
+  /** Tablero de créditos: cómo baja la deuda en tres escenarios. Nada se guarda. */
+  @Post('evolution')
+  @HttpCode(200)
+  @Throttle(PREVIEW_LIMIT)
+  evolution(@CurrentUser() user: AuthUserPayload, @Body() dto: EvolutionDto) {
+    return this.dashboard.evolution(user.userId, dto);
   }
 
   /** «¿Qué pasa si pagas más?»: todos los puntos del deslizador de una vez. */

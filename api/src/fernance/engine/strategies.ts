@@ -102,6 +102,11 @@ export interface StrategyDebt {
   closes: boolean;
   /** De un solo pago (un préstamo de un amigo, una compra a una cuota): al terminarla no queda plata libre cada mes. */
   oneTime?: boolean;
+  /**
+   * De `monthly`, lo que un paso «al terminar esta…» de otro plan ya se lleva: esa otra deuda lo trae en sus pagos, así
+   * que al sumar lo que liberas no se cuenta otra vez.
+   */
+  passedOn?: DecLike;
   /** Lo que ya le abonaste a su próxima cuota (la primera desde hoy): lo que pide al mes es la cuota completa. */
   nextPaid?: DecLike;
 }
@@ -146,8 +151,19 @@ export interface SimResult {
   unused: string;
   /** Lo que se debe al final de cada mes. */
   balances: { month: string; balance: string }[];
+  /** Lo de cada mes, con todas las deudas juntas (los mismos meses de `balances`). */
+  months: SimMonth[];
   /** Las deudas en el orden en que terminan. */
   timeline: { key: string; name: string; payoffDate: DateKey }[];
+}
+
+/** Un mes de la simulación: lo que se pagó (intereses + cargos + capital) y, de eso, lo que pasa de lo obligatorio. */
+export interface SimMonth {
+  month: string;
+  interest: string;
+  charges: string;
+  paid: string;
+  voluntary: string;
 }
 
 const HALF_CENT = dec('0.005');
@@ -246,6 +262,7 @@ export function strategyDebtFrom(
     closes: p.payoffDate !== null,
     oneTime: p.freed?.kind === 'ONE_TIME',
     nextPaid: cop(o.nextPaid ?? 0),
+    passedOn: cop(p.freed?.redirectedMonthly ?? 0),
   };
 }
 
@@ -333,12 +350,17 @@ export function simulateDebts(debts: StrategyDebt[], o: SimOptions): SimResult {
     startMonth,
   );
   const balances: { month: string; balance: string }[] = [];
+  const months: SimMonth[] = [];
   let carry = ZERO;
 
   for (let n = 0; n < MAX_MONTHS; n++) {
     if (states.every((s) => s.closed || s.stuck)) break;
     const month = addMonthsKey(`${firstMonth}-01`, n).slice(0, 7);
     let pool = carry;
+    let monthInterest = ZERO;
+    let monthCharges = ZERO;
+    let monthPaid = ZERO;
+    let monthVoluntary = ZERO;
     if (month >= startMonth) pool = pool.plus(extra);
     for (const l of lumps) if (l.month === month) pool = pool.plus(l.amount);
 
@@ -359,7 +381,9 @@ export function simulateDebts(debts: StrategyDebt[], o: SimOptions): SimResult {
       }
       const lastMonth = monthOf(rows[rows.length - 1].date);
       if (o.rollover && !had && month > lastMonth)
-        pool = pool.plus(cents(s.d.monthly));
+        pool = pool.plus(
+          maxDec(cents(dec(s.d.monthly).minus(s.d.passedOn ?? 0)), ZERO),
+        );
     }
 
     for (const key of priority) {
@@ -390,6 +414,12 @@ export function simulateDebts(debts: StrategyDebt[], o: SimOptions): SimResult {
         s.charges = s.charges.plus(charges);
         s.paid = s.paid.plus(payment);
         s.extra = s.extra.plus(give);
+        monthInterest = monthInterest.plus(interest);
+        monthCharges = monthCharges.plus(charges);
+        monthPaid = monthPaid.plus(payment);
+        monthVoluntary = monthVoluntary.plus(
+          maxDec(payment.minus(cents(row.required)), ZERO),
+        );
         if (give.gt(0)) s.extraStarted = true;
         s.lastRequired = cents(row.required);
         s.lastDate = row.date;
@@ -417,6 +447,13 @@ export function simulateDebts(debts: StrategyDebt[], o: SimOptions): SimResult {
       }
     }
     carry = pool;
+    months.push({
+      month,
+      interest: moneyStr(monthInterest),
+      charges: moneyStr(monthCharges),
+      paid: moneyStr(monthPaid),
+      voluntary: moneyStr(monthVoluntary),
+    });
     balances.push({
       month,
       balance: moneyStr(
@@ -455,6 +492,7 @@ export function simulateDebts(debts: StrategyDebt[], o: SimOptions): SimResult {
     totalPaid: sum((s) => s.paid),
     unused: moneyStr(allDone ? carry : ZERO),
     balances,
+    months,
     timeline: states
       .filter((s) => s.payoffDate)
       .map((s) => ({
@@ -765,6 +803,8 @@ export function compareStrategies(
     rollover?: boolean;
     customOrder?: string[] | null;
     weights?: StrategyWeights | null;
+    /** Plata de una vez (la prima): la misma para todas las estrategias. */
+    lumpSums?: SimOptions['lumpSums'];
   },
 ): StrategyComparison {
   const avalanche = strategyOrder(debts, 'AVALANCHE', { start: o.start });
@@ -798,6 +838,7 @@ export function compareStrategies(
       order: ord.order,
       extraMonthly: o.extraMonthly,
       rollover: o.rollover,
+      lumpSums: o.lumpSums,
     });
     return summarize(
       r,

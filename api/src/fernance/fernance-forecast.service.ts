@@ -421,7 +421,7 @@ export class FernanceForecastService {
   // ---------------------------------------------------------------- base
 
   /** Las deudas proyectadas con sus planes, las tasas y los ajustes. */
-  private async context(userId: string): Promise<Ctx> {
+  async context(userId: string): Promise<Ctx> {
     const today = localTodayKey();
     const [debts, rates, settingsRow] = await Promise.all([
       this.plans.debts(userId, today),
@@ -468,15 +468,18 @@ export class FernanceForecastService {
 
   /**
    * Las deudas para las estrategias, en pesos. Las de alguien a quien ayudas no cuentan (no son tuyas); las
-   * compartidas cuentan completas.
+   * compartidas cuentan completas o, con `ownPart`, solo tu parte (como en «Tu camino»).
    */
-  private strategyDebts(
+  strategyDebts(
     ctx: Ctx,
     projection: PlansProjection = ctx.projection,
     specByKey: Map<string, DebtSpec> = ctx.specByKey,
     meta: Map<string, DebtMeta> = ctx.meta,
+    ownPart = false,
   ) {
     const debts: StrategyDebt[] = [];
+    /** Pesos por unidad de cada deuda, con tu parte si se pidió. */
+    const factors = new Map<string, string>();
     const info: {
       key: string;
       name: string;
@@ -508,9 +511,17 @@ export class FernanceForecastService {
         continue;
       }
       const spec = specByKey.get(p.key);
+      const factor =
+        ownPart && m.ownership === 'SHARED'
+          ? dec(rate)
+              .times(m.sharePct ?? 50)
+              .div(100)
+              .toString()
+          : rate;
+      factors.set(p.key, factor);
       const d = strategyDebtFrom(p, {
         monthlyRate: spec?.monthlyRate ?? null,
-        fx: rate,
+        fx: factor,
         foreign: m.currency !== 'COP',
         // Una tarjeta del módulo de tarjetas o una anotada como crédito: las dos cuentan para «sin tarjetas el…».
         card: m.kind === 'card' || Boolean(m.creditCard),
@@ -539,7 +550,9 @@ export class FernanceForecastService {
       );
     if (info.some((d) => d.shared))
       notes.push(
-        'Las deudas compartidas cuentan completas: la estrategia mira toda la deuda.',
+        ownPart
+          ? 'De las deudas compartidas cuenta tu parte (la mitad, si no la escribiste).'
+          : 'Las deudas compartidas cuentan completas: la estrategia mira toda la deuda.',
       );
     if (missing.size)
       notes.push(
@@ -549,7 +562,7 @@ export class FernanceForecastService {
       notes.push(
         'Lo que está en otra moneda se pasa a pesos con la tasa de referencia más reciente: es estimado.',
       );
-    return { debts, info, notes };
+    return { debts, info, notes, factors };
   }
 
   // ---------------------------------------------------------------- estrategias
@@ -1448,6 +1461,8 @@ export class FernanceForecastService {
       months: monthsOut,
       series: monthsOut,
       coverage,
+      /** Responsabilidades que faltan por pagar este mes (con las de meses pasados sin marcar). */
+      pendingFixed: moneyStr(pendingFixed),
       /** De lo que falta pagar, responsabilidades de meses pasados que siguen sin marcar. */
       overdueFixed: moneyStr(overdueFixed),
       flags: healthFlags(monthsOut[0], coverage),

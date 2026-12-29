@@ -1,7 +1,9 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import {
   CreditStatus,
+  FinanceAccountKind,
   FinanceTxType,
+  type FinanceAccount,
   InstallmentStatus,
   type FinanceAccountType,
 } from '@prisma/client';
@@ -33,12 +35,21 @@ import { isExtraMovement, isExtraRecurring } from './fernance-income.utils';
 import type { MovementBreakdown } from './fernance-movements.utils';
 import { FernanceFxService } from './fernance-fx.service';
 import { FernanceLedgerService } from './fernance-ledger.service';
+import { isCardAccount } from './fernance-planning.service';
 import { ruleOf } from './fernance-recurring.service';
 import { decimalToNumber, parseRange, roundMoney } from './fernance.utils';
 
 /** El reparto como lo mira el Balance: lo que bajó la deuda y lo que costó. */
 const debtParts = (b: MovementBreakdown | null): DebtParts | null =>
   b && { capital: b.principal, costs: breakdownCost(b) };
+
+/** De qué es una cuenta para el flujo de caja: una tarjeta, ahorro o inversión aparte, o plata que usas. */
+const accountKind = (a: FinanceAccount) =>
+  isCardAccount(a)
+    ? ('CARD' as const)
+    : a.kind === FinanceAccountKind.INVESTMENT
+      ? ('SAVINGS' as const)
+      : ('CASH' as const);
 
 /**
  * El balance: lo que entra y lo que sale, cuándo y de qué, con lo que se espera hasta el final del periodo. Solo lee:
@@ -60,6 +71,8 @@ export class FernanceBalanceService {
       from?: string;
       to?: string;
     },
+    /** El flujo de caja en pesos: solo las cuentas de plata (sin tarjetas ni inversiones), como en Planear. */
+    cashflow = false,
   ) {
     const today = localTodayKey();
     const range = parseRange(q.from, q.to, today);
@@ -77,8 +90,21 @@ export class FernanceBalanceService {
       q.accountId ?? null,
       q.accountId ? null : (q.book ?? null),
     );
+    if (cashflow)
+      scope.ids = new Set(
+        scope.accounts
+          .filter((a) => scope.ids.has(a.id) && accountKind(a) === 'CASH')
+          .map((a) => a.id),
+      );
     const ids = [...scope.ids];
-    const view = this.ledger.scopeCurrency(scope);
+    const view = cashflow
+      ? {
+          currency: 'COP',
+          mixed: scope.accounts.some(
+            (a) => scope.ids.has(a.id) && a.currency !== 'COP',
+          ),
+        }
+      : this.ledger.scopeCurrency(scope);
     const window = balanceWindow(range, today);
     const from = parseDateKey(window.from);
     const to = parseDateKey(window.to);
@@ -112,7 +138,9 @@ export class FernanceBalanceService {
             },
             include: {
               allocations: true,
-              credit: { select: { name: true, ...CREDIT_FX_SELECT } },
+              credit: {
+                select: { name: true, ownership: true, ...CREDIT_FX_SELECT },
+              },
             },
           })
         : [],
@@ -122,6 +150,7 @@ export class FernanceBalanceService {
           id: true,
           name: true,
           accountId: true,
+          ownership: true,
           ...CREDIT_FX_SELECT,
           status: true,
           // Las reemplazadas (SKIPPED) no cuentan.
@@ -189,6 +218,8 @@ export class FernanceBalanceService {
         parts: debtParts(p.breakdown),
         base: p.fx?.base ?? null,
         fxDiff: p.fx?.diff ?? null,
+        extra: p.extraAmount,
+        helping: row.credit.ownership === 'THIRD_PARTY',
         createdAt: p.createdAt,
       };
     });
@@ -252,6 +283,7 @@ export class FernanceBalanceService {
           parts: debtParts(paid.breakdown),
           base: paid.fx?.base ?? null,
           fxDiff: paid.fx?.diff ?? null,
+          helping: c.ownership === 'THIRD_PARTY',
           createdAt: null,
         });
       }
@@ -285,7 +317,12 @@ export class FernanceBalanceService {
       accounts: new Map(
         scope.accounts.map((a) => [
           a.id,
-          { id: a.id, name: a.name, currency: a.currency },
+          {
+            id: a.id,
+            name: a.name,
+            currency: a.currency,
+            kind: accountKind(a),
+          },
         ]),
       ),
       categories: categoryById,
@@ -315,6 +352,7 @@ export class FernanceBalanceService {
       debtPayments,
       pendingInstallments,
       recurrings: fixed,
+      cashflow,
     });
 
     return {

@@ -841,6 +841,8 @@ export type CreditsOverview = {
     own: DebtTotals;
     credits: { creditId: string; name: string; currency: string; ownShare: number; factor: number; position: CreditPosition | null }[];
   } | null;
+  /** Cuánto es cada crédito dentro del capital pendiente (una copia guardada de antes no lo trae). */
+  distribution?: DebtDistribution;
   path: {
     /** Lo que debes hoy de tus deudas (tu parte): lo que pide cancelarlas. */
     currentDebt: number;
@@ -876,6 +878,27 @@ export type CreditsOverview = {
     /** Con la proyección de los planes: las tarjetas con pago planeado ya cuentan. */
     withPlans?: boolean;
   };
+};
+
+/** Una porción de la dona. Todo en pesos. */
+export type DebtSlice = {
+  creditId: string;
+  name: string;
+  converted: boolean;
+  ownership?: string;
+  principal: number;
+  pct: number;
+  currentDebt: number | null;
+  accruedInterest: number | null;
+  pendingCost: number | null;
+  projectedTotal: number | null;
+  payoffDate: string | null;
+};
+export type DebtDistribution = {
+  total: number;
+  slices: DebtSlice[];
+  /** Lo que se debe y no está en la dona. */
+  apart: { id: string; kind: "credit" | "card"; name: string; amount: number }[];
 };
 
 export type RatePayload = { percent: number; kind: RateKind; compoundingPerYear?: number; timing?: RateTiming };
@@ -2289,6 +2312,95 @@ export type StrategiesResponse = {
   /** Lo que falta en tus planes (lo mismo que muestra «Tus planes»). */
   planNotes: string[];
 };
+/** Los tres escenarios del tablero de créditos: solo las cuotas, tu plan y tu plan con abonos. */
+export type EvolutionScenarioKey = "CONTRACT" | "PLAN" | "EXTRA";
+export type EvolutionPoint = { date: string; principal: string; capital: string; interest: string; charges: string; paid: string; voluntary: string };
+export type EvolutionScenario = {
+  key: EvolutionScenarioKey;
+  debtFreeDate: string | null;
+  unfinished: string[];
+  totalInterest: string;
+  totalCharges: string;
+  cost: string;
+  totalPaid: string;
+  voluntary: string;
+  saved: string | null;
+  monthsEarlier: number | null;
+  points: EvolutionPoint[];
+};
+export type EvolutionStrategy = {
+  method: StrategyMethod;
+  name: string;
+  first: { key: string; name: string } | null;
+  debtFreeDate: string | null;
+  interestSaved: string;
+  monthsEarlier: number | null;
+  explanation: string[];
+};
+export type EvolutionResponse = {
+  today: string;
+  extraMonthly: number;
+  savedExtraMonthly: number | null;
+  savedMethod: StrategyMethod | null;
+  lumpSums: { date: string; amount: number }[];
+  notes: string[];
+  evolution: {
+    principal: string;
+    debts: { key: string; name: string; principal: string; kind: "credit" | "card"; rateLabel: string | null }[];
+    scenarios: EvolutionScenario[];
+    contractFromPlan: string[];
+    method: StrategyMethod;
+    methodName: string;
+    recommended: StrategyMethod | null;
+    strategies: EvolutionStrategy[];
+  } | null;
+};
+export type EvolutionPayload = { extraMonthly?: number; method?: StrategyMethod; lumpSums?: { date: string; amount: number }[] };
+
+/** El flujo de caja de un mes, por partes. */
+export type CashParts = {
+  income: number;
+  extraIncome: number;
+  fromSavings: number;
+  personal: number;
+  responsibilities: number;
+  installments: number;
+  extraPayments: number;
+  savings: number;
+};
+export type CashMonth = {
+  month: string;
+  kind: "REAL" | "CURRENT" | "PROJECTED";
+  real: CashParts | null;
+  projected: CashParts | null;
+  total: CashParts;
+  /** Dinero libre. null: falta tu ingreso y no se puede saber. */
+  free: number | null;
+};
+export type DashboardCommitment = {
+  month: string;
+  minimum: string;
+  overdue: string;
+  payment: string;
+  planned: string;
+  additional: string;
+  oneTime: string;
+  alreadyPaid: string;
+  left: string;
+  income: string | null;
+  requiredPct: string | null;
+  paymentPct: string | null;
+  freeMoney: string | null;
+};
+export type CreditsDashboard = {
+  today: string;
+  currency: "COP";
+  commitment: DashboardCommitment[];
+  cashflow: { months: CashMonth[]; missingIncome: boolean; hasCards: boolean };
+  notes: string[];
+  missingRates: string[];
+};
+
 export type StrategiesPayload = {
   extraMonthly?: number;
   rollover?: boolean;

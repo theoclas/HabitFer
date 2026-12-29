@@ -135,6 +135,18 @@ export const GLOSSARY = {
     title: "Intereses futuros",
     text: "Los intereses que faltan en las cuotas que vienen, sin los ya causados. Si abonas a capital o pagas antes, bajan.",
   },
+  ahorroPotencial: {
+    title: "Ahorro potencial",
+    text: "Lo que dejarías de pagar en intereses, seguros y cargos frente a pagar solo las cuotas obligatorias. Es una proyección: depende de que sigas ese camino.",
+  },
+  dineroLibre: {
+    title: "Dinero libre",
+    text: "Lo que queda de tus ingresos después de los gastos personales, las responsabilidades, las cuotas, los abonos y el ahorro.",
+  },
+  compromisoIngresos: {
+    title: "Ingresos comprometidos",
+    text: "Qué parte de tu ingreso de cada mes se va en las cuotas y los mínimos obligatorios. Las primas y otros ingresos extraordinarios no cuentan.",
+  },
   totalProyectado: {
     title: "Total proyectado",
     text: "Lo que falta pagar si sigues las cuotas tal como están: la deuda de hoy más los intereses, seguros y cargos que faltan.",

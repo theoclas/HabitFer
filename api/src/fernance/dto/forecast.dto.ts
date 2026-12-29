@@ -185,6 +185,24 @@ export class StrategiesDto {
   lumpSums?: LumpSumDto[];
 }
 
+/** Los tres escenarios de la deuda: solo las cuotas, tu plan y tu plan con abonos. No guarda. */
+export class EvolutionDto {
+  @IsOptional()
+  @IsMoneyOrZero('El abono de cada mes')
+  extraMonthly?: number;
+
+  @IsOptional()
+  @IsIn(STRATEGY_METHODS, { message: 'La estrategia no es válida.' })
+  method?: StrategyMethod;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(12, { message: 'Máximo 12 abonos de una vez.' })
+  @ValidateNested({ each: true })
+  @Type(() => LumpSumDto)
+  lumpSums?: LumpSumDto[];
+}
+
 export class SettingsDto {
   @IsOptional()
   @Pct('El límite de la carga baja')

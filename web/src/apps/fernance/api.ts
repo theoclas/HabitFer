@@ -77,6 +77,9 @@ import type {
   GoalPayload,
   GoalsResponse,
   Health,
+  CreditsDashboard,
+  EvolutionPayload,
+  EvolutionResponse,
   PlanningSettings,
   Projection,
   ProjectionQuery,
@@ -715,6 +718,18 @@ export async function computeCapacity(payload: CapacityPayload, signal?: AbortSi
 /** Las estrategias de pago con el mismo presupuesto (no guarda nada). */
 export async function compareStrategies(payload: StrategiesPayload, signal?: AbortSignal) {
   const { data } = await api.post<StrategiesResponse>("/fernance/forecast/strategies", payload, { signal });
+  return data;
+}
+
+/** Tablero de créditos: los tres escenarios de la deuda. No guarda nada. */
+export async function fetchEvolution(payload: EvolutionPayload, signal?: AbortSignal) {
+  const { data } = await api.post<EvolutionResponse>("/fernance/forecast/evolution", payload, { signal });
+  return data;
+}
+
+/** Tablero de créditos: el compromiso frente a tus ingresos y el flujo de caja (real y proyectado). */
+export async function fetchCreditsDashboard() {
+  const { data } = await api.get<CreditsDashboard>("/fernance/forecast/dashboard");
   return data;
 }
 

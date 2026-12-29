@@ -176,6 +176,8 @@ export interface DebtProjection {
     monthly: string;
     kind: FreedKind;
     redirectedTo: string | null;
+    /** De `monthly`, cuánto se lleva la otra deuda (solo si se lo lleva), en la moneda de esta. */
+    redirectedMonthly?: string;
   } | null;
   rateUnknown: boolean;
   rateEstimated: boolean;
@@ -886,7 +888,19 @@ export function projectPlans(debts: DebtSpec[]): PlansProjection {
       if (s.kind !== 'ROLLOVER' || !s.afterDebt || s.afterDebt === d.key)
         continue;
       const src = resultOf.get(s.afterDebt);
-      if (src?.freed && src.payoffDate) src.freed.redirectedTo = d.name;
+      if (!src?.freed || !src.payoffDate) continue;
+      src.freed.redirectedTo = d.name;
+      const own = dec(src.freed.monthly);
+      const written = decOrNull(s.amount ?? null);
+      // Sin tasa para pasar el valor de una moneda a otra, cuenta que se lleva todo (nunca se reparte dos veces).
+      const taken =
+        written === null
+          ? own
+          : (acrossDebts(written, d, byKey.get(s.afterDebt) as DebtSpec) ??
+            own);
+      src.freed.redirectedMonthly = moneyStr(
+        minDec(own, cents(taken.plus(src.freed.redirectedMonthly ?? 0))),
+      );
     }
 
   const finished = results.filter((r) => r.payoffDate && r.rows.length);
