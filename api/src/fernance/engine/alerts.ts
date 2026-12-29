@@ -134,6 +134,8 @@ export interface AlertFacts {
     date: DateKey;
     planned: DecLike;
     required: DecLike;
+    /** La moneda de la deuda (sin decirla, pesos). */
+    currency?: string;
   }[];
   /** Metas atrasadas o vencidas. */
   goals: {
@@ -399,7 +401,7 @@ export function buildAlerts(f: AlertFacts): FinanceAlert[] {
       code: 'PLAN_BELOW_MINIMUM',
       level: 'warning',
       title: `${b.name}: pago planeado bajo`,
-      text: `El pago presupuestado de ${b.name} (${fmtMoney(b.planned)}) es inferior al mínimo (${fmtMoney(b.required)}) del ${longDateEs(b.date)}.`,
+      text: `El pago presupuestado de ${b.name} (${fmtMoney(b.planned, b.currency ?? 'COP')}) es inferior al mínimo (${fmtMoney(b.required, b.currency ?? 'COP')}) del ${longDateEs(b.date)}.`,
       privateText: 'Un pago presupuestado es menor que el mínimo.',
       link:
         b.kind === 'credit' ? `/credits/${b.id}?tab=plan` : '/plan?tab=planes',

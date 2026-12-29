@@ -143,6 +143,55 @@ export function IsPaymentAmount(
   );
 }
 
+/** Un pago de un crédito, en su moneda: desde un centavo (en pesos, el servicio pide al menos $ 1). */
+export function IsCreditAmount(
+  label = 'El pago',
+  options?: ValidationOptions,
+): PropertyDecorator {
+  return ValidateBy(
+    {
+      name: 'isCreditAmount',
+      validator: {
+        validate: (value: unknown) =>
+          typeof value === 'number' &&
+          Number.isFinite(value) &&
+          value >= 0.01 &&
+          value <= MAX_AMOUNT &&
+          hasCents(value),
+        defaultMessage: (args) => {
+          const v: unknown = args?.value;
+          if (typeof v !== 'number' || !Number.isFinite(v))
+            return `${label} debe ser un número.`;
+          if (v < 0.01) return `${label} debe ser mayor que cero.`;
+          if (v > MAX_AMOUNT) return `${label} es demasiado grande.`;
+          return `${label} tiene más de dos decimales.`;
+        },
+      },
+    },
+    options,
+  );
+}
+
+/** Pesos por 1 dólar o por 1 euro, con hasta cuatro decimales. */
+export function IsFxRate(options?: ValidationOptions): PropertyDecorator {
+  return ValidateBy(
+    {
+      name: 'isFxRate',
+      validator: {
+        validate: (value: unknown) =>
+          typeof value === 'number' &&
+          Number.isFinite(value) &&
+          value >= 100 &&
+          value <= 100_000 &&
+          Math.abs(value * 1e4 - Math.round(value * 1e4)) < 1e-3,
+        defaultMessage: () =>
+          'La tasa de cambio va en pesos por unidad, entre $ 100 y $ 100.000.',
+      },
+    },
+    options,
+  );
+}
+
 /** Una tasa en porcentaje (29.25 = 29,25 %): de 0 a 1.000, con hasta seis decimales. */
 export function IsRatePercent(
   label = 'La tasa',

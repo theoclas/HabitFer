@@ -29,7 +29,7 @@ import {
   type DecLike,
 } from './decimal';
 import { EngineError, info, warning, type EngineMessage } from './errors';
-import { fmtMoney } from './format';
+import { fmtMoney, inCurrency } from './format';
 import { xirr } from './implied-rate';
 import {
   normalizeRate,
@@ -577,7 +577,7 @@ class Messages {
 
 /** Arma la tabla completa de un crédito. Nunca toca la base de datos. */
 export function buildSchedule(spec: LoanSpec): ScheduleResult {
-  return buildFromPrepared(prepareLoan(spec));
+  return inCurrency(spec.currency, () => buildFromPrepared(prepareLoan(spec)));
 }
 
 export function buildFromPrepared(prep: PreparedLoan): ScheduleResult {

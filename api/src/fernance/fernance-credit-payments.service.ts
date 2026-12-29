@@ -61,6 +61,16 @@ import {
   CREDIT_INCLUDE,
   FernanceCreditsService,
 } from './fernance-credits.service';
+import {
+  assertExchange,
+  assertMinimum,
+  CREDIT_FX_SELECT,
+  creditCurrencyOf,
+  outflowFx,
+  paymentExchange,
+  type CreditFxRow,
+  type PaymentExchange,
+} from './fernance-credit-currency.utils';
 import { paidWithPagar } from './fernance-credit-outflows';
 import { FernanceAccountsService } from './fernance-accounts.service';
 import {
@@ -85,6 +95,28 @@ const TX_OPTIONS = {
   maxWait: 10_000,
   timeout: 30_000,
 };
+
+const numOrNull = (v: { toString(): string } | null | undefined) =>
+  v === null || v === undefined ? null : decimalToNumber(v);
+
+/** Lo que se guarda del cambio de un pago: no vuelve a cambiar aunque después cambie la TRM. */
+const exchangeData = (e: PaymentExchange) => ({
+  accountAmount: e.accountAmount,
+  fxRate: e.rate,
+  fxRateDate: e.rateDate ? parseDateKey(e.rateDate) : null,
+});
+/** Para el historial (solo si hubo otra moneda). */
+const exchangeAudit = (e: PaymentExchange) =>
+  e.creditCurrency === 'COP' && e.accountCurrency === 'COP'
+    ? {}
+    : {
+        currency: e.creditCurrency,
+        accountCurrency: e.accountCurrency,
+        accountAmount: e.accountAmount,
+        fxRate: e.rate,
+        fxRateDate: e.rateDate,
+        fxReal: e.real,
+      };
 
 const isUniqueViolation = (e: unknown) =>
   e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002';
@@ -180,7 +212,23 @@ export class FernanceCreditPaymentsService {
     plan: PaymentPlan,
     accountId: string,
     today: string,
+    exchange: PaymentExchange,
   ) {
+    const totals = paymentTotals(plan.allocations);
+    const fx = outflowFx(
+      {
+        amount: decimalToNumber(plan.amount),
+        accountAmount:
+          exchange.accountAmount === null
+            ? null
+            : Number(exchange.accountAmount),
+        rate: exchange.rate === null ? null : Number(exchange.rate),
+        rateDate: null,
+        principal: roundMoney(totals.principal + totals.extraPrincipal),
+      },
+      { ...credit, currency: ctx.currency, currencySet: true },
+      exchange.accountCurrency,
+    );
     const labels = this.labels(credit);
     let comparison: ExtraComparison | null = null;
     if (plan.extra)
@@ -198,6 +246,32 @@ export class FernanceCreditPaymentsService {
       date: plan.date,
       amount: decimalToNumber(plan.amount),
       accountId,
+      currency: ctx.currency,
+      /** Cómo sale de la cuenta si el crédito o la cuenta no están en pesos (null = todo en pesos). */
+      exchange:
+        ctx.currency === 'COP' && exchange.accountCurrency === 'COP'
+          ? null
+          : {
+              creditCurrency: exchange.creditCurrency,
+              accountCurrency: exchange.accountCurrency,
+              accountAmount: numOrNull(exchange.accountAmount),
+              rate: numOrNull(exchange.rate),
+              rateDate: exchange.rateDate,
+              real: exchange.real,
+              /** Falta decir lo que salió: el valor es una propuesta con la tasa de referencia. */
+              suggested: exchange.suggested,
+              reference: exchange.reference
+                ? {
+                    rate: Number(exchange.reference.rate),
+                    date: exchange.reference.date,
+                  }
+                : null,
+              warning: exchange.warning,
+              /** Los pesos del pago y, aparte, lo que se debe a que la tasa cambió desde que se anotó la deuda. */
+              base: fx?.base ?? null,
+              baseRate: numOrNull(credit.fxBaseRate),
+              diff: fx?.diff ?? null,
+            },
       allocations: plan.allocations.map((a) => ({
         installmentId: a.installmentId,
         seq: a.installmentId
@@ -210,7 +284,7 @@ export class FernanceCreditPaymentsService {
         amount: decimalToNumber(a.amount),
       })),
       installments: plan.installments,
-      totals: paymentTotals(plan.allocations),
+      totals,
       due: plan.due,
       needed: plan.needed,
       extra: plan.extra,
@@ -240,9 +314,19 @@ export class FernanceCreditPaymentsService {
     const ctx = this.context(credit);
     const today = localTodayKey();
     this.assertDate(dto.date, ctx, today);
+    assertMinimum(dto.amount, ctx.currency);
     const accountId = dto.accountId ?? credit.accountId;
-    await this.accounts.assertActiveAccount(userId, accountId);
-    return this.describe(credit, ctx, this.plan(ctx, dto), accountId, today);
+    const account = await this.accounts.assertActiveAccount(userId, accountId);
+    const plan = this.plan(ctx, dto);
+    const exchange = await paymentExchange(this.prisma, userId, {
+      creditCurrency: ctx.currency,
+      accountCurrency: account.currency,
+      amount: plan.amount,
+      accountAmount: dto.accountAmount,
+      fxRate: dto.fxRate,
+      date: dto.date,
+    });
+    return this.describe(credit, ctx, plan, accountId, today, exchange);
   }
 
   /**
@@ -265,9 +349,22 @@ export class FernanceCreditPaymentsService {
         this.assertDate(dto.date, ctx, today);
         if (dto.stateToken && dto.stateToken !== stateTokenOf(credit))
           throw new ConflictException(STATE_CHANGED);
+        assertMinimum(dto.amount, ctx.currency);
         const accountId = dto.accountId ?? credit.accountId;
-        await this.accounts.assertActiveAccount(userId, accountId);
+        const account = await this.accounts.assertActiveAccount(
+          userId,
+          accountId,
+        );
         const plan = this.plan(ctx, dto);
+        const exchange = await paymentExchange(tx, userId, {
+          creditCurrency: ctx.currency,
+          accountCurrency: account.currency,
+          amount: plan.amount,
+          accountAmount: dto.accountAmount,
+          fxRate: dto.fxRate,
+          date: dto.date,
+        });
+        assertExchange(exchange);
         const now = new Date();
         const payment = await tx.creditPayment.create({
           data: {
@@ -278,6 +375,7 @@ export class FernanceCreditPaymentsService {
             kind: dto.kind,
             date: parseDateKey(dto.date),
             amount: plan.amount,
+            ...exchangeData(exchange),
             extraAmount: plan.extra?.amount ?? '0',
             extraDate: plan.extra ? parseDateKey(plan.extra.date) : null,
             extraStrategy: plan.extra?.mode ?? null,
@@ -325,6 +423,7 @@ export class FernanceCreditPaymentsService {
               date: dto.date,
               amount: plan.amount,
               accountId,
+              ...exchangeAudit(exchange),
               extraAmount: plan.extra?.amount ?? null,
               extraDate: plan.extra?.date ?? null,
               strategy: plan.extra?.mode ?? null,
@@ -375,10 +474,22 @@ export class FernanceCreditPaymentsService {
       kind: CreditPaymentKind;
       amount: { toString(): string };
       date: Date;
+      accountAmount?: { toString(): string } | null;
+      fxRate?: { toString(): string } | null;
     },
     dto: CreateCreditPaymentDto,
   ) {
+    // Con otra cantidad salida de la cuenta (u otra tasa) no es el mismo pago.
+    const sameExchange =
+      dto.accountAmount !== undefined
+        ? prior.accountAmount
+          ? dec(prior.accountAmount.toString()).eq(cents(dto.accountAmount))
+          : dec(prior.amount.toString()).eq(cents(dto.accountAmount))
+        : dto.fxRate === undefined ||
+          !prior.accountAmount ||
+          dec(prior.fxRate?.toString() ?? 0).eq(dto.fxRate);
     const same =
+      sameExchange &&
       prior.creditId === creditId &&
       prior.kind === dto.kind &&
       dec(prior.amount.toString()).eq(cents(dto.amount)) &&
@@ -571,19 +682,22 @@ export class FernanceCreditPaymentsService {
       .filter(isActivePayment)
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
     const legacy = credit.installments.flatMap((i) => {
-      const paid = paidWithPagar(i, credit.accountId);
+      const paid = paidWithPagar(i, credit.accountId, { credit });
       return paid ? [{ i, paid }] : [];
     });
     const month = currentMonthRange(today);
     const inMonth = (k: string | null) =>
       !!k && k >= month.from && k <= month.to;
+    // Lo pagado se suma en la moneda del crédito (lo que salió de la cuenta puede ir en otra).
     let paidThisMonth = 0;
     for (const p of payments)
       if (isActivePayment(p) && inMonth(toDateKey(p.date)))
         paidThisMonth = roundMoney(paidThisMonth + decimalToNumber(p.amount));
     for (const { paid } of legacy)
       if (inMonth(paid.dateKey))
-        paidThisMonth = roundMoney(paidThisMonth + paid.amount);
+        paidThisMonth = roundMoney(
+          paidThisMonth + (paid.fx?.creditAmount ?? paid.amount),
+        );
     const open = credit.installments.filter(
       (i) => i.status === InstallmentStatus.PENDING,
     );
@@ -604,6 +718,7 @@ export class FernanceCreditPaymentsService {
     );
     const stats = creditPaymentStats(payments);
     return {
+      currency: creditCurrencyOf(credit),
       payments: payments.map((p) => ({
         ...serializePayment(p, labelMap),
         canReverse:
@@ -621,8 +736,11 @@ export class FernanceCreditPaymentsService {
         seq: i.seq,
         dueDate: toDateKey(i.dueDate),
         date: paid.dateKey,
-        amount: paid.amount,
+        amount: paid.fx?.creditAmount ?? paid.amount,
         accountId: paid.accountId,
+        accountAmount: numOrNull(i.paidAccountAmount),
+        fxRate: numOrNull(i.paidFxRate),
+        fxRateDate: i.paidFxRateDate ? toDateKey(i.paidFxRateDate) : null,
         principalPart:
           i.principalPart === null ? null : decimalToNumber(i.principalPart),
         interestPart:
@@ -699,18 +817,31 @@ export class FernanceCreditPaymentsService {
         dto.accountId && dto.accountId !== payment.accountId
           ? dto.accountId
           : undefined;
-      if (!newDate && accountId === undefined && note === undefined) return;
+      const typed = dto.accountAmount !== undefined || dto.fxRate !== undefined;
+      if (!newDate && accountId === undefined && note === undefined && !typed)
+        return;
+      const credit = await tx.credit.findUniqueOrThrow({
+        where: { id: payment.creditId },
+        select: {
+          accountId: true,
+          ...CREDIT_FX_SELECT,
+          account: { select: { currency: true } },
+        },
+      });
+      const exchange = await this.editedExchange(tx, userId, payment, credit, {
+        accountId: accountId ?? payment.accountId,
+        date: newDate ?? dateKey,
+        accountAmount: dto.accountAmount,
+        fxRate: dto.fxRate,
+      });
       await tx.creditPayment.update({
         where: { id: paymentId },
         data: {
           date: newDate ? parseDateKey(newDate) : undefined,
           accountId,
           note,
+          ...(exchange ? exchangeData(exchange) : {}),
         },
-      });
-      const credit = await tx.credit.findUniqueOrThrow({
-        where: { id: payment.creditId },
-        select: { accountId: true },
       });
       // El día y la cuenta de las cuotas que terminó (para versiones anteriores de la app y el historial).
       await this.syncInstallments(
@@ -731,17 +862,74 @@ export class FernanceCreditPaymentsService {
               date: dateKey,
               accountId: payment.accountId,
               note: payment.note,
+              ...(exchange
+                ? {
+                    accountAmount: payment.accountAmount?.toString() ?? null,
+                    fxRate: payment.fxRate?.toString() ?? null,
+                  }
+                : {}),
             },
             after: {
               date: newDate ?? dateKey,
               accountId: accountId ?? payment.accountId,
               note: note === undefined ? payment.note : note,
+              ...(exchange ? exchangeAudit(exchange) : {}),
             },
           },
         },
       });
     }, TX_OPTIONS);
     return this.result(userId, head.creditId, paymentId, false);
+  }
+
+  /**
+   * El cambio de un pago que se corrige (cuenta, día o lo que salió). null = no toca nada: la tasa de un pago hecho no
+   * se vuelve a calcular porque sí.
+   */
+  private async editedExchange(
+    tx: Tx,
+    userId: string,
+    payment: {
+      accountId: string;
+      date: Date;
+      amount: { toString(): string };
+      accountAmount: { toString(): string } | null;
+      fxRate: { toString(): string } | null;
+    },
+    credit: CreditFxRow & { account: { currency: string } },
+    next: {
+      accountId: string;
+      date: string;
+      accountAmount?: number;
+      fxRate?: number;
+    },
+  ): Promise<PaymentExchange | null> {
+    const typed = next.accountAmount !== undefined || next.fxRate !== undefined;
+    const moved = next.accountId !== payment.accountId;
+    const redated = next.date !== toDateKey(payment.date);
+    if (!typed && !moved && !(redated && payment.fxRate)) return null;
+    const accounts = await tx.financeAccount.findMany({
+      where: { userId, id: { in: [next.accountId, payment.accountId] } },
+      select: { id: true, currency: true },
+    });
+    const currencyOf = (id: string) =>
+      accounts.find((a) => a.id === id)?.currency ?? 'COP';
+    const accountCurrency = currencyOf(next.accountId);
+    // De una cuenta a otra de la misma moneda, lo que salió es lo mismo.
+    const kept =
+      !typed && accountCurrency === currencyOf(payment.accountId)
+        ? (payment.accountAmount?.toString() ?? null)
+        : null;
+    const exchange = await paymentExchange(tx, userId, {
+      creditCurrency: creditCurrencyOf(credit),
+      accountCurrency,
+      amount: payment.amount.toString(),
+      accountAmount: next.accountAmount ?? kept,
+      fxRate: next.fxRate,
+      date: next.date,
+    });
+    assertExchange(exchange);
+    return exchange;
   }
 
   /**

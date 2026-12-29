@@ -90,7 +90,11 @@ export class FernanceLookalikesService {
               userId,
               ...ACTIVE_PAYMENT,
               accountId: { in: ids },
-              amount: tx.amount,
+              // Lo que salió de la cuenta, que puede ir en otra moneda que el crédito.
+              OR: [
+                { accountAmount: null, amount: tx.amount },
+                { accountAmount: tx.amount },
+              ],
               date,
             },
             include: { credit: { select: { name: true } } },
@@ -125,7 +129,7 @@ export class FernanceLookalikesService {
         creditId: p.creditId,
         title: `el pago de «${p.credit.name}»`,
         date: toDateKey(p.date),
-        amount: decimalToNumber(p.amount),
+        amount: decimalToNumber(p.accountAmount ?? p.amount),
         accountName: nameOf.get(p.accountId) ?? 'Cuenta',
       })),
       ...installments.flatMap((i) => {

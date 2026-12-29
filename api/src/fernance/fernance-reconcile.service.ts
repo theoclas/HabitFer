@@ -58,6 +58,7 @@ import {
   storedStateOf,
   type LoanContext,
 } from './fernance-reconcile.utils';
+import { creditCurrencyOf } from './fernance-credit-currency.utils';
 import { daysBetween, decimalToNumber } from './fernance.utils';
 
 type Tx = Prisma.TransactionClient;
@@ -235,7 +236,7 @@ export class FernanceReconcileService {
       }
     return {
       creditId,
-      currency: credit.currency,
+      currency: creditCurrencyOf(credit),
       from: ctx.paymentsFrom,
       date: result.date,
       status: result.status,

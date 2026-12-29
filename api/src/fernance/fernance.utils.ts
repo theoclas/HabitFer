@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { localTodayKey, toDateKey } from '../common/date.utils';
 import { addMonthsClamped, daysInMonth, isDateKey } from './engine/dates';
-import { cents } from './engine/decimal';
+import { cents, dec } from './engine/decimal';
 
 /** Lo más grande que cabe en DECIMAL(14,2): un billón de pesos menos uno. */
 export const MAX_AMOUNT = 999_999_999_999;
@@ -55,21 +55,25 @@ export function legacyAddMonths(date: Date, months: number): Date {
 
 export type InstallmentDraft = { dueDate: Date; amount: number };
 
-/** Cuotas mensuales en pesos enteros: todas de `installmentAmount` y la última con lo que falte. */
+/**
+ * Cuotas mensuales: todas de `installmentAmount` y la última con lo que falte. En pesos van enteras; en otra moneda,
+ * con centavos.
+ */
 export function generateInstallmentDrafts(
   totalAmount: number,
   installmentAmount: number,
   firstDueDate: Date,
+  currency = 'COP',
 ): InstallmentDraft[] {
-  const total = roundPesos(totalAmount);
-  const cuota = roundPesos(installmentAmount);
+  const total = roundIn(currency, totalAmount);
+  const cuota = roundIn(currency, installmentAmount);
   if (!(total >= 1) || !(cuota >= 1))
     throw new BadRequestException(
       'El total y la cuota deben ser de al menos $ 1.',
     );
   if (cuota > total)
     throw new BadRequestException('La cuota no puede ser mayor que el total.');
-  const count = Math.ceil(total / cuota);
+  const count = dec(total).div(cuota).ceil().toNumber();
   if (count > MAX_INSTALLMENTS) {
     throw new BadRequestException(
       `Así quedarían ${count} cuotas; el máximo es ${MAX_INSTALLMENTS}. Revisa el total y la cuota.`,
@@ -77,7 +81,14 @@ export function generateInstallmentDrafts(
   }
   const drafts: InstallmentDraft[] = [];
   for (let i = 0; i < count; i++) {
-    const amount = i === count - 1 ? total - cuota * (count - 1) : cuota;
+    const amount =
+      i === count - 1
+        ? roundMoney(
+            dec(total)
+              .minus(dec(cuota).times(count - 1))
+              .toNumber(),
+          )
+        : cuota;
     drafts.push({ dueDate: addMonthsClamped(firstDueDate, i), amount });
   }
   return drafts;
@@ -92,9 +103,10 @@ export function planDrafts(
   amount: number,
   firstDueDate: Date,
   lastAmount?: number | null,
+  currency = 'COP',
 ): InstallmentDraft[] {
   const n = Math.trunc(count);
-  const cuota = roundPesos(amount);
+  const cuota = roundIn(currency, amount);
   if (!(n >= 1) || n > MAX_INSTALLMENTS)
     throw new BadRequestException(
       `El número de cuotas debe estar entre 1 y ${MAX_INSTALLMENTS}.`,
@@ -104,7 +116,7 @@ export function planDrafts(
   const last =
     lastAmount === undefined || lastAmount === null
       ? cuota
-      : roundPesos(lastAmount);
+      : roundIn(currency, lastAmount);
   if (!(last >= 1))
     throw new BadRequestException('La última cuota debe ser de al menos $ 1.');
   const drafts: InstallmentDraft[] = [];

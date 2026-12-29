@@ -28,6 +28,7 @@ import {
   CHARGE_CALCS,
   CHARGE_FREQUENCIES,
   CHARGE_TYPES,
+  CURRENCIES,
   DAY_COUNTS,
   EXTRA_MODES,
   MAX_PERIODS,
@@ -46,6 +47,7 @@ import {
 } from '../engine';
 import {
   IsDateKey,
+  IsFxRate,
   IsMoney,
   IsMoneyOrZero,
   IsNotCardNumber,
@@ -183,6 +185,11 @@ export class ExtraPaymentDto {
 
 /** Lo que la persona sabe de su crédito. Lo que no sabe, lo deja vacío y el motor lo calcula si se puede. */
 export class LoanTermsDto {
+  /** La moneda del crédito, para los avisos y el redondeo de la vista previa (al guardar manda la del crédito). */
+  @IsOptional()
+  @IsIn(CURRENCIES, { message: 'La moneda no es válida (COP, USD o EUR).' })
+  currency?: string;
+
   @IsIn(AMORTIZATION_SYSTEMS, {
     message: 'El sistema de amortización no es válido.',
   })
@@ -378,8 +385,54 @@ export class GeneralInfoDto {
   installmentsPaidDeclared?: number | null;
 }
 
+/** En qué moneda está un crédito nuevo y con qué tasa se anota. */
+export class CreditCurrencyDto {
+  /** La moneda del crédito: capital, cuotas y pagos van en ella. Por defecto, la de la cuenta. */
+  @IsOptional()
+  @IsIn(CURRENCIES, { message: 'La moneda no es válida (COP, USD o EUR).' })
+  currency?: string;
+
+  /** En otra moneda: la tasa con que se anota la deuda (pesos por unidad). Sin ella, la de referencia de ese día. */
+  @IsOptional()
+  @IsFxRate()
+  fxBaseRate?: number;
+
+  @IsOptional()
+  @IsDateKey({ message: 'La fecha de la tasa no es válida.' })
+  fxBaseDate?: string;
+
+  /** Pasar un crédito a otra moneda: el de antes queda cancelado con su historia y este lo reemplaza. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  replacesCreditId?: string;
+}
+
 /** Crear un crédito con tasa, intereses y tabla. */
-export class CreateFinancialCreditDto extends GeneralInfoDto {
+export class CreateFinancialCreditDto
+  extends GeneralInfoDto
+  implements CreditCurrencyDto
+{
+  /** La moneda del crédito: capital, cuotas y pagos van en ella. Por defecto, la de la cuenta. */
+  @IsOptional()
+  @IsIn(CURRENCIES, { message: 'La moneda no es válida (COP, USD o EUR).' })
+  currency?: string;
+
+  /** En otra moneda: la tasa con que se anota la deuda (pesos por unidad). Sin ella, la de referencia de ese día. */
+  @IsOptional()
+  @IsFxRate()
+  fxBaseRate?: number;
+
+  @IsOptional()
+  @IsDateKey({ message: 'La fecha de la tasa no es válida.' })
+  fxBaseDate?: string;
+
+  /** Pasar un crédito a otra moneda: el de antes queda cancelado con su historia y este lo reemplaza. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  replacesCreditId?: string;
+
   @IsIn(['FINANCIAL'])
   mode!: 'FINANCIAL';
 

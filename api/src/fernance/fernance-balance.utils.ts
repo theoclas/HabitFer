@@ -104,6 +104,10 @@ export type BalanceDebtPayment = {
   accountId: string;
   /** null = no se sabe cómo se repartió (crédito sin tasa). */
   parts: DebtParts | null;
+  /** Los pesos del pago con la tasa que quedó guardada, si el crédito o la cuenta no están en pesos. */
+  base?: number | null;
+  /** De lo abonado a capital, los pesos que se deben solo a que la tasa cambió (ya están en el capital). */
+  fxDiff?: number | null;
   createdAt: string | null;
 };
 
@@ -204,6 +208,8 @@ type Flow = {
   order: string;
   /** Una transferencia: lo que se movió (aunque no cambie lo que se mira). */
   shown?: Dec;
+  /** Pago de un crédito en otra moneda: la diferencia en cambio, en pesos. */
+  fxDiff?: Dec;
 };
 
 const money = (d: Dec) => Number(cents(d).toFixed(2));
@@ -647,7 +653,12 @@ export function buildBalance(input: BalanceInput) {
     f.creditId = p.creditId;
     f.row = creditRow(p.creditId, p.creditName);
     f.deltas.push({ accountId: p.accountId, amount: -p.amount });
-    const v = view(p.amount, p.accountId, p.dateKey);
+    // Los pesos de un pago son los de su tasa (la que quedó guardada), no los de la tasa de otro día.
+    const v =
+      input.mixed && p.base !== null && p.base !== undefined
+        ? dec(p.base)
+        : view(p.amount, p.accountId, p.dateKey);
+    if (input.currency === 'COP' && p.fxDiff) f.fxDiff = dec(p.fxDiff);
     if (v && p.amount > 0) {
       if (p.parts) {
         // En la moneda de lo que se mira, con la misma tasa del pago (sin conversión, las partes quedan exactas).
@@ -1308,6 +1319,11 @@ export function buildBalance(input: BalanceInput) {
         capital: money(realTotals.out.capital),
         costs: money(realTotals.out.costs),
         unsplit: money(realTotals.out.unsplit),
+        /**
+         * Créditos en otra moneda: de lo abonado a capital, los pesos que se deben solo a que la tasa cambió desde que
+         * se anotó la deuda (positivo = costó más). Ya están en `capital`: no son intereses ni bajan más la deuda.
+         */
+        fxDiff: money(real.reduce((s, f) => s.plus(f.fxDiff ?? ZERO), ZERO)),
         projected: money(
           projTotals.out.capital
             .plus(projTotals.out.costs)

@@ -1,6 +1,7 @@
 import { CreditStatus, FinanceAccountType } from '@prisma/client';
 import {
   IsEnum,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -9,9 +10,10 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import { CURRENCIES } from '../engine';
 import { MAX_INSTALLMENTS } from '../fernance.utils';
-import { GeneralInfoDto } from './credit-finance.dto';
-import { IsDateKey, IsMoney } from './validators';
+import { CreditCurrencyDto, GeneralInfoDto } from './credit-finance.dto';
+import { IsCreditAmount, IsDateKey, IsFxRate, IsMoney } from './validators';
 
 const ACCOUNT_MSG = { message: 'Elige una cuenta.' };
 const NAME_MSG = { message: 'El nombre no puede quedar vacío.' };
@@ -19,7 +21,7 @@ const STATUS_MSG = {
   message: 'El estado no es válido (ACTIVE, PAID_OFF o CANCELLED).',
 };
 
-export class CreateCreditDto {
+export class CreateCreditDto extends CreditCurrencyDto {
   @IsString(ACCOUNT_MSG)
   @Matches(/\S/, ACCOUNT_MSG)
   accountId!: string;
@@ -43,6 +45,11 @@ export class CreateCreditDto {
 
 /** Lo que hace falta para ver las cuotas de un crédito sin tasa antes de guardarlo. */
 export class SimplePlanPreviewDto {
+  /** Los pesos van sin centavos; los dólares y los euros, con ellos. */
+  @IsOptional()
+  @IsIn(CURRENCIES, { message: 'La moneda no es válida (COP, USD o EUR).' })
+  currency?: string;
+
   @IsMoney('El valor total')
   totalAmount!: number;
 
@@ -77,10 +84,24 @@ export class UpdateCreditDto extends GeneralInfoDto {
   @IsOptional()
   @IsMoney('La cuota')
   installmentAmount?: number;
+
+  /** En otra moneda: la tasa con que se anotó la deuda (pesos por unidad) y su día. La moneda no se cambia aquí. */
+  @IsOptional()
+  @IsFxRate()
+  fxBaseRate?: number;
+
+  @IsOptional()
+  @IsDateKey({ message: 'La fecha de la tasa no es válida.' })
+  fxBaseDate?: string;
 }
 
 /** Rehacer las cuotas que faltan: las pagadas se quedan como están. */
 export class ReplanCreditDto {
+  /** Solo para la vista previa: al guardar manda la moneda del crédito. */
+  @IsOptional()
+  @IsIn(CURRENCIES, { message: 'La moneda no es válida (COP, USD o EUR).' })
+  currency?: string;
+
   @IsInt({ message: 'El número de cuotas debe ser un número entero.' })
   @Min(1, { message: 'Debe quedar al menos una cuota.' })
   @Max(MAX_INSTALLMENTS, {
@@ -117,8 +138,18 @@ export class PayInstallmentDto {
 
   /** Lo que pagaste de verdad. Por defecto, el valor de la cuota. */
   @IsOptional()
-  @IsMoney('El valor pagado')
+  @IsCreditAmount('El valor pagado')
   paidAmount?: number;
+
+  /** Si la cuenta está en otra moneda: lo que salió de ella, en su moneda. */
+  @IsOptional()
+  @IsCreditAmount('Lo que salió de la cuenta')
+  accountAmount?: number;
+
+  /** O la tasa de ese cambio (pesos por unidad). */
+  @IsOptional()
+  @IsFxRate()
+  fxRate?: number;
 
   /** Cuenta de donde salió la plata. Por defecto, la del crédito. */
   @IsOptional()

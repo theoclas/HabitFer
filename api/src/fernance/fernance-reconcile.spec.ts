@@ -48,7 +48,9 @@ async function setup(terms: Terms = {}, general: Row = {}) {
     name: 'Ahorros',
     color: '#336699',
   });
-  const accounts = { assertActiveAccount: jest.fn(() => Promise.resolve()) };
+  const accounts = {
+    assertActiveAccount: jest.fn(() => Promise.resolve({ currency: 'COP' })),
+  };
   const args = [client as never, accounts as never] as const;
   const credits = new FernanceCreditsService(...args);
   const finance = new FernanceCreditFinanceService(
@@ -562,7 +564,7 @@ describe('Respaldo de las conciliaciones', () => {
     const file = fromJson(
       JSON.stringify(await service(w.client).exportJson('u1')),
     );
-    expect(file.version).toBe(9);
+    expect(file.version).toBe(10);
 
     const { client } = memoryPrisma();
     const report = await service(client).importJson('u1', file);

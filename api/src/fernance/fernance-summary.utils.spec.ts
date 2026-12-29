@@ -35,7 +35,15 @@ const paidOn = (
   accountId = 'per',
 ): Partial<SummaryInstallment> => ({
   status: 'PAID',
-  paid: { id, dateKey, amount, accountId, markedAt: null, breakdown: null },
+  paid: {
+    id,
+    dateKey,
+    amount,
+    accountId,
+    markedAt: null,
+    breakdown: null,
+    fx: null,
+  },
 });
 
 const credit = (
@@ -221,6 +229,7 @@ describe('buildSummary', () => {
       adjustments: 0,
       creditPrincipal: 0,
       creditCost: 0,
+      creditFxDiff: 0,
       net: -100_000,
       available: -100_000,
       committed: 0,

@@ -237,7 +237,9 @@ function plansService(credits: unknown[]) {
     prisma as never,
     cards as never,
     {} as never,
-    {} as never,
+    {
+      converter: () => Promise.resolve({ reference: () => null }),
+    } as never,
   );
 }
 
@@ -1417,7 +1419,9 @@ describe('Registrar, repetir y reversar un pago (el servicio, con una base en me
       refresh: jest.fn(() => Promise.resolve()),
       getOne: jest.fn((_u: string, id: string) => Promise.resolve({ id })),
     };
-    const accounts = { assertActiveAccount: jest.fn(() => Promise.resolve()) };
+    const accounts = {
+      assertActiveAccount: jest.fn(() => Promise.resolve({ currency: 'COP' })),
+    };
     const svc = new FernanceCreditPaymentsService(
       mem.db as never,
       credits as never,

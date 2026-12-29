@@ -1,3 +1,4 @@
+import type { OutflowFx } from './fernance-credit-currency.utils';
 import { roundMoney } from './fernance.utils';
 
 /**
@@ -58,6 +59,8 @@ export type MovementItem = {
   toAmount: number | null;
   toCurrency: string | null;
   fxRate: number | null;
+  /** Lo pagado a un crédito en otra moneda (o desde una cuenta en otra moneda): en su moneda y con su tasa. */
+  creditFx: OutflowFx | null;
   /** Es de antes del saldo inicial de la cuenta: ya está dentro de ese saldo y no lo cambia. */
   history: boolean;
 };
@@ -90,6 +93,7 @@ export type MovementInstallment = {
   accountId: string;
   /** Las partes de la cuota, si las tiene (créditos con tasa pagados por el valor de la cuota). */
   breakdown?: MovementBreakdown | null;
+  fx?: OutflowFx | null;
 };
 
 /** Un pago de «Registrar pago»: sale una vez de su cuenta, con su reparto. */
@@ -106,6 +110,7 @@ export type MovementPayment = {
   note: string | null;
   createdAt: string | null;
   breakdown: MovementBreakdown;
+  fx?: OutflowFx | null;
 };
 
 export type MovementLookups = {
@@ -162,6 +167,19 @@ function inScopeCurrency(
   return lookups.toBase(amount, currency, dateKey) ?? 0;
 }
 
+/**
+ * Lo pagado a un crédito, en la moneda de lo que se mira: si se mezclan monedas, los pesos de la tasa que quedó guardada
+ * en el pago (no la de otro día).
+ */
+function creditInScope(
+  lookups: MovementLookups,
+  p: { amount: number; dateKey: string; fx?: OutflowFx | null },
+  currency: string,
+): number {
+  if (!lookups.toBase || currency === 'COP') return p.amount;
+  return p.fx?.base ?? inScopeCurrency(lookups, p.amount, currency, p.dateKey);
+}
+
 export type MovementTotals = {
   income: number;
   expense: number;
@@ -175,6 +193,11 @@ export type MovementTotals = {
   creditPrincipal: number;
   /** …y lo que costó (intereses, mora, seguros, cargos y lo demás que cobró el banco). */
   creditCost: number;
+  /**
+   * De lo que bajó la deuda en otra moneda, los pesos que se deben solo al cambio de la tasa (positivo = costó más). Ya
+   * están en `creditPrincipal`: es para verlos aparte. 0 si no hay o si lo que se mira no va en pesos.
+   */
+  creditFxDiff: number;
 };
 
 const add = (a: number, b: number) => roundMoney(a + b);
@@ -276,6 +299,7 @@ export function txToItem(
     toAmount: tx.type === 'TRANSFER' && toCur !== fromCur ? arrived : null,
     toCurrency: tx.type === 'TRANSFER' ? toCur : null,
     fxRate: tx.fxRate ?? null,
+    creditFx: null,
     history: isHistory(lookups, scope, tx.dateKey, [
       tx.accountId,
       tx.toAccountId,
@@ -290,12 +314,7 @@ export function installmentToItem(
 ): MovementItem {
   const account = lookups.accounts.get(inst.accountId);
   const currency = currencyOf(lookups, inst.accountId);
-  const baseAmount = inScopeCurrency(
-    lookups,
-    inst.amount,
-    currency,
-    inst.dateKey,
-  );
+  const baseAmount = creditInScope(lookups, inst, currency);
   return {
     id: inst.id,
     kind: 'installment',
@@ -325,7 +344,8 @@ export function installmentToItem(
     baseAmount,
     toAmount: null,
     toCurrency: null,
-    fxRate: null,
+    fxRate: inst.fx?.rate ?? null,
+    creditFx: inst.fx ?? null,
     history: isHistory(lookups, scope, inst.dateKey, [inst.accountId]),
   };
 }
@@ -343,7 +363,7 @@ export function paymentToItem(
 ): MovementItem {
   const account = lookups.accounts.get(p.accountId);
   const currency = currencyOf(lookups, p.accountId);
-  const baseAmount = inScopeCurrency(lookups, p.amount, currency, p.dateKey);
+  const baseAmount = creditInScope(lookups, p, currency);
   const label =
     p.kind === 'INSTALLMENT' && p.extraAmount > 0
       ? 'Cuota y abono'
@@ -377,7 +397,8 @@ export function paymentToItem(
     baseAmount,
     toAmount: null,
     toCurrency: null,
-    fxRate: null,
+    fxRate: p.fx?.rate ?? null,
+    creditFx: p.fx ?? null,
     history: isHistory(lookups, scope, p.dateKey, [p.accountId]),
   };
 }
@@ -392,7 +413,11 @@ export function sortMovements(items: MovementItem[]): MovementItem[] {
   );
 }
 
-export function movementTotals(items: MovementItem[]): MovementTotals {
+export function movementTotals(
+  items: MovementItem[],
+  /** La moneda de los totales: la diferencia en cambio siempre va en pesos. */
+  currency = 'COP',
+): MovementTotals {
   const t: MovementTotals = {
     income: 0,
     expense: 0,
@@ -404,6 +429,7 @@ export function movementTotals(items: MovementItem[]): MovementTotals {
     count: items.length,
     creditPrincipal: 0,
     creditCost: 0,
+    creditFxDiff: 0,
   };
   for (const m of items) {
     t.net = add(t.net, m.effect);
@@ -419,6 +445,8 @@ export function movementTotals(items: MovementItem[]): MovementTotals {
           k,
       );
     }
+    if (currency === 'COP' && m.creditFx?.diff)
+      t.creditFxDiff = add(t.creditFxDiff, m.creditFx.diff);
     if (m.type === 'INCOME') t.income = add(t.income, amount);
     else if (m.type === 'EXPENSE') t.expense = add(t.expense, amount);
     else if (m.type === 'INSTALLMENT')

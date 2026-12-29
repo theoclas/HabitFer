@@ -25,7 +25,7 @@ import {
 } from './loan-state';
 import {
   explainDifferences,
-  RECONCILE_TOLERANCE,
+  reconcileTolerance,
   type ReconcileAction,
   type ReconcileCause,
   type ReconcileConcept,
@@ -204,7 +204,7 @@ export function readStatement(s: BankStatement): ReadStatement {
     const rest = total.minus(sumDec(typed));
     // Solo el capital, igual al total: el extracto no suma lo que va corriendo, no es que sea cero.
     const onlyPrincipal = typed.length === 1 && !!known.PRINCIPAL;
-    if (rest.abs().lte(RECONCILE_TOLERANCE) && !onlyPrincipal) {
+    if (rest.abs().lte(reconcileTolerance()) && !onlyPrincipal) {
       for (const p of blank) {
         known[p.bucket] = ZERO;
         derived.push(p.bucket);
@@ -215,7 +215,7 @@ export function readStatement(s: BankStatement): ReadStatement {
           'Lo que escribiste ya suma el saldo total: tomé lo demás en cero.',
         ),
       );
-    } else if (rest.gt(RECONCILE_TOLERANCE) && blank.length === 1) {
+    } else if (rest.gt(reconcileTolerance()) && blank.length === 1) {
       const [p] = blank;
       known[p.bucket] = rest;
       derived.push(p.bucket);
@@ -295,7 +295,7 @@ export function reconcile(input: ReconcileInput): ReconcileResult {
       derived,
       difference: gap ? moneyStr(gap) : null,
       days: null,
-      matches: gap ? gap.abs().lte(RECONCILE_TOLERANCE) : null,
+      matches: gap ? gap.abs().lte(reconcileTolerance()) : null,
     };
   };
   const rows: ReconcileRow[] = [

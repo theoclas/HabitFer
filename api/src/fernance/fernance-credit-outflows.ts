@@ -5,6 +5,12 @@ import {
   type Prisma,
 } from '@prisma/client';
 import { parseDateKey, toDateKey } from '../common/date.utils';
+import { dec, partsAcross } from './engine';
+import {
+  outflowFx,
+  type CreditFxRow,
+  type OutflowFx,
+} from './fernance-credit-currency.utils';
 import { paymentTotals } from './fernance-credit-payments.utils';
 import type {
   MovementBreakdown,
@@ -23,6 +29,7 @@ import {
  * - un pago activo de «Registrar pago» sale una vez, por todo lo que se pagó;
  * - una cuota pagada con «Pagar» (la manera de antes) sale el día real del pago, por lo que se pagó y de la cuenta de
  *   donde salió;
+ * - si la cuenta está en otra moneda que el crédito, sale lo que de verdad salió de ella, en su moneda;
  * - una cuota que cubrió un pago no sale otra vez (ya salió en su pago), y un pago reversado no movió plata.
  */
 
@@ -85,6 +92,9 @@ export const PAID_INSTALLMENT_SELECT = {
   lateInterestPart: true,
   insurancePart: true,
   feesPart: true,
+  paidAccountAmount: true,
+  paidFxRate: true,
+  paidFxRateDate: true,
 } satisfies Prisma.CreditInstallmentSelect;
 
 export type PaidInstallmentRow = InstallmentParts & {
@@ -97,13 +107,22 @@ export type PaidInstallmentRow = InstallmentParts & {
   paidAmount: Num;
   paidAccountId: string | null;
   paidByPayments?: boolean;
+  paidAccountAmount?: Num;
+  paidFxRate?: Num;
+  paidFxRateDate?: Date | null;
+};
+
+/** Para saber los pesos y la diferencia en cambio: el crédito y la moneda de la cuenta de donde salió. */
+export type OutflowContext = {
+  credit?: CreditFxRow | null;
+  currencyOf?: (accountId: string) => string | undefined;
 };
 
 export type PaidInstallment = {
   id: string;
   /** El día real del pago (en pagos viejos, el día en que se marcó). */
   dateKey: string;
-  /** Lo que se pagó de verdad (si no se anotó otro valor, el de la cuota). */
+  /** Lo que salió de la cuenta, en su moneda (si no se anotó otro valor, el de la cuota). */
   amount: number;
   /** De donde salió (si no se dijo, la cuenta del crédito). */
   accountId: string;
@@ -111,12 +130,39 @@ export type PaidInstallment = {
   markedAt: Date | null;
   /** Las partes, solo si se pagó el valor de la cuota: si se pagó otro, no se sabe cómo lo repartió el banco. */
   breakdown: MovementBreakdown | null;
+  /** Si el crédito o la cuenta no están en pesos: lo pagado en la moneda del crédito y su tasa. */
+  fx: OutflowFx | null;
 };
+
+/** El reparto en la moneda de la cuenta, con la suma exacta de lo que salió. */
+function inAccount(
+  b: MovementBreakdown,
+  amount: number,
+  accountAmount: number | null,
+): MovementBreakdown {
+  if (accountAmount === null || amount <= 0) return b;
+  const p = partsAcross(b, amount, accountAmount);
+  return {
+    principal: Number(p.principal),
+    interest: Number(p.interest),
+    charges: Number(p.charges),
+    other: Number(p.other),
+    waived: across(b.waived, amount, accountAmount),
+  };
+}
+
+const across = (v: number, amount: number, accountAmount: number | null) =>
+  accountAmount === null || amount <= 0 || !v
+    ? v
+    : roundMoney(dec(v).times(accountAmount).div(amount).toNumber());
+
+const orNull = (v: Num) => (v === null || v === undefined ? null : num(v));
 
 /** Lo que salió por una cuota pagada con «Pagar»; null si no está pagada o la cubrió un pago. */
 export function paidWithPagar(
   i: PaidInstallmentRow,
   creditAccountId: string,
+  ctx: OutflowContext = {},
 ): PaidInstallment | null {
   if (i.paidByPayments) return null;
   const dateKey = paidKeyOf(i);
@@ -126,13 +172,28 @@ export function paidWithPagar(
     i.paidAmount === null || i.paidAmount === undefined
       ? due
       : num(i.paidAmount);
+  const accountId = i.paidAccountId ?? creditAccountId;
+  const out = orNull(i.paidAccountAmount);
+  const parts = amount === due ? installmentBreakdown(i) : null;
   return {
     id: i.id,
     dateKey,
-    amount,
-    accountId: i.paidAccountId ?? creditAccountId,
+    amount: out ?? amount,
+    accountId,
     markedAt: i.paidAt,
-    breakdown: amount === due ? installmentBreakdown(i) : null,
+    breakdown: parts && inAccount(parts, amount, out),
+    fx: outflowFx(
+      {
+        amount,
+        accountAmount: out,
+        rate: orNull(i.paidFxRate),
+        rateDate: i.paidFxRateDate,
+        // En un crédito sin tasa, toda la cuota es capital.
+        principal: parts ? parts.principal : amount === due ? amount : null,
+      },
+      ctx.credit,
+      ctx.currencyOf?.(accountId),
+    ),
   };
 }
 
@@ -187,33 +248,57 @@ export const ACTIVE_PAYMENT = {
 } satisfies Prisma.CreditPaymentWhereInput;
 
 /** Un pago de «Registrar pago» como movimiento: una sola salida, con su reparto. */
-export function paymentOutflow(p: {
-  id: string;
-  date: Date;
-  amount: Num;
-  accountId: string;
-  kind: CreditPaymentKind;
-  extraAmount: Num;
-  note: string | null;
-  createdAt: Date;
-  allocations: Parameters<typeof paymentTotals>[0];
-}): Omit<MovementPayment, 'creditId' | 'creditName'> {
+export function paymentOutflow(
+  p: {
+    id: string;
+    date: Date;
+    amount: Num;
+    accountId: string;
+    accountAmount?: Num;
+    fxRate?: Num;
+    fxRateDate?: Date | null;
+    kind: CreditPaymentKind;
+    extraAmount: Num;
+    note: string | null;
+    createdAt: Date;
+    allocations: Parameters<typeof paymentTotals>[0];
+  },
+  ctx: OutflowContext = {},
+): Omit<MovementPayment, 'creditId' | 'creditName'> {
   const t = paymentTotals(p.allocations);
+  const amount = num(p.amount);
+  const out = orNull(p.accountAmount);
+  const principal = roundMoney(t.principal + t.extraPrincipal);
   return {
     id: p.id,
     dateKey: toDateKey(p.date),
-    amount: num(p.amount),
+    amount: out ?? amount,
     accountId: p.accountId,
     kind: p.kind,
-    extraAmount: num(p.extraAmount),
+    extraAmount: across(num(p.extraAmount), amount, out),
     note: p.note,
     createdAt: p.createdAt.toISOString(),
-    breakdown: {
-      principal: roundMoney(t.principal + t.extraPrincipal),
-      interest: t.interest,
-      charges: t.charges,
-      other: t.other,
-      waived: t.waived,
-    },
+    breakdown: inAccount(
+      {
+        principal,
+        interest: t.interest,
+        charges: t.charges,
+        other: t.other,
+        waived: t.waived,
+      },
+      amount,
+      out,
+    ),
+    fx: outflowFx(
+      {
+        amount,
+        accountAmount: out,
+        rate: orNull(p.fxRate),
+        rateDate: p.fxRateDate,
+        principal,
+      },
+      ctx.credit,
+      ctx.currencyOf?.(p.accountId),
+    ),
   };
 }

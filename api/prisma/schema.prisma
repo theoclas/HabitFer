@@ -1328,6 +1328,15 @@ model Credit {
   /// A nombre de quién está, si no es tuyo.
   holderName               String?                   @db.VarChar(120)
   currency                 String                    @default("COP") @db.VarChar(3)
+  /// true = `currency` es la moneda de este crédito (sus cuotas y sus pagos). false = de antes de los créditos en
+  /// dólares: está en la moneda de su cuenta.
+  currencySet              Boolean                   @default(false)
+  /// En otra moneda: la tasa con que se anotó la deuda (pesos por unidad) y su fecha. Contra ella se mide la
+  /// diferencia en cambio.
+  fxBaseRate               Decimal?                  @db.Decimal(14, 4)
+  fxBaseDate               DateTime?                 @db.Date
+  /// El crédito de antes, si este lo reemplazó al pasarlo a otra moneda (se puede deshacer).
+  replacesCreditId         String?                   @db.VarChar(30)
   /// Lo que prestaron al principio (informativo y para cargos que son % del capital original).
   originalPrincipal        Decimal?                  @db.Decimal(14, 2)
   disbursementDate         DateTime?                 @db.Date
@@ -1472,6 +1481,11 @@ model CreditInstallment {
   /// Cuenta de donde salió el pago. null = la cuenta del crédito.
   paidAccountId String?
   paidAccount   FinanceAccount?   @relation("InstallmentPaidFrom", fields: [paidAccountId], references: [id], onDelete: SetNull)
+  /// Si la cuenta está en otra moneda: lo que salió de ella, en su moneda (null = lo mismo que se pagó).
+  paidAccountAmount Decimal?      @db.Decimal(14, 2)
+  /// Pesos por unidad de la otra moneda, y de qué día es: la real si hubo cambio; si no, la de referencia de ese día.
+  paidFxRate        Decimal?      @db.Decimal(14, 4)
+  paidFxRateDate    DateTime?     @db.Date
 
   /// Número de la cuota en su tabla (créditos con información financiera).
   seq                 Int?
@@ -1524,7 +1538,14 @@ model CreditPayment {
   kind           CreditPaymentKind
   /// Día en que salió la plata.
   date           DateTime                  @db.Date
+  /// En la moneda del crédito (como su reparto).
   amount         Decimal                   @db.Decimal(14, 2)
+  /// Si la cuenta está en otra moneda: lo que salió de ella, en su moneda (null = lo mismo que `amount`).
+  accountAmount  Decimal?                  @db.Decimal(14, 2)
+  /// Pesos por unidad de la otra moneda, y de qué día es: la real si hubo cambio; si no, la de referencia de ese día.
+  /// No cambia aunque después cambie la TRM.
+  fxRate         Decimal?                  @db.Decimal(14, 4)
+  fxRateDate     DateTime?                 @db.Date
   /// Lo que se fue como abono a capital por fuera de las cuotas, desde qué día cuenta en la tabla y qué hizo con
   /// las cuotas. Con esto se vuelve a armar la tabla igual.
   extraAmount    Decimal                   @default(0) @db.Decimal(14, 2)

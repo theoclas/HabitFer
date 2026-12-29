@@ -58,7 +58,12 @@ import {
 import type { MovementBreakdown } from './fernance-movements.utils';
 import { serializeOpeningChange } from './fernance-opening.utils';
 import {
+  creditCurrencyOf,
+  type OutflowFx,
+} from './fernance-credit-currency.utils';
+import {
   importedCreditFields,
+  paidExchangeFrom,
   reconcileImportedPayments,
   importedFinancial,
   type ImportedFinancial,
@@ -76,10 +81,11 @@ export const FINANCE_BACKUP_APP = 'FerFinance';
  * escenarios guardados, las metas y qué fijos son responsabilidad familiar. 7 = las compras guardadas y los días y la
  * hora de los avisos (los canales de los avisos no se copian prendidos). 8 = las conciliaciones con el banco, sus
  * correcciones (como historia: ya no se deshacen) y lo que ellas agregan a las condiciones. 9 = la fecha del saldo
- * inicial de cada cuenta, con sus cambios, y qué veces de un fijo se marcaron con un gasto que ya estaba anotado.
+ * inicial de cada cuenta, con sus cambios, y qué veces de un fijo se marcaron con un gasto que ya estaba anotado. 10 = la
+ * moneda propia de cada crédito, la tasa con que se anotó y la de cada pago, con lo que salió de la cuenta.
  */
-export const FINANCE_BACKUP_VERSION = 9;
-const ACCEPTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+export const FINANCE_BACKUP_VERSION = 10;
+const ACCEPTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 const HEX = /^#[0-9A-Fa-f]{6}$/;
 
 export type FinanceImportReport = {
@@ -273,6 +279,11 @@ export class FinanceExportService {
         description: c.description,
         holderName: c.holderName,
         currency: c.currency,
+        /** false = de antes de los créditos en otra moneda: está en la de su cuenta. */
+        currencySet: c.currencySet,
+        fxBaseRate: num(c.fxBaseRate),
+        fxBaseDate: c.fxBaseDate ? toDateKey(c.fxBaseDate) : null,
+        replacesCreditId: c.replacesCreditId,
         originalPrincipal: num(c.originalPrincipal),
         disbursementDate: c.disbursementDate
           ? toDateKey(c.disbursementDate)
@@ -346,6 +357,9 @@ export class FinanceExportService {
           paidAmount:
             i.paidAmount === null ? null : decimalToNumber(i.paidAmount),
           paidAccountId: i.paidAccountId,
+          paidAccountAmount: num(i.paidAccountAmount),
+          paidFxRate: num(i.paidFxRate),
+          paidFxRateDate: i.paidFxRateDate ? toDateKey(i.paidFxRateDate) : null,
           seq: i.seq,
           termsId: i.termsId,
           principalPart: num(i.principalPart),
@@ -373,6 +387,10 @@ export class FinanceExportService {
           extraDate: p.extraDate ? toDateKey(p.extraDate) : null,
           extraStrategy: p.extraStrategy,
           accountId: p.accountId,
+          /** Lo que salió de la cuenta, si está en otra moneda que el crédito, y la tasa de ese pago. */
+          accountAmount: num(p.accountAmount),
+          fxRate: num(p.fxRate),
+          fxRateDate: p.fxRateDate ? toDateKey(p.fxRateDate) : null,
           note: p.note,
           createdAt: p.createdAt.toISOString(),
           reversedAt: p.reversedAt?.toISOString() ?? null,
@@ -396,7 +414,9 @@ export class FinanceExportService {
    * «monto» es lo que cada movimiento le hizo a su cuenta (+ entró, − salió), en la moneda de esa cuenta; en una
    * transferencia, «llegó» es lo que entró a la cuenta destino, en la suya. Así la suma por cuenta da lo mismo que en
    * FerFinance. Lo que falta por pagar no es un movimiento: va aparte, en «por pagar», y no entra en «monto».
-   * Lo pagado a un crédito con reparto conocido trae lo que fue a capital y lo que costó.
+   * Lo pagado a un crédito con reparto conocido trae lo que fue a capital y lo que costó, en la moneda de la cuenta. Si
+   * el crédito está en otra moneda, al final van esa moneda, lo pagado en ella y la tasa de ese pago; «por pagar» va
+   * siempre en la moneda del crédito.
    */
   async exportCsv(userId: string): Promise<string> {
     const data = await this.exportJson(userId);
@@ -434,7 +454,13 @@ export class FinanceExportService {
       status?: string;
       breakdown?: MovementBreakdown | null;
       due?: number;
+      /** Lo pagado en la moneda del crédito, si no es la de la cuenta (o no es pesos). */
+      inCredit?: number;
+      creditCurrency?: string;
+      rate?: number | null;
     };
+    const fxColumns = (fx: OutflowFx | null | undefined) =>
+      fx ? { inCredit: fx.creditAmount, rate: fx.rate } : {};
     const rows: CsvRow[] = [];
     for (const t of data.transactions) {
       const category = categoryName(t.categoryId);
@@ -464,13 +490,22 @@ export class FinanceExportService {
     const paidStatus = (word: string, accountId: string, date: string) =>
       history(accountId, date) ? `${word} (${HISTORY})` : word;
     for (const c of data.credits) {
+      const creditCurrency = creditCurrencyOf({
+        ...c,
+        account: { currency: currency(c.accountId) },
+      });
+      const ctx = { credit: c, currencyOf: currency };
       for (const row of c.payments) {
         if (row.status !== CreditPaymentStatus.ACTIVE) continue;
-        const p = paymentOutflow({
-          ...row,
-          date: parseDateKey(row.date),
-          createdAt: new Date(row.createdAt),
-        });
+        const p = paymentOutflow(
+          {
+            ...row,
+            date: parseDateKey(row.date),
+            createdAt: new Date(row.createdAt),
+            fxRateDate: row.fxRateDate ? parseDateKey(row.fxRateDate) : null,
+          },
+          ctx,
+        );
         rows.push({
           date: p.dateKey,
           type: 'pago de crédito',
@@ -483,6 +518,8 @@ export class FinanceExportService {
           credit: c.name,
           status: paidStatus('pagado', p.accountId, p.dateKey),
           breakdown: p.breakdown,
+          creditCurrency,
+          ...fxColumns(p.fx),
         });
       }
       // Las cuotas reemplazadas por condiciones nuevas no se pagan: no salen en el CSV ni cuentan al numerar.
@@ -499,8 +536,12 @@ export class FinanceExportService {
               dueDate: parseDateKey(i.dueDate),
               paidAt: null,
               paidDate: i.paidDate ? parseDateKey(i.paidDate) : null,
+              paidFxRateDate: i.paidFxRateDate
+                ? parseDateKey(i.paidFxRateDate)
+                : null,
             },
             c.accountId,
+            ctx,
           );
           if (p)
             rows.push({
@@ -512,6 +553,8 @@ export class FinanceExportService {
               credit: c.name,
               status: paidStatus('pagada', p.accountId, p.dateKey),
               breakdown: p.breakdown,
+              creditCurrency,
+              ...fxColumns(p.fx),
             });
           return;
         }
@@ -531,6 +574,7 @@ export class FinanceExportService {
                 : 'pendiente') +
             (i.coveredAmount > 0 ? ' (pagada en parte)' : ''),
           due: cancelled ? undefined : roundMoney(i.amount - i.coveredAmount),
+          creditCurrency,
         });
       });
     }
@@ -552,6 +596,9 @@ export class FinanceExportService {
         'capital',
         'intereses y cargos',
         'por pagar',
+        'moneda del crédito',
+        'pagado en esa moneda',
+        'tasa',
       ],
       ...rows.map((r) => [
         r.date,
@@ -569,6 +616,9 @@ export class FinanceExportService {
         r.breakdown ? r.breakdown.principal : '',
         r.breakdown ? breakdownCost(r.breakdown) : '',
         r.due ?? '',
+        r.creditCurrency ?? '',
+        r.inCredit ?? '',
+        r.rate ?? '',
       ]),
     ]);
   }
@@ -1180,6 +1230,11 @@ export class FinanceExportService {
         }
         continue;
       }
+      // El de antes de pasarlo a otra moneda viene primero en el respaldo.
+      const replaced =
+        typeof r.replacesCreditId === 'string'
+          ? (creditMap.get(r.replacesCreditId) ?? null)
+          : null;
       const financial = importedFinancial(r, accountMap);
       if (financial) {
         const id = await this.createImportedFinancial(
@@ -1188,6 +1243,7 @@ export class FinanceExportService {
           name,
           r,
           financial,
+          replaced,
         );
         if (typeof r.id === 'string') creditMap.set(r.id, id);
         report.credits++;
@@ -1196,7 +1252,7 @@ export class FinanceExportService {
         report.reconciliations += financial.reconciliations.length;
         continue;
       }
-      const total = installments.reduce((s, i) => s + i.amount, 0);
+      const total = roundMoney(installments.reduce((s, i) => s + i.amount, 0));
       const pending = installments.some(
         (i) => i.status === InstallmentStatus.PENDING,
       );
@@ -1213,10 +1269,11 @@ export class FinanceExportService {
           name,
           totalAmount: total,
           installmentAmount:
-            money(r.installmentAmount) ?? roundPesos(installments[0].amount),
+            money(r.installmentAmount) ?? roundMoney(installments[0].amount),
           status,
           datesCheckedAt: new Date(),
           ...importedCreditFields(r),
+          replacesCreditId: replaced,
           installments: { create: installments },
         },
       });
@@ -1237,6 +1294,7 @@ export class FinanceExportService {
     name: string,
     r: Record<string, unknown>,
     f: ImportedFinancial,
+    replacesCreditId: string | null,
   ): Promise<string> {
     const now = new Date();
     reconcileImportedPayments(f, accountId, now);
@@ -1271,6 +1329,7 @@ export class FinanceExportService {
           status,
           datesCheckedAt: new Date(),
           ...importedCreditFields(r),
+          replacesCreditId,
           mode: CreditMode.FINANCIAL,
           financialSince: instant(r.financialSince) ?? new Date(),
         },
@@ -1316,6 +1375,9 @@ export class FinanceExportService {
             userId,
             creditId: credit.id,
             accountId: p.accountId ?? accountId,
+            accountAmount: p.accountAmount,
+            fxRate: p.fxRate,
+            fxRateDate: p.fxRateDate,
             termsId: p.backupTermsId
               ? (termsIds.get(p.backupTermsId) ?? null)
               : null,
@@ -1417,6 +1479,10 @@ export class FinanceExportService {
             paidDate: paidKey ? parseDateKey(paidKey) : null,
             paidAmount: paid ? money(i.paidAmount) : null,
             paidAccountId,
+            ...paidExchangeFrom(
+              i,
+              paid && (!i.paidAccountId || paidAccountId !== null),
+            ),
           },
         ];
       });

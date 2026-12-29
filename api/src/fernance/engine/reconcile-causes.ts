@@ -24,7 +24,13 @@ import {
 } from './decimal';
 import { EngineError } from './errors';
 import { lastExtraRowOn, manualAsCustom } from './extra-payment';
-import { fmtEA, fmtMoney, plural } from './format';
+import {
+  activeCurrency,
+  fmtEA,
+  fmtMoney,
+  pesosTolerance,
+  plural,
+} from './format';
 import {
   positionOf,
   stateAt,
@@ -151,13 +157,13 @@ export interface CauseInput {
 }
 
 /** Un peso: menos que eso es redondeo. */
-export const RECONCILE_TOLERANCE = dec(1);
+export const reconcileTolerance = () => pesosTolerance(1);
 
 /** Una diferencia de un día de intereses por debajo de esto no se puede distinguir del redondeo. */
-const MIN_DAY_INTEREST = dec(25);
+const minDayInterest = () => pesosTolerance(25);
 const MAX_DAYS_SHIFT = 15;
 /** Hasta aquí una diferencia en el total es redondeo de sus partes. */
-const TOTAL_ROUNDING = dec(5);
+const totalRounding = () => pesosTolerance(5);
 
 const CONCEPT_ES: Record<AllocationBucket, string> = {
   PRINCIPAL: 'capital',
@@ -182,7 +188,7 @@ const DAY_COUNT_ES: Record<DayCount, string> = {
   D30_360: 'con meses de 30 días (30/360)',
 };
 
-const close = (a: Dec, b: Dec, tolerance: Dec = RECONCILE_TOLERANCE) =>
+const close = (a: Dec, b: Dec, tolerance: Dec = reconcileTolerance()) =>
   a.minus(b).abs().lte(tolerance);
 
 const sumParts = (p: BucketAmounts): Dec =>
@@ -451,7 +457,7 @@ class CauseFinder {
 
   private off(k: AllocationBucket): boolean {
     const gap = this.gapOf(k);
-    return gap !== null && gap.abs().gt(RECONCILE_TOLERANCE);
+    return gap !== null && gap.abs().gt(reconcileTolerance());
   }
 
   private add(cause: ReconcileCause) {
@@ -462,8 +468,8 @@ class CauseFinder {
   private roundingLimit(k: AllocationBucket): Dec {
     if (k === 'PRINCIPAL')
       return dec(Math.min(20, 2 + this.input.state.complete.size));
-    if (k === 'INTEREST') return dec(5);
-    return dec(2);
+    if (k === 'INTEREST') return pesosTolerance(5);
+    return pesosTolerance(2);
   }
 
   private adopt(h: Hypothesis, concepts: ReconcileConcept[]) {
@@ -494,7 +500,7 @@ class CauseFinder {
 
   private paidOffHere() {
     const owes = this.input.total ?? sumDec(Object.values(this.known));
-    if (owes.lte(RECONCILE_TOLERANCE)) return;
+    if (owes.lte(reconcileTolerance())) return;
     const payoff = [...this.input.state.payments]
       .reverse()
       .find((p) => p.paysOff);
@@ -530,7 +536,7 @@ class CauseFinder {
         { ...emptyBuckets() },
       ),
     );
-    if (rest.lte(RECONCILE_TOLERANCE)) return;
+    if (rest.lte(reconcileTolerance())) return;
     this.totalExplained = true;
     this.add({
       code: 'TOTAL_IS_PRINCIPAL',
@@ -591,10 +597,10 @@ class CauseFinder {
     } else if (
       !total ||
       this.totalExplained ||
-      close(total, sumParts({ ...this.parts, ...this.known }), TOTAL_ROUNDING)
+      close(total, sumParts({ ...this.parts, ...this.known }), totalRounding())
     )
       return;
-    const fits: Fits = (p, tolerance = RECONCILE_TOLERANCE) =>
+    const fits: Fits = (p, tolerance = reconcileTolerance()) =>
       target
         ? close(target, p.PRINCIPAL, tolerance)
         : close(total!, sumParts({ ...p, ...this.known }), tolerance);
@@ -625,7 +631,10 @@ class CauseFinder {
    * movería el capital (o la deuda) tiene que parecerse a la diferencia.
    */
   private plausible(gap: Dec, change: Dec, margin: Dec): boolean {
-    return gap.minus(change).abs().lte(margin.plus(TOTAL_ROUNDING).plus(20));
+    return gap
+      .minus(change)
+      .abs()
+      .lte(margin.plus(totalRounding()).plus(pesosTolerance(20)));
   }
 
   private rebuilt(payments: RecordedPayment[]): {
@@ -668,7 +677,7 @@ class CauseFinder {
         : ONE;
       high = high.plus(cents(amount).times(grown));
     }
-    const margin = TOTAL_ROUNDING.plus(20);
+    const margin = totalRounding().plus(pesosTolerance(20));
     return { low: low.minus(margin), high: high.times('1.05').plus(margin) };
   }
 
@@ -1023,7 +1032,7 @@ class CauseFinder {
       return;
     }
 
-    if (direct && target.lte(RECONCILE_TOLERANCE)) {
+    if (direct && target.lte(reconcileTolerance())) {
       put({
         code: 'INTEREST_NOT_SHOWN',
         title: 'El extracto no trae los intereses que van corriendo',
@@ -1055,7 +1064,7 @@ class CauseFinder {
 
     // Con el capital del banco si es distinto: los intereses corren sobre él.
     const principalGap = this.gapOf('PRINCIPAL') ?? ZERO;
-    const base = principalGap.abs().gt(RECONCILE_TOLERANCE)
+    const base = principalGap.abs().gt(reconcileTolerance())
       ? a.base.plus(principalGap)
       : a.base;
     if (base.lte(0)) return;
@@ -1157,7 +1166,7 @@ class CauseFinder {
     if (
       at(mine + 1)
         .minus(at(mine))
-        .lt(MIN_DAY_INTEREST)
+        .lt(minDayInterest())
     )
       return null;
     for (let shift = 1; shift <= MAX_DAYS_SHIFT; shift++)
@@ -1274,7 +1283,7 @@ class CauseFinder {
       );
       return;
     }
-    if (target.lte(RECONCILE_TOLERANCE) && insurance)
+    if (target.lte(reconcileTolerance()) && insurance)
       put({
         code: 'CHARGE_NOT_SHOWN',
         title: 'El extracto no trae el seguro que va corriendo',
@@ -1353,7 +1362,7 @@ class CauseFinder {
     const next = open.find((o) => o.dueDate >= date);
     const concepts: ReconcileConcept[] = ['NEXT_PAYMENT'];
     if (!next) {
-      if (target.gt(RECONCILE_TOLERANCE))
+      if (target.gt(reconcileTolerance()))
         this.add({
           code: 'NEXT_NONE',
           title: 'En FerFinance no quedan cuotas por venir',
@@ -1421,7 +1430,7 @@ class CauseFinder {
         code: 'NEXT_FIRST_DIFFERENT',
         title: 'Solo cambia la próxima cuota',
         text: `Las cuotas siguientes sí dan ${fmtMoney(target)}. La del ${longDateEs(next.dueDate)} da ${fmtMoney(mine)}${
-          extra.gt(RECONCILE_TOLERANCE)
+          extra.gt(reconcileTolerance())
             ? ` porque suma ${fmtMoney(extra)} de cargos que las demás no tienen. Si ese valor es el seguro que ya viene en la cuota, la corrección lo pone donde va`
             : ' por los días o los intereses que ya venían causados'
         }.`,
@@ -1429,7 +1438,7 @@ class CauseFinder {
         harmless: false,
         action: 'CORRECT',
       });
-    if (likeTheRest && extra.gt(RECONCILE_TOLERANCE)) return onlyThisOne();
+    if (likeTheRest && extra.gt(reconcileTolerance())) return onlyThisOne();
     const insurance = owed(next, 'INSURANCE');
     const fees = owed(next, 'FEES');
     const without = [insurance, fees, insurance.plus(fees)].find(
@@ -1446,12 +1455,14 @@ class CauseFinder {
       });
       return;
     }
-    if (gap.abs().lt(100)) {
+    if (gap.abs().lt(pesosTolerance(100))) {
       // Muchos bancos redondean la cuota a la decena, a la cincuentena o a la centena.
       const step = [1, 10, 50, 100].find(
-        (m) => target.mod(m).isZero() && gap.abs().lt(m),
+        (m) =>
+          target.mod(pesosTolerance(m)).isZero() &&
+          gap.abs().lt(pesosTolerance(m)),
       );
-      if (step || gap.abs().lte(5)) {
+      if (step || gap.abs().lte(pesosTolerance(5))) {
         this.small.push({ concept: 'NEXT_PAYMENT', gap });
         return;
       }
@@ -1577,7 +1588,7 @@ class CauseFinder {
       this.add({
         code: 'ROUNDING',
         title: 'Es redondeo',
-        text: `${this.small.length === 1 ? 'Es una diferencia' : 'Son diferencias'} de pocos pesos (${fmtMoney(this.small.reduce((m, s) => (s.gap.abs().gt(m) ? s.gap.abs() : m), ZERO))}${this.small.length === 1 ? '' : ' la mayor'}): el banco redondea y FerFinance cuenta centavos. No hace falta corregir.`,
+        text: `${this.small.length === 1 ? 'Es una diferencia' : 'Son diferencias'} de pocos ${activeCurrency() === 'COP' ? 'pesos' : 'centavos'} (${fmtMoney(this.small.reduce((m, s) => (s.gap.abs().gt(m) ? s.gap.abs() : m), ZERO))}${this.small.length === 1 ? '' : ' la mayor'}): el banco redondea y FerFinance cuenta centavos. No hace falta corregir.`,
         certainty: 'LIKELY',
         harmless: true,
         concepts: this.small.map((s) => s.concept),
@@ -1620,7 +1631,7 @@ class CauseFinder {
     if (!total || this.totalExplained || close(total, sumParts(ours))) return;
     const explained = sumParts({ ...this.parts, ...known });
     const rest = total.minus(explained);
-    if (rest.abs().lte(RECONCILE_TOLERANCE)) {
+    if (rest.abs().lte(reconcileTolerance())) {
       for (const c of this.causes)
         if (
           c.amount !== null &&
@@ -1640,7 +1651,7 @@ class CauseFinder {
     const typed = sumDec(Object.values(known));
     if (
       ALLOCATION_BUCKETS.every((k) => known[k] !== undefined) ||
-      typed.gt(total.plus(RECONCILE_TOLERANCE))
+      typed.gt(total.plus(reconcileTolerance()))
     ) {
       this.add({
         code: 'STATEMENT_SUM',
@@ -1654,7 +1665,7 @@ class CauseFinder {
       });
       return;
     }
-    if (rest.abs().lte(TOTAL_ROUNDING)) {
+    if (rest.abs().lte(totalRounding())) {
       this.small.push({ concept: 'TOTAL', gap: rest });
       return;
     }

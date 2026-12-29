@@ -16,6 +16,7 @@ type Args = {
   take?: number;
   skip?: number;
   by?: string[];
+  _sum?: Row;
   skipDuplicates?: boolean;
 };
 const MODELS = new Map(Prisma.dmmf.datamodel.models.map((m) => [m.name, m]));
@@ -312,7 +313,7 @@ export function memoryPrisma() {
           ...Object.fromEntries(a.by!.map((x) => [x, rows[0][x]])),
           _count: { _all: rows.length },
           _sum: Object.fromEntries(
-            ['amount', 'toAmount'].map((x) => [
+            Object.keys(a._sum ?? {}).map((x) => [
               x,
               rows
                 .filter((r) => r[x] !== null && r[x] !== undefined)

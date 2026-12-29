@@ -308,6 +308,18 @@ export class FernanceCreditsController {
     return this.credits.previewReplan(dto);
   }
 
+  /** Un crédito en otra moneda, en pesos: su tasa, la de cada pago y la diferencia en cambio aparte. */
+  @Get(':id/fx')
+  creditFx(@CurrentUser() user: AuthUserPayload, @Param('id') id: string) {
+    return this.finance.creditFx(user.userId, id);
+  }
+
+  /** Deshacer el paso a otra moneda: vuelve el crédito de antes (solo si el nuevo no tiene pagos). */
+  @Post(':id/undo-currency')
+  undoCurrency(@CurrentUser() user: AuthUserPayload, @Param('id') id: string) {
+    return this.credits.undoReplacement(user.userId, id);
+  }
+
   /** Las 6 gráficas del crédito (calculadas aquí, nunca en la pantalla). */
   @Get(':id/charts')
   charts(@CurrentUser() user: AuthUserPayload, @Param('id') id: string) {

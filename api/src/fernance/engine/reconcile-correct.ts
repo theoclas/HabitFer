@@ -36,7 +36,7 @@ import {
 import {
   accrualDetail,
   appliedWhenPaid,
-  RECONCILE_TOLERANCE,
+  reconcileTolerance,
   sameDue,
   type ReconcileCause,
   type ReconcileCauseCode,
@@ -450,7 +450,7 @@ class Corrector {
     // La cuota del periodo ya está pagada con sus intereses: los que siguen corren desde su fecha, salvo que el banco
     // aplique el pago el día en que se hace.
     if (detail && detail.to > date && !paid) {
-      if (!more || more.lte(RECONCILE_TOLERANCE))
+      if (!more || more.lte(reconcileTolerance()))
         return { start: detail.to, since: null, accrued: own };
       const pays = this.state.payments.map((p) => p.date).sort();
       return {
@@ -552,7 +552,7 @@ class Corrector {
       !fees &&
       !insurance &&
       other.gt(0) &&
-      other.minus(usual).abs().lte(RECONCILE_TOLERANCE)
+      other.minus(usual).abs().lte(reconcileTolerance())
     ) {
       feesGap = other.neg();
       insuranceGap = other;
@@ -852,7 +852,7 @@ class Corrector {
     const ours = leftOf(next);
     const gap = bank.minus(ours);
     const cause = this.causeOf('NEXT_PAYMENT');
-    if (gap.abs().lte(RECONCILE_TOLERANCE) || cause?.harmless) return none;
+    if (gap.abs().lte(reconcileTolerance()) || cause?.harmless) return none;
 
     const old = (kept.arrears ?? []).findIndex(
       (a) => a.dueDate === next.dueDate,
@@ -865,7 +865,7 @@ class Corrector {
         const got = stateAt(historyOf(spec, date), date).open.find(
           (o) => o.dueDate >= date,
         );
-        if (got && leftOf(got).minus(bank).abs().lte(RECONCILE_TOLERANCE))
+        if (got && leftOf(got).minus(bank).abs().lte(reconcileTolerance()))
           loans[k] = spec;
       } catch (e) {
         if (!(e instanceof EngineError)) throw e;

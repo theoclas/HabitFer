@@ -7,7 +7,12 @@ import {
   Matches,
   MaxLength,
 } from 'class-validator';
-import { IsDateKey, IsNotCardNumber, IsPaymentAmount } from './validators';
+import {
+  IsCreditAmount,
+  IsDateKey,
+  IsFxRate,
+  IsNotCardNumber,
+} from './validators';
 
 /** Lo que se quiere pagar, para ver cómo se reparte antes de confirmarlo. */
 export class CreditPaymentPreviewDto {
@@ -19,7 +24,8 @@ export class CreditPaymentPreviewDto {
   @IsDateKey({ message: 'La fecha del pago no es válida.' })
   date!: string;
 
-  @IsPaymentAmount('El pago')
+  /** En la moneda del crédito. */
+  @IsCreditAmount('El pago')
   amount!: number;
 
   /** Qué hace con las cuotas lo que vaya a capital. Por defecto, bajar el plazo. */
@@ -42,6 +48,16 @@ export class CreditPaymentPreviewDto {
   @IsString()
   @MaxLength(40)
   accountId?: string;
+
+  /** Si la cuenta está en otra moneda: lo que salió de ella, en su moneda. */
+  @IsOptional()
+  @IsCreditAmount('Lo que salió de la cuenta')
+  accountAmount?: number;
+
+  /** O la tasa de ese cambio (pesos por unidad), y lo que salió se calcula. */
+  @IsOptional()
+  @IsFxRate()
+  fxRate?: number;
 }
 
 export class CreateCreditPaymentDto extends CreditPaymentPreviewDto {
@@ -71,6 +87,15 @@ export class UpdateCreditPaymentDto {
   @IsString()
   @MaxLength(40)
   accountId?: string;
+
+  /** Lo que salió de la cuenta, en su moneda (si es otra moneda que la del crédito). */
+  @IsOptional()
+  @IsCreditAmount('Lo que salió de la cuenta')
+  accountAmount?: number;
+
+  @IsOptional()
+  @IsFxRate()
+  fxRate?: number;
 
   @IsOptional()
   @IsDateKey({ message: 'La fecha del pago no es válida.' })

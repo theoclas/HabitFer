@@ -24,7 +24,7 @@ import {
   manualAsCustom,
   supportsReduceInstallment,
 } from './extra-payment';
-import { fmtMoney } from './format';
+import { fmtMoney, inCurrency, pesosTolerance } from './format';
 import { buildSchedule, MAX_MONEY } from './schedule';
 import type {
   ExtraMode,
@@ -38,7 +38,7 @@ export const PAYMENT_KINDS = ['INSTALLMENT', 'EXTRA', 'PAYOFF'] as const;
 export type PaymentKind = (typeof PAYMENT_KINDS)[number];
 
 /** Menos de un peso de diferencia con la cuota es redondeo del banco: no es abono ni queda debiendo. */
-export const ROUNDING_TOLERANCE = '1';
+export const ROUNDING_TOLERANCE_PESOS = 1;
 
 /** Una cuota sin pagar del todo, de las condiciones vigentes. */
 export interface OpenInstallment {
@@ -211,6 +211,10 @@ function pushApplied(
  * salvo al cancelar (lo de más queda anotado aparte). No guarda nada.
  */
 export function planPayment(input: PaymentInput): PaymentPlan {
+  return inCurrency(input.loan.currency, () => planOf(input));
+}
+
+function planOf(input: PaymentInput): PaymentPlan {
   if (!isDateKey(input.date))
     throw new EngineError(
       'INVALID_DATE',
@@ -227,7 +231,7 @@ export function planPayment(input: PaymentInput): PaymentPlan {
   const order = input.order ?? DEFAULT_ALLOCATION_ORDER;
   const { kind, date } = input;
   const manual = input.loan.system === 'MANUAL';
-  const tolerance = dec(ROUNDING_TOLERANCE);
+  const tolerance = pesosTolerance(ROUNDING_TOLERANCE_PESOS);
   const open = [...input.open]
     .filter((i) => total(owedOf(i)).gt(0))
     .sort(byDue);

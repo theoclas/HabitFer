@@ -188,6 +188,7 @@ describe('sortMovements y movementTotals', () => {
       count: 6,
       creditPrincipal: 0,
       creditCost: 0,
+      creditFxDiff: 0,
     });
   });
 

@@ -174,7 +174,20 @@ export class FernanceLedgerService {
           ],
         }
       : { date: { lte: until } };
-    const [sums, transfersIn, transfersInFx, paid, payments] =
+    const payWhere = {
+      userId,
+      ...ACTIVE_PAYMENT,
+      accountId: { in: ids },
+      ...(moment
+        ? {
+            OR: [
+              { date: { lt: until } },
+              { date: until, createdAt: { lte: moment } },
+            ],
+          }
+        : { date: { lte: until } }),
+    } satisfies Prisma.CreditPaymentWhereInput;
+    const [sums, transfersIn, transfersInFx, paid, payments, paymentsFx] =
       await Promise.all([
         db.financeTransaction.groupBy({
           by: ['accountId', 'type'],
@@ -215,20 +228,14 @@ export class FernanceLedgerService {
         // Los pagos de créditos: cada uno sale una sola vez de su cuenta, por todo lo que se pagó (sumados en la base).
         db.creditPayment.groupBy({
           by: ['accountId'],
-          where: {
-            userId,
-            ...ACTIVE_PAYMENT,
-            accountId: { in: ids },
-            ...(moment
-              ? {
-                  OR: [
-                    { date: { lt: until } },
-                    { date: until, createdAt: { lte: moment } },
-                  ],
-                }
-              : { date: { lte: until } }),
-          },
+          where: { ...payWhere, accountAmount: null },
           _sum: { amount: true },
+        }),
+        // Desde una cuenta en otra moneda que la del crédito: lo que de verdad salió de ella.
+        db.creditPayment.groupBy({
+          by: ['accountId'],
+          where: { ...payWhere, accountAmount: { not: null } },
+          _sum: { accountAmount: true },
         }),
       ]);
     const wanted = new Set(ids);
@@ -244,6 +251,11 @@ export class FernanceLedgerService {
       outflows.push({
         accountId: p.accountId,
         amount: decimalToNumber(p._sum.amount),
+      });
+    for (const p of paymentsFx)
+      outflows.push({
+        accountId: p.accountId,
+        amount: decimalToNumber(p._sum.accountAmount),
       });
     return combineBalances(
       ids.map((id) => ({ id, openingBalance: 0 })),

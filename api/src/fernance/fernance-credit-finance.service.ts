@@ -31,6 +31,7 @@ import {
   balanceTimeline,
   buildSchedule,
   compareExtraPayment,
+  creditFxPosition,
   debtPosition,
   dec,
   fmtMoney,
@@ -42,6 +43,7 @@ import {
   moneyStr,
   normalizeRate,
   paidVsExpected,
+  pickRate,
   plural,
   rateOut,
   sumDec,
@@ -99,6 +101,12 @@ import {
   serializeCredit,
   serializeTerms,
 } from './fernance-credits.service';
+import {
+  creditCurrencyOf,
+  fxRateRows,
+  newCreditCurrency,
+} from './fernance-credit-currency.utils';
+import { paidWithPagar, paymentOutflow } from './fernance-credit-outflows';
 import { FernanceAccountsService } from './fernance-accounts.service';
 import { FernanceLedgerService } from './fernance-ledger.service';
 import { decimalToNumber, roundMoney } from './fernance.utils';
@@ -271,8 +279,10 @@ export function creditSpec(credit: CreditRow, withoutPaymentId?: string) {
     credit.originalPrincipal === null
       ? null
       : moneyStr(credit.originalPrincipal.toString());
-  const base = runEngine(() =>
-    withContractPeriods(termsToSpec(terms, charges, original)),
+  const currency = creditCurrencyOf(credit);
+  const base = runEngine(
+    () => withContractPeriods(termsToSpec(terms, charges, original, currency)),
+    currency,
   );
   const extras = activeExtras(
     credit.payments,
@@ -284,6 +294,7 @@ export function creditSpec(credit: CreditRow, withoutPaymentId?: string) {
     termsRow,
     terms,
     charges,
+    currency,
     base,
     spec: extras.length ? { ...base, extraPayments: extras } : base,
   };
@@ -455,6 +466,7 @@ export function asSaved(result: SolveResult, dto: LoanTermsDto): SolveResult {
     dto.originalPrincipal === undefined || dto.originalPrincipal === null
       ? null
       : moneyStr(dto.originalPrincipal),
+    dto.currency,
   );
   const schedule = runEngine(() => buildSchedule(spec));
   return {
@@ -557,7 +569,11 @@ export class FernanceCreditFinanceService {
     }
     let debt: ReturnType<typeof debtCheck> | null = null;
     if (result.status === 'OK' && dto.declaredDebt !== undefined) {
-      debt = debtCheck(termsDataFrom(result, dto), chargesFromDto(dto.charges));
+      debt = runEngine(
+        () =>
+          debtCheck(termsDataFrom(result, dto), chargesFromDto(dto.charges)),
+        dto.currency,
+      );
       if (debt.message) notices.push(debt.message);
     }
     return { notices, pastInstallments, debt };
@@ -583,6 +599,7 @@ export class FernanceCreditFinanceService {
       data,
       charges,
       original === null ? null : moneyStr(original),
+      dto.currency,
     );
     const schedule = runEngine(() => buildSchedule(spec));
     const drafts = installmentDrafts(schedule, todayKey);
@@ -595,12 +612,30 @@ export class FernanceCreditFinanceService {
 
   /** Crear un crédito con tasa y tabla. Guarda el crédito, sus condiciones, sus cargos y sus cuotas de una vez. */
   async createFinancial(userId: string, dto: CreateFinancialCreditDto) {
-    await this.accounts.assertActiveAccount(userId, dto.accountId);
+    const account = await this.accounts.assertActiveAccount(
+      userId,
+      dto.accountId,
+    );
     const today = localTodayKey();
     const original =
       dto.terms.originalPrincipal ?? dto.originalPrincipal ?? null;
+    const {
+      currency: typedCurrency,
+      fxBaseRate,
+      fxBaseDate,
+      replacesCreditId,
+      ...info
+    } = dto;
+    const started = dto.terms.startDate ?? today;
+    const money = await newCreditCurrency(
+      this.prisma,
+      userId,
+      account.currency,
+      { currency: typedCurrency, fxBaseRate, fxBaseDate },
+      started < today ? started : today,
+    );
     const { data, charges, schedule, drafts } = this.plan(
-      dto.terms,
+      { ...dto.terms, currency: money.currency },
       original,
       today,
     );
@@ -618,7 +653,8 @@ export class FernanceCreditFinanceService {
           datesCheckedAt: now,
           mode: CreditMode.FINANCIAL,
           financialSince: now,
-          ...generalInfoData(dto),
+          ...money,
+          ...generalInfoData(info),
           originalPrincipal:
             original === null ? undefined : roundMoney(original),
           installmentsPaidDeclared:
@@ -639,6 +675,11 @@ export class FernanceCreditFinanceService {
         data: drafts.map((d) => installmentCreateData(credit.id, terms.id, d)),
       });
       await this.credits.refresh(tx, credit.id);
+      if (replacesCreditId)
+        await this.credits.replace(tx, userId, replacesCreditId, {
+          id: credit.id,
+          currency: money.currency,
+        });
       return credit.id;
     });
     return this.credits.getOne(userId, id);
@@ -678,10 +719,12 @@ export class FernanceCreditFinanceService {
       dto.terms.originalPrincipal ??
       dto.originalPrincipal ??
       numOrNull(credit.originalPrincipal);
-    const result = solveTerms(dto.terms, original);
+    // La moneda es la del crédito: las condiciones no la cambian.
+    const dtoTerms = { ...dto.terms, currency: creditCurrencyOf(credit) };
+    const result = solveTerms(dtoTerms, original);
     const base = {
       ...publicResult(result, false),
-      ...this.notices(result, dto.terms),
+      ...this.notices(result, dtoTerms),
     };
     const visible = credit.installments.filter(
       (i) => i.status !== InstallmentStatus.SKIPPED,
@@ -724,7 +767,7 @@ export class FernanceCreditFinanceService {
         })
       | null = null;
     if (result.status === 'OK') {
-      const { schedule, drafts } = this.plan(dto.terms, original, today);
+      const { schedule, drafts } = this.plan(dtoTerms, original, today);
       after = {
         ...draftTotals(drafts),
         typicalPayment: typicalAmount(drafts, schedule),
@@ -785,7 +828,7 @@ export class FernanceCreditFinanceService {
       dto.originalPrincipal ??
       numOrNull(credit.originalPrincipal);
     const { data, charges, schedule, drafts } = this.plan(
-      dto.terms,
+      { ...dto.terms, currency: creditCurrencyOf(credit) },
       original,
       today,
     );
@@ -1022,6 +1065,90 @@ export class FernanceCreditFinanceService {
   }
 
   /**
+   * Un crédito en otra moneda visto en pesos (auditoría, sección 8): la tasa con que se anotó, la de hoy, la de cada pago
+   * (que ya no cambia) y la diferencia en cambio, aparte de los intereses y de los abonos. `position` null = va en pesos.
+   */
+  async creditFx(userId: string, id: string) {
+    const credit = await this.load(userId, id);
+    const today = localTodayKey();
+    const c = serializeCredit(credit, today);
+    const { currency, fxBaseRate, fxBaseDate } = c;
+    const [rows, accounts] = await Promise.all([
+      fxRateRows(this.prisma, userId),
+      this.prisma.financeAccount.findMany({
+        where: { userId },
+        select: { id: true, name: true, currency: true },
+      }),
+    ]);
+    const accountOf = new Map(accounts.map((a) => [a.id, a]));
+    const ctx = {
+      credit: { currency, currencySet: true, fxBaseRate },
+      currencyOf: (accountId: string) => accountOf.get(accountId)?.currency,
+    };
+    const paid = [
+      ...credit.payments.map((p) => ({
+        ...paymentOutflow(p, ctx),
+        source: 'payment' as const,
+      })),
+      ...credit.installments.flatMap((i) => {
+        const p = paidWithPagar(i, credit.accountId, ctx);
+        return p ? [{ ...p, source: 'installment' as const }] : [];
+      }),
+    ].flatMap(({ fx, ...p }) => (fx ? [{ ...p, fx }] : []));
+    const reference =
+      currency === 'COP' ? null : pickRate(rows, currency, 'REFERENCE');
+    const history = paid
+      .map((p) => ({
+        id: p.id,
+        source: p.source,
+        date: p.dateKey,
+        ...p.fx,
+        accountName: accountOf.get(p.accountId)?.name ?? 'Cuenta',
+        accountCurrency: accountOf.get(p.accountId)?.currency ?? 'COP',
+        /** Lo que salió de la cuenta, en su moneda. */
+        accountAmount: p.amount,
+      }))
+      .sort((a, b) => b.date.localeCompare(a.date));
+    return {
+      currency,
+      today,
+      base: fxBaseRate === null ? null : { rate: fxBaseRate, date: fxBaseDate },
+      /** La tasa de referencia más reciente: lo que se calcula con ella es estimado. */
+      reference: reference && {
+        rate: Number(reference.rate),
+        date: reference.date,
+        source: reference.source,
+      },
+      position:
+        currency === 'COP'
+          ? null
+          : creditFxPosition({
+              outstanding: c.principalOutstanding ?? c.pendingTotal,
+              baseRate: fxBaseRate,
+              currentRate: reference?.rate ?? null,
+              payments: paid.map(({ fx }) => ({
+                amount: fx.creditAmount,
+                principal: fx.principal ?? 0,
+                base: fx.base,
+                rate: fx.rate,
+              })),
+            }),
+      history,
+      /** Si viene de pasar otro crédito a esta moneda, se puede deshacer mientras no tenga pagos. */
+      replaces: c.replacesCreditId
+        ? {
+            id: c.replacesCreditId,
+            canUndo:
+              !paid.length &&
+              (await this.prisma.creditPayment.count({
+                where: { creditId: id },
+              })) === 0,
+          }
+        : null,
+    };
+  }
+
+  /**
    * Las 6 gráficas del crédito (sección 24): el saldo (real hasta hoy y proyectado), capital frente a intereses por
    * año, cómo se reparte cada cuota, lo pagado frente a lo que tocaba, el efecto de tus abonos y el plan original
    * frente al actual. Todo sale de la tabla del motor y de lo registrado (pagos y cuotas). Un crédito sin tasa tiene
@@ -1030,7 +1157,7 @@ export class FernanceCreditFinanceService {
   async creditCharts(userId: string, id: string) {
     const credit = await this.load(userId, id);
     const today = localTodayKey();
-    const cur = credit.currency;
+    const cur = creditCurrencyOf(credit);
     const installments = currentInstallments(credit);
     const pending = installments.filter(
       (i) => i.status === InstallmentStatus.PENDING,
@@ -1242,7 +1369,7 @@ export class FernanceCreditFinanceService {
             : moneyStr(credit.originalPrincipal.toString());
         const orig = runEngine(() =>
           buildSchedule(
-            withContractPeriods(termsToSpec(origTerms, charges, original)),
+            withContractPeriods(termsToSpec(origTerms, charges, original, cur)),
           ),
         );
         plans = {
@@ -1349,7 +1476,7 @@ export class FernanceCreditFinanceService {
       return {
         plannedPayment: planned,
         available: false as const,
-        message: `Tu pago planeado (${fmtMoney(planned)}) no supera la cuota (${fmtMoney(regular)}): tu plan es el mismo del contrato.`,
+        message: `Tu pago planeado (${fmtMoney(planned, creditCurrencyOf(credit))}) no supera la cuota (${fmtMoney(regular, creditCurrencyOf(credit))}): tu plan es el mismo del contrato.`,
       };
     const paidSeqs = new Set(
       credit.installments
@@ -1414,8 +1541,9 @@ export class FernanceCreditFinanceService {
       throw new BadRequestException(
         'La fecha del abono no puede ser anterior a hoy.',
       );
-    const comparison = runEngine(() =>
-      compareExtraPayment(spec, dto.date, dto.amount),
+    const comparison = runEngine(
+      () => compareExtraPayment(spec, dto.date, dto.amount),
+      creditCurrencyOf(credit),
     );
     const overdue = credit.installments.filter(
       (i) =>

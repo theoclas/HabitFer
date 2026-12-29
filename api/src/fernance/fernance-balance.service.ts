@@ -18,6 +18,10 @@ import {
   type DebtParts,
 } from './fernance-balance.utils';
 import {
+  CREDIT_FX_SELECT,
+  creditCurrencyOf,
+} from './fernance-credit-currency.utils';
+import {
   ACTIVE_PAYMENT,
   breakdownCost,
   installmentBreakdown,
@@ -29,7 +33,7 @@ import type { MovementBreakdown } from './fernance-movements.utils';
 import { FernanceFxService } from './fernance-fx.service';
 import { FernanceLedgerService } from './fernance-ledger.service';
 import { ruleOf } from './fernance-recurring.service';
-import { decimalToNumber, parseRange } from './fernance.utils';
+import { decimalToNumber, parseRange, roundMoney } from './fernance.utils';
 
 /** El reparto como lo mira el Balance: lo que bajó la deuda y lo que costó. */
 const debtParts = (b: MovementBreakdown | null): DebtParts | null =>
@@ -105,7 +109,10 @@ export class FernanceBalanceService {
               accountId: { in: ids },
               date: { gte: from, lte: to },
             },
-            include: { allocations: true, credit: { select: { name: true } } },
+            include: {
+              allocations: true,
+              credit: { select: { name: true, ...CREDIT_FX_SELECT } },
+            },
           })
         : [],
       this.prisma.credit.findMany({
@@ -114,6 +121,7 @@ export class FernanceBalanceService {
           id: true,
           name: true,
           accountId: true,
+          ...CREDIT_FX_SELECT,
           status: true,
           // Las reemplazadas (SKIPPED) no cuentan.
           installments: {
@@ -162,11 +170,13 @@ export class FernanceBalanceService {
       ids.length
         ? this.ledger.balances(userId, addDaysKey(range.from, -1), ids)
         : Promise.resolve(new Map<string, number>()),
-      view.mixed ? this.fx.converter(userId) : Promise.resolve(null),
+      this.fx.converter(userId),
     ]);
+    const currencies = new Map(scope.accounts.map((a) => [a.id, a.currency]));
+    const currencyOf = (id: string) => currencies.get(id);
 
     const debtPayments: BalanceDebtPayment[] = paymentRows.map((row) => {
-      const p = paymentOutflow(row);
+      const p = paymentOutflow(row, { credit: row.credit, currencyOf });
       return {
         id: p.id,
         kind: 'payment',
@@ -176,28 +186,58 @@ export class FernanceBalanceService {
         amount: p.amount,
         accountId: p.accountId,
         parts: debtParts(p.breakdown),
+        base: p.fx?.base ?? null,
+        fxDiff: p.fx?.diff ?? null,
         createdAt: p.createdAt,
       };
     });
     const pendingInstallments: BalancePendingInstallment[] = [];
-    for (const c of credits)
+    for (const c of credits) {
+      const accountCurrency = currencyOf(c.accountId) ?? 'COP';
+      const currency = creditCurrencyOf({
+        ...c,
+        account: { currency: accountCurrency },
+      });
       for (const i of c.installments) {
         if (i.status === InstallmentStatus.PENDING) {
           if (c.status === CreditStatus.CANCELLED) continue;
-          pendingInstallments.push({
+          const dueKey = toDateKey(i.dueDate);
+          if (dueKey > range.to || !scope.ids.has(c.accountId)) continue;
+          const pending = {
             id: i.id,
             creditId: c.id,
             creditName: c.name,
-            dueKey: toDateKey(i.dueDate),
+            dueKey,
             amount: decimalToNumber(i.amount),
             covered: decimalToNumber(i.coveredAmount),
             accountId: c.accountId,
             parts: debtParts(installmentBreakdown(i)),
+          };
+          if (currency === accountCurrency) {
+            pendingInstallments.push(pending);
+            continue;
+          }
+          // La cuota va en la moneda del crédito y sale de la cuenta en la suya: estimado con la tasa de referencia.
+          const on = dueKey < today ? today : dueKey;
+          const inAccount = (v: number) =>
+            converter.cross(v, currency, accountCurrency, on);
+          const amount = inAccount(pending.amount);
+          const covered = inAccount(pending.covered);
+          if (amount === null || covered === null) continue; // sin tasa no se suma: queda en `missingRates`
+          const costs = pending.parts && inAccount(pending.parts.costs);
+          pendingInstallments.push({
+            ...pending,
+            amount,
+            covered,
+            parts:
+              costs === null
+                ? null
+                : { costs, capital: roundMoney(amount - costs) },
           });
           continue;
         }
         // Pagada con «Pagar» (las de «Registrar pago» cuentan por el pago, una vez).
-        const paid = paidWithPagar(i, c.accountId);
+        const paid = paidWithPagar(i, c.accountId, { credit: c, currencyOf });
         if (!paid || paid.dateKey < window.from || paid.dateKey > window.to)
           continue;
         debtPayments.push({
@@ -209,9 +249,12 @@ export class FernanceBalanceService {
           amount: paid.amount,
           accountId: paid.accountId,
           parts: debtParts(paid.breakdown),
+          base: paid.fx?.base ?? null,
+          fxDiff: paid.fx?.diff ?? null,
           createdAt: null,
         });
       }
+    }
 
     const fixed: BalanceRecurring[] = recurrings.map((r) => ({
       id: r.id,
@@ -241,8 +284,8 @@ export class FernanceBalanceService {
       ),
       categories: new Map(categories.map((c) => [c.id, c])),
       opening,
-      toView: converter ? converter.toBase : (amount: number) => amount,
-      balanceToView: converter
+      toView: view.mixed ? converter.toBase : (amount: number) => amount,
+      balanceToView: view.mixed
         ? converter.latestToBase
         : (amount: number) => amount,
       transactions: txRows.map((t) => ({
@@ -269,7 +312,7 @@ export class FernanceBalanceService {
       accountId: scope.account?.id ?? null,
       book: scope.account ? null : (q.book ?? null),
       /** Monedas sin tasa de cambio: lo suyo no se sumó. */
-      missingRates: converter ? [...converter.missing] : [],
+      missingRates: [...converter.missing],
     };
   }
 }

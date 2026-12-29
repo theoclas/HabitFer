@@ -173,7 +173,7 @@ export class FernancePlansService {
       fromAccountId?: string | null;
     },
   ) {
-    const [credits, cardAccounts, plans] = await Promise.all([
+    const [credits, cardAccounts, plans, rates] = await Promise.all([
       this.prisma.credit.findMany({
         where: {
           userId,
@@ -209,7 +209,11 @@ export class FernancePlansService {
           steps: { orderBy: [{ sort: 'asc' }, { createdAt: 'asc' }] },
         },
       }),
+      this.fx.converter(userId),
     ]);
+    // Pesos por unidad, para pasar plata de una deuda a otra («al terminar X») entre monedas (null = falta la tasa).
+    const toBase = (currency: string) =>
+      currency === 'COP' ? '1' : (rates.reference(currency)?.rate ?? null);
     const specs: DebtSpec[] = [];
     const meta = new Map<string, DebtMeta>();
     const notes: string[] = [];
@@ -238,7 +242,7 @@ export class FernancePlansService {
       const c = serializeCredit(row, today);
       contract.set(`credit:${c.id}`, {
         name: c.name,
-        currency: row.account.currency,
+        currency: c.currency,
         share: ownShare(c),
         // Con lo que ya se había pagado de las cuotas que corrigió una conciliación con el banco.
         installments: [...c.installments, ...c.carriedInstallments]
@@ -305,6 +309,8 @@ export class FernancePlansService {
       specs.push({
         key,
         name: c.name,
+        currency: c.currency,
+        toBase: toBase(c.currency),
         balance,
         monthlyRate: rate === null ? null : rate.toString(),
         noRateInfo: !financial,
@@ -336,7 +342,7 @@ export class FernancePlansService {
         creditCard: c.kind === 'CREDIT_CARD',
         id: c.id,
         name: c.name,
-        currency: row.account.currency,
+        currency: c.currency,
         accountId: c.accountId,
         fromAccountId: fromFor(key, plan, c.accountId),
         ownership: c.ownership,
@@ -398,6 +404,8 @@ export class FernancePlansService {
       specs.push({
         key,
         name: card.name,
+        currency: card.currency,
+        toBase: toBase(card.currency),
         balance: card.debt,
         monthlyRate: profile?.monthlyRate ?? null,
         rateEstimated: profile?.rateSource === 'USER_ESTIMATE',

@@ -50,6 +50,9 @@ export type PaymentRow = {
   extraDate: Date | null;
   extraStrategy: CreditExtraStrategy | null;
   accountId: string;
+  accountAmount?: Num | null;
+  fxRate?: Num | null;
+  fxRateDate?: Date | null;
   note?: string | null;
   createdAt: Date;
   reversedAt?: Date | null;
@@ -72,6 +75,8 @@ export type InstallmentLike = {
   coveredAmount: Num;
 };
 
+const numOrNull = (v: Num | null | undefined): number | null =>
+  v === null || v === undefined ? null : decimalToNumber(v);
 const d = (v: Num | null | undefined): Dec =>
   v === null || v === undefined ? ZERO : dec(v.toString());
 
@@ -426,6 +431,11 @@ export function serializePayment(
     date: toDateKey(p.date),
     amount: decimalToNumber(p.amount),
     accountId: p.accountId,
+    /** Desde una cuenta en otra moneda: lo que salió de ella, en su moneda (null = lo mismo que `amount`). */
+    accountAmount: numOrNull(p.accountAmount),
+    /** Pesos por unidad de la otra moneda, y de qué día es la tasa. */
+    fxRate: numOrNull(p.fxRate),
+    fxRateDate: p.fxRateDate ? toDateKey(p.fxRateDate) : null,
     termsId: p.termsId,
     extraAmount: decimalToNumber(p.extraAmount),
     extraDate: p.extraDate ? toDateKey(p.extraDate) : null,

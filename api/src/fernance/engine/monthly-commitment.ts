@@ -10,6 +10,7 @@ import {
   type Dec,
   type DecLike,
 } from './decimal';
+import { inCurrency, pesosTolerance } from './format';
 import type { ProjectionRow } from './plan-projection';
 
 /**
@@ -145,7 +146,8 @@ function frequencyOf(
   // Sin la primera (puede estar pagada en parte) ni la última (lo que falte): ¿los pagos de en medio cambian?
   const middle = d.rows.length > 2 ? d.rows.slice(1, -1) : [];
   const regular = middle.map((r) => dec(r.payment).minus(r.oneTime));
-  return regular.some((v) => v.minus(regular[0]).abs().gt(1))
+  const same = inCurrency(d.currency, () => pesosTolerance(1));
+  return regular.some((v) => v.minus(regular[0]).abs().gt(same))
     ? 'VARIABLE'
     : 'MONTHLY';
 }

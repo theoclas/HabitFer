@@ -524,7 +524,7 @@ describe('Saldo inicial con fecha', () => {
       confirmOpening: true,
     });
     const file = fromJson(JSON.stringify(await w.backup.exportJson('u1')));
-    expect(file.version).toBe(9);
+    expect(file.version).toBe(10);
     const copy = world();
     await copy.backup.importJson('u1', file);
     const byName = async (x: ReturnType<typeof world>) =>

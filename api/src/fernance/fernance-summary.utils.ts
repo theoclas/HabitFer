@@ -30,6 +30,8 @@ export type SummaryCredit = {
   id: string;
   name: string;
   accountId: string;
+  /** La moneda del crédito (sin ella, la de su cuenta). */
+  currency?: string;
   status: 'ACTIVE' | 'PAID_OFF' | 'CANCELLED';
   installments: SummaryInstallment[];
   /** Los pagos activos de «Registrar pago» (cada uno sale una vez de su cuenta). */
@@ -84,6 +86,8 @@ export type ProjectionMonth = {
     creditName: string;
     dueDate: string;
     amount: number;
+    /** La moneda del crédito, si no es pesos (`amount` va en esa moneda). */
+    currency?: string;
   }[];
 };
 
@@ -100,6 +104,15 @@ export type SummaryInput = {
   transactions: MovementTx[];
   credits: SummaryCredit[];
   lookups: MovementLookups;
+  /** La moneda de los totales (la de las cuentas que se miran, o pesos si se mezclan). */
+  currency?: string;
+  /** De la moneda de un crédito a la de los totales, con la tasa de esa fecha (null = falta la tasa). */
+  convert?: (
+    amount: number,
+    from: string,
+    to: string,
+    dateKey: string,
+  ) => number | null;
 };
 
 const UPCOMING_LIMIT = 6;
@@ -123,10 +136,11 @@ export function buildSummary(input: SummaryInput) {
   const nameOf = (id: string) => lookups.accounts.get(id)?.name ?? 'Cuenta';
   const currencyOf = (id: string) =>
     lookups.accounts.get(id)?.currency ?? 'COP';
-  // Si se mezclan monedas, los totales van en pesos (con la tasa vigente en la fecha de la cuota).
+  // Los totales van en una sola moneda (con la tasa vigente en la fecha de la cuota). Sin tasa no se suma: se avisa.
+  const total = input.currency ?? 'COP';
   const toScope = (amount: number, currency: string, dateKey: string) =>
-    lookups.toBase && currency !== 'COP'
-      ? (lookups.toBase(amount, currency, dateKey) ?? 0)
+    input.convert && currency !== total
+      ? (input.convert(amount, currency, total, dateKey) ?? 0)
       : amount;
 
   let committed = 0;
@@ -198,6 +212,7 @@ export function buildSummary(input: SummaryInput) {
               amount,
               accountId: payAccount,
               breakdown: inst.paid.breakdown,
+              fx: inst.paid.fx,
             },
             lookups,
             scope,
@@ -224,7 +239,7 @@ export function buildSummary(input: SummaryInput) {
       const due = add(inst.amount, -(inst.covered ?? 0));
       if (due <= 0) continue;
 
-      const currency = currencyOf(credit.accountId);
+      const currency = credit.currency ?? currencyOf(credit.accountId);
       const dueInScope = toScope(due, currency, inst.dueKey);
       const item: DueItem = {
         id: inst.id,
@@ -281,6 +296,7 @@ export function buildSummary(input: SummaryInput) {
           creditName: credit.name,
           dueDate: inst.dueKey,
           amount: due,
+          ...(currency !== 'COP' ? { currency } : {}),
         });
         projection.set(month, bucket);
       }
@@ -293,7 +309,7 @@ export function buildSummary(input: SummaryInput) {
   overdue.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
   upcoming.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
   const sorted = sortMovements(items);
-  const flows = movementTotals(sorted);
+  const flows = movementTotals(sorted, total);
 
   return {
     from: range.from,
@@ -311,6 +327,8 @@ export function buildSummary(input: SummaryInput) {
       /** De lo pagado a créditos (con reparto conocido): lo que bajó la deuda y lo que costó. */
       creditPrincipal: flows.creditPrincipal,
       creditCost: flows.creditCost,
+      /** De lo que bajó la deuda en otra moneda, los pesos que se deben solo al cambio de la tasa. */
+      creditFxDiff: flows.creditFxDiff,
       /** Lo que quedó del periodo: entró menos salió. */
       net: flows.net,
       /** Igual a `net` (nombre de antes). */

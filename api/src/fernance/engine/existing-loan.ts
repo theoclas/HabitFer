@@ -7,7 +7,6 @@ import {
 } from './dates';
 import {
   cents,
-  dec,
   decOrNull,
   HUNDRED,
   moneyStr,
@@ -15,10 +14,10 @@ import {
   type DecLike,
 } from './decimal';
 import { info, warning, type EngineMessage } from './errors';
-import { fmtMoney } from './format';
+import { fmtMoney, pesosTolerance } from './format';
 
 /** Diferencia que se acepta al cuadrar la deuda a la fecha: un peso (redondeos del banco). */
-const DEBT_TOLERANCE = dec(1);
+const DEBT_TOLERANCE_PESOS = 1;
 
 export interface DebtCheckInput {
   principal: DecLike;
@@ -50,7 +49,7 @@ export function checkDeclaredDebt(input: DebtCheckInput) {
       message: null,
     };
   const difference = cents(declared.minus(expected));
-  const matches = difference.abs().lte(DEBT_TOLERANCE);
+  const matches = difference.abs().lte(pesosTolerance(DEBT_TOLERANCE_PESOS));
   const message: EngineMessage = matches
     ? info(
         'DEBT_MISMATCH',

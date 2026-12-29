@@ -7,6 +7,7 @@ import {
 import { localTodayKey, parseDateKey, toDateKey } from '../common/date.utils';
 import { PrismaService } from '../prisma/prisma.service';
 import { decimalToNumber, parseRange, roundMoney } from './fernance.utils';
+import { creditCurrencyOf } from './fernance-credit-currency.utils';
 import {
   ACTIVE_PAYMENT,
   paidWithPagar,
@@ -72,9 +73,10 @@ export class FernanceSummaryService {
       }),
       this.ledger.lookups(userId, scope.accounts),
       this.ledger.balances(userId, todayKey, ids),
-      view.mixed ? this.fx.converter(userId) : Promise.resolve(null),
+      this.fx.converter(userId),
     ]);
-    if (converter) lookups.toBase = converter.toBase;
+    if (view.mixed) lookups.toBase = converter.toBase;
+    const currencyOf = (id: string) => lookups.accounts.get(id)?.currency;
 
     const summary = buildSummary({
       range,
@@ -88,6 +90,10 @@ export class FernanceSummaryService {
         id: c.id,
         name: c.name,
         accountId: c.accountId,
+        currency: creditCurrencyOf({
+          ...c,
+          account: { currency: currencyOf(c.accountId) },
+        }),
         status: c.status,
         financial: c.mode === CreditMode.FINANCIAL,
         installments: c.installments.map((i) => ({
@@ -95,11 +101,15 @@ export class FernanceSummaryService {
           dueKey: toDateKey(i.dueDate),
           amount: decimalToNumber(i.amount),
           status: i.status,
-          paid: paidWithPagar(i, c.accountId),
+          paid: paidWithPagar(i, c.accountId, { credit: c, currencyOf }),
           covered: decimalToNumber(i.coveredAmount),
         })),
-        payments: c.payments.map(paymentOutflow),
+        payments: c.payments.map((p) =>
+          paymentOutflow(p, { credit: c, currencyOf }),
+        ),
       })),
+      currency: view.currency,
+      convert: converter.cross,
     });
 
     // Saldo de hoy de cada cuenta que se mira (una tarjeta de crédito en negativo = lo que debes).
@@ -115,7 +125,7 @@ export class FernanceSummaryService {
         currency: a.currency,
         balance: balances.get(a.id) ?? 0,
         /** El saldo en la moneda del total (en pesos si se mezclan monedas; null = sin tasa). */
-        baseBalance: converter
+        baseBalance: view.mixed
           ? converter.latestToBase(balances.get(a.id) ?? 0, a.currency)
           : (balances.get(a.id) ?? 0),
         reconciledAt: a.reconciledAt ? toDateKey(a.reconciledAt) : null,
@@ -128,7 +138,7 @@ export class FernanceSummaryService {
       ...summary,
       /** La moneda de los totales: la de las cuentas, o pesos si se mezclan. */
       currency: view.currency,
-      missingRates: converter ? [...converter.missing] : [],
+      missingRates: [...converter.missing],
       balances: { total, currency: view.currency, accounts },
     };
   }

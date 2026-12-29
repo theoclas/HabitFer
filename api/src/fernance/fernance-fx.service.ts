@@ -5,19 +5,21 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { FinanceFxSource, FinanceTxType } from '@prisma/client';
+import { CreditStatus, FinanceFxSource, FinanceTxType } from '@prisma/client';
 import { localTodayKey, parseDateKey, toDateKey } from '../common/date.utils';
 import { PrismaService } from '../prisma/prisma.service';
 import { FxScenariosDto, UpsertFxRateDto } from './dto/fx.dto';
 import {
   budgetVsActual,
   checkFxRate,
+  dec,
   EngineError,
   fxScenarios,
   pickRate,
   type FxRateRow,
   type PickedRate,
 } from './engine';
+import { fxRateRows } from './fernance-credit-currency.utils';
 import { decimalToNumber, roundMoney } from './fernance.utils';
 
 /** La TRM oficial (Superintendencia Financiera) en datos abiertos: solo se descarga; no se envía nada tuyo. */
@@ -30,6 +32,13 @@ export interface FxConverter {
   toBase: (amount: number, currency: string, dateKey: string) => number | null;
   /** Un valor a pesos con la tasa más reciente (para valorar un saldo de hoy). */
   latestToBase: (amount: number, currency: string) => number | null;
+  /** De una moneda a otra, pasando por pesos, con las tasas vigentes en la fecha (null = la más reciente). */
+  cross: (
+    amount: number,
+    from: string,
+    to: string,
+    dateKey: string | null,
+  ) => number | null;
   /** Las monedas a las que les faltó una tasa. */
   missing: Set<string>;
   /** Hubo que usar una tasa de después de la fecha (no había una de antes). */
@@ -69,35 +78,41 @@ export class FernanceFxService {
   constructor(private prisma: PrismaService) {}
 
   async rows(userId: string): Promise<FxRateRow[]> {
-    const rows = await this.prisma.financeFxRate.findMany({
-      where: { userId },
-      orderBy: [{ date: 'asc' }],
-      select: { currency: true, date: true, rate: true, source: true },
-    });
-    return rows.map((r) => ({
-      currency: r.currency,
-      date: toDateKey(r.date),
-      rate: r.rate.toString(),
-      source: r.source,
-    }));
+    return fxRateRows(this.prisma, userId);
   }
 
   converterFrom(rows: FxRateRow[]): FxConverter {
     const missing = new Set<string>();
     const approximate = new Set<string>();
-    const convert = (amount: number, currency: string, on: string | null) => {
-      if (currency === 'COP') return amount;
+    const rateOn = (currency: string, on: string | null) => {
       const pick = pickRate(rows, currency, 'REFERENCE', on);
       if (!pick) {
         missing.add(currency);
         return null;
       }
       if (pick.approximate) approximate.add(currency);
-      return roundMoney(amount * Number(pick.rate));
+      return dec(pick.rate);
+    };
+    const convert = (amount: number, currency: string, on: string | null) => {
+      if (currency === 'COP') return amount;
+      const rate = rateOn(currency, on);
+      return rate && roundMoney(dec(amount).times(rate).toNumber());
+    };
+    const cross = (
+      amount: number,
+      from: string,
+      to: string,
+      on: string | null,
+    ) => {
+      if (from === to) return amount;
+      const a = rateOn(from, on);
+      const b = rateOn(to, on);
+      return a && b && roundMoney(dec(amount).times(a).div(b).toNumber());
     };
     return {
       toBase: (amount, currency, dateKey) => convert(amount, currency, dateKey),
       latestToBase: (amount, currency) => convert(amount, currency, null),
+      cross,
       missing,
       approximate,
       reference: (currency) => pickRate(rows, currency, 'REFERENCE'),
@@ -108,14 +123,28 @@ export class FernanceFxService {
     return this.converterFrom(await this.rows(userId));
   }
 
-  /** Las monedas de tus cuentas activas. */
+  /** Las monedas de tus cuentas y tus créditos activos. */
   async currenciesInUse(userId: string): Promise<string[]> {
-    const rows = await this.prisma.financeAccount.findMany({
-      where: { userId, archivedAt: null },
-      select: { currency: true },
-      distinct: ['currency'],
-    });
-    return rows.map((r) => r.currency).sort();
+    const [accounts, credits] = await Promise.all([
+      this.prisma.financeAccount.findMany({
+        where: { userId, archivedAt: null },
+        select: { currency: true },
+        distinct: ['currency'],
+      }),
+      this.prisma.credit.findMany({
+        where: {
+          userId,
+          status: CreditStatus.ACTIVE,
+          currencySet: true,
+          account: { archivedAt: null },
+        },
+        select: { currency: true },
+        distinct: ['currency'],
+      }),
+    ]);
+    return [
+      ...new Set([...accounts, ...credits].map((r) => r.currency)),
+    ].sort();
   }
 
   async list(userId: string, currency?: string) {

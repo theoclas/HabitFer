@@ -178,6 +178,7 @@ export class FernanceAlertsService {
           date: row.date,
           planned: row.planned,
           required: row.required,
+          currency: m.currency,
         });
     }
 
@@ -241,7 +242,10 @@ export class FernanceAlertsService {
           },
           credit: {
             ownership: { not: CreditOwnership.THIRD_PARTY },
-            account: { currency: 'COP' },
+            OR: [
+              { currencySet: true, currency: 'COP' },
+              { currencySet: false, account: { currency: 'COP' } },
+            ],
           },
         },
       },

@@ -7,7 +7,7 @@ import {
 import { longDateEs, type DateKey } from './dates';
 import { cents, dec, moneyStr, sumDec, ZERO, type Dec } from './decimal';
 import { info, type EngineMessage } from './errors';
-import { fmtMoney } from './format';
+import { fmtMoney, inCurrency } from './format';
 import { planPayment, type OpenInstallment } from './payment-plan';
 import { MAX_MONEY } from './schedule';
 import type { LoanSpec } from './types';
@@ -106,6 +106,10 @@ function zeroPosition(date: DateKey): DebtPosition {
 
 /** La posición de un crédito con tabla en un día. Usa el mismo cálculo que «Cancelar todo». */
 export function debtPosition(input: DebtPositionInput): DebtPosition {
+  return inCurrency(input.loan.currency, () => positionOf(input));
+}
+
+function positionOf(input: DebtPositionInput): DebtPosition {
   const open = input.open.filter((i) => ownedBuckets(owedOf(i)).gt(0));
   if (!open.length) return zeroPosition(input.date);
 

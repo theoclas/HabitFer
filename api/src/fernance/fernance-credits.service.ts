@@ -8,6 +8,7 @@ import {
   CreditOwnership,
   CreditPaymentStatus,
   CreditStatus,
+  FinanceAuditAction,
   InstallmentStatus,
   InstallmentSupersededReason,
   type FinanceAccountType,
@@ -40,9 +41,17 @@ import {
   generateInstallmentDrafts,
   paidKeyOf,
   planDrafts,
+  roundIn,
   roundMoney,
-  roundPesos,
 } from './fernance.utils';
+import {
+  assertExchange,
+  assertMinimum,
+  creditCurrencyOf,
+  fxBaseData,
+  newCreditCurrency,
+  paymentExchange,
+} from './fernance-credit-currency.utils';
 import { FernanceAccountsService } from './fernance-accounts.service';
 import {
   coverageByInstallment,
@@ -80,10 +89,21 @@ type InstallmentRow = {
   supersededPaymentId?: string | null;
   paidByPayments?: boolean;
   coveredAmount?: Num;
+  paidAccountAmount?: Num;
+  paidFxRate?: Num;
+  paidFxRateDate?: Date | null;
 };
 
 export const CREDIT_INCLUDE = {
-  account: { select: { id: true, name: true, color: true, archivedAt: true } },
+  account: {
+    select: {
+      id: true,
+      name: true,
+      color: true,
+      archivedAt: true,
+      currency: true,
+    },
+  },
   // Las cuotas que un pago rehízo (abono, cancelación o pago reversado) se guardan, pero no se cargan aquí: su rastro
   // está en el pago y en el historial. Tampoco las de una corrección con el banco que se deshizo.
   installments: {
@@ -152,6 +172,11 @@ export function serializeInstallment(row: InstallmentRow) {
     paidAmount:
       row.paidAmount === null ? null : decimalToNumber(row.paidAmount),
     paidAccountId: row.paidAccountId,
+    /** Pagada desde una cuenta en otra moneda: lo que salió de ella, en su moneda (null = lo mismo que se pagó). */
+    paidAccountAmount: num(row.paidAccountAmount),
+    /** Pesos por unidad de la otra moneda, y de qué día es esa tasa. */
+    paidFxRate: num(row.paidFxRate),
+    paidFxRateDate: dateKeyOrNull(row.paidFxRateDate),
     seq: row.seq ?? null,
     termsId: row.termsId ?? null,
     principalPart: num(row.principalPart),
@@ -462,6 +487,7 @@ export function serializeCredit(row: CreditRow, todayKey: string) {
       name: row.account.name,
       color: row.account.color,
       archived: row.account.archivedAt !== null,
+      currency: row.account.currency,
     },
     mode: row.mode,
     kind: row.kind,
@@ -472,7 +498,13 @@ export function serializeCredit(row: CreditRow, todayKey: string) {
     reference: row.reference,
     description: row.description,
     holderName: row.holderName,
-    currency: row.currency,
+    /** La moneda del crédito: todos sus valores van en ella. */
+    currency: creditCurrencyOf(row),
+    /** En otra moneda: la tasa con que se anotó la deuda (pesos por unidad) y de qué día es. */
+    fxBaseRate: num(row.fxBaseRate),
+    fxBaseDate: dateKeyOrNull(row.fxBaseDate),
+    /** El crédito de antes, si este lo reemplazó al pasarlo a otra moneda. */
+    replacesCreditId: row.replacesCreditId ?? null,
     originalPrincipal: num(row.originalPrincipal),
     disbursementDate: dateKeyOrNull(row.disbursementDate),
     originalTermPeriods: row.originalTermPeriods,
@@ -655,6 +687,7 @@ export class FernanceCreditsService {
         dto.totalAmount,
         dto.installmentAmount,
         parseDateKey(dto.firstDueDate),
+        dto.currency,
       ),
     );
   }
@@ -667,44 +700,216 @@ export class FernanceCreditsService {
         dto.amount,
         parseDateKey(dto.firstDueDate),
         dto.lastAmount,
+        dto.currency,
       ),
     );
   }
 
   async create(userId: string, dto: CreateCreditDto) {
-    await this.accounts.assertActiveAccount(userId, dto.accountId);
+    const account = await this.accounts.assertActiveAccount(
+      userId,
+      dto.accountId,
+    );
+    const today = localTodayKey();
+    const money = await newCreditCurrency(
+      this.prisma,
+      userId,
+      account.currency,
+      dto,
+      today,
+    );
     const drafts = generateInstallmentDrafts(
       dto.totalAmount,
       dto.installmentAmount,
       parseDateKey(dto.firstDueDate),
+      money.currency,
     );
-    const row = await this.prisma.credit.create({
+    const row = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.credit.create({
+        data: {
+          userId,
+          accountId: dto.accountId,
+          name: dto.name.trim(),
+          ...money,
+          totalAmount: roundMoney(drafts.reduce((s, d) => s + d.amount, 0)),
+          installmentAmount: roundIn(money.currency, dto.installmentAmount),
+          datesCheckedAt: new Date(),
+          installments: {
+            create: drafts.map((d) => ({
+              dueDate: d.dueDate,
+              amount: d.amount,
+            })),
+          },
+        },
+        include: CREDIT_INCLUDE,
+      });
+      if (!dto.replacesCreditId) return created;
+      await this.replace(tx, userId, dto.replacesCreditId, {
+        id: created.id,
+        currency: money.currency,
+      });
+      return { ...created, replacesCreditId: dto.replacesCreditId };
+    });
+    return serializeCredit(row, today);
+  }
+
+  /**
+   * Pasar un crédito a otra moneda: el de antes queda cancelado, con todos sus pagos y su historia, y el nuevo lo
+   * reemplaza. Va en la misma transacción que crea el nuevo; se deshace con `undoReplacement`.
+   */
+  async replace(
+    tx: Tx,
+    userId: string,
+    oldId: string,
+    created: { id: string; currency: string },
+  ) {
+    await tx.$queryRaw`
+      SELECT id FROM \`Credit\` WHERE id = ${oldId} AND userId = ${userId} FOR UPDATE`;
+    const old = await tx.credit.findFirst({
+      where: { id: oldId, userId },
+      include: { account: { select: { currency: true } } },
+    });
+    if (!old) throw new NotFoundException('No encontré ese crédito.');
+    if (old.status !== CreditStatus.ACTIVE)
+      throw new BadRequestException(
+        `«${old.name}» ya no está activo: no hay nada que pasar a otra moneda.`,
+      );
+    const from = creditCurrencyOf(old);
+    if (from === created.currency)
+      throw new BadRequestException(
+        `«${old.name}» ya está en ${from}: para corregirlo usa «Cambiar condiciones».`,
+      );
+    await tx.credit.update({
+      where: { id: oldId },
+      data: { status: CreditStatus.CANCELLED },
+    });
+    await tx.credit.update({
+      where: { id: created.id },
+      data: { replacesCreditId: oldId },
+    });
+    await tx.financeAudit.create({
       data: {
         userId,
-        accountId: dto.accountId,
-        name: dto.name.trim(),
-        totalAmount: drafts.reduce((s, d) => s + d.amount, 0),
-        installmentAmount: roundPesos(dto.installmentAmount),
-        datesCheckedAt: new Date(),
-        installments: {
-          create: drafts.map((d) => ({ dueDate: d.dueDate, amount: d.amount })),
+        creditId: oldId,
+        action: FinanceAuditAction.TERMS_CHANGED,
+        detail: {
+          change: 'CURRENCY',
+          from,
+          to: created.currency,
+          replacedBy: created.id,
         },
       },
-      include: CREDIT_INCLUDE,
     });
-    return serializeCredit(row, localTodayKey());
+  }
+
+  /**
+   * Deshacer el paso a otra moneda: el crédito de antes vuelve a quedar activo, como estaba, y el nuevo se quita. Solo
+   * mientras el nuevo no tenga pagos (también los reversados: son historia).
+   */
+  async undoReplacement(userId: string, id: string) {
+    const oldId = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`
+        SELECT id FROM \`Credit\` WHERE id = ${id} AND userId = ${userId} FOR UPDATE`;
+      const credit = await tx.credit.findFirst({
+        where: { id, userId },
+        include: {
+          account: { select: { currency: true } },
+          _count: {
+            select: {
+              payments: true,
+              installments: { where: { status: InstallmentStatus.PAID } },
+            },
+          },
+        },
+      });
+      if (!credit) throw new NotFoundException('No encontré ese crédito.');
+      const old = credit.replacesCreditId
+        ? await tx.credit.findFirst({
+            where: { id: credit.replacesCreditId, userId },
+          })
+        : null;
+      if (!old)
+        throw new BadRequestException(
+          'Este crédito no viene de otro en otra moneda: no hay nada que deshacer.',
+        );
+      if (credit._count.payments || credit._count.installments)
+        throw new BadRequestException(
+          'Este crédito ya tiene pagos: si se deshace, se pierden. Si algo quedó mal, usa «Cambiar condiciones».',
+        );
+      if (old.status !== CreditStatus.CANCELLED)
+        throw new BadRequestException(
+          `«${old.name}» ya no está cancelado: revísalo antes de deshacer.`,
+        );
+      await tx.credit.delete({ where: { id } });
+      await tx.credit.update({
+        where: { id: old.id },
+        data: { status: CreditStatus.ACTIVE },
+      });
+      await this.refresh(tx, old.id);
+      await tx.financeAudit.create({
+        data: {
+          userId,
+          creditId: old.id,
+          action: FinanceAuditAction.TERMS_CHANGED,
+          detail: {
+            change: 'CURRENCY_UNDONE',
+            from: creditCurrencyOf(credit),
+            removed: id,
+          },
+        },
+      });
+      return old.id;
+    });
+    return this.getOne(userId, oldId);
   }
 
   async update(userId: string, id: string, dto: UpdateCreditDto) {
     const existing = await this.prisma.credit.findFirst({
       where: { id, userId },
-      include: { installments: { select: { status: true } } },
+      include: {
+        installments: { select: { status: true } },
+        account: { select: { currency: true } },
+      },
     });
     if (!existing) throw new NotFoundException('No encontré ese crédito.');
-    if (dto.accountId && dto.accountId !== existing.accountId)
-      await this.accounts.assertActiveAccount(userId, dto.accountId);
+    const currency = creditCurrencyOf(existing);
+    const target =
+      dto.accountId && dto.accountId !== existing.accountId
+        ? await this.accounts.assertActiveAccount(userId, dto.accountId)
+        : null;
+    const { fxBaseRate, fxBaseDate, ...info } = dto;
+    const base =
+      fxBaseRate || fxBaseDate
+        ? await fxBaseData(
+            this.prisma,
+            userId,
+            currency,
+            { fxBaseRate, fxBaseDate },
+            existing.fxBaseDate
+              ? toDateKey(existing.fxBaseDate)
+              : localTodayKey(),
+          )
+        : {};
 
     let status: CreditStatus | undefined;
+    if (
+      dto.status === CreditStatus.ACTIVE &&
+      existing.status === CreditStatus.CANCELLED
+    ) {
+      // Si pasó a otra moneda, reactivarlo contaría la misma deuda dos veces.
+      const heir = await this.prisma.credit.findFirst({
+        where: {
+          userId,
+          replacesCreditId: id,
+          status: { not: CreditStatus.CANCELLED },
+        },
+        select: { name: true },
+      });
+      if (heir)
+        throw new BadRequestException(
+          `Esta deuda ya está en «${heir.name}», en otra moneda: si la reactivas, cuenta dos veces. Para volver a esta, deshaz el cambio de moneda allá.`,
+        );
+    }
     if (dto.status) {
       const pending = existing.installments.filter(
         (i) => i.status === InstallmentStatus.PENDING,
@@ -720,7 +925,7 @@ export class FernanceCreditsService {
       } else status = CreditStatus.PAID_OFF;
     }
 
-    const moving = !!dto.accountId && dto.accountId !== existing.accountId;
+    const moving = target !== null;
     const financial = existing.mode === CreditMode.FINANCIAL;
     await this.prisma.$transaction(async (tx) => {
       // Los pagos que ya se hicieron salieron de la cuenta de antes: se deja anotada esa cuenta para que mover el
@@ -744,9 +949,14 @@ export class FernanceCreditsService {
             dto.installmentAmount !== undefined
               ? financial
                 ? roundMoney(dto.installmentAmount)
-                : roundPesos(dto.installmentAmount)
+                : roundIn(currency, dto.installmentAmount)
               : undefined,
-          ...generalInfoData(dto),
+          // Un crédito de antes está en la moneda de su cuenta: al pasarlo a una de otra moneda, conserva la suya.
+          ...(target && !existing.currencySet && target.currency !== currency
+            ? { currency, currencySet: true }
+            : {}),
+          ...base,
+          ...generalInfoData(info),
         },
       });
     });
@@ -757,17 +967,20 @@ export class FernanceCreditsService {
   async replan(userId: string, id: string, dto: ReplanCreditDto) {
     const existing = await this.prisma.credit.findFirst({
       where: { id, userId },
+      include: { account: { select: { currency: true } } },
     });
     if (!existing) throw new NotFoundException('No encontré ese crédito.');
     if (existing.mode === CreditMode.FINANCIAL)
       throw new BadRequestException(
         'Este crédito tiene tasa y tabla de amortización: cambia sus condiciones en «Condiciones».',
       );
+    const currency = creditCurrencyOf(existing);
     const drafts = planDrafts(
       dto.count,
       dto.amount,
       parseDateKey(dto.firstDueDate),
       dto.lastAmount,
+      currency,
     );
     await this.prisma.$transaction(async (tx) => {
       await tx.creditInstallment.deleteMany({
@@ -784,7 +997,7 @@ export class FernanceCreditsService {
         where: { id },
         data: {
           status: CreditStatus.ACTIVE,
-          installmentAmount: roundPesos(dto.amount),
+          installmentAmount: roundIn(currency, dto.amount),
           datesCheckedAt: new Date(),
         },
       });
@@ -828,7 +1041,9 @@ export class FernanceCreditsService {
   private async assertInstallment(userId: string, installmentId: string) {
     const inst = await this.prisma.creditInstallment.findFirst({
       where: { id: installmentId, credit: { userId } },
-      include: { credit: true },
+      include: {
+        credit: { include: { account: { select: { currency: true } } } },
+      },
     });
     if (!inst) throw new NotFoundException('No encontré esa cuota.');
     return inst;
@@ -900,7 +1115,10 @@ export class FernanceCreditsService {
         where: { id: installmentId },
         data: {
           dueDate: dto.dueDate ? parseDateKey(dto.dueDate) : undefined,
-          amount: dto.amount !== undefined ? roundPesos(dto.amount) : undefined,
+          amount:
+            dto.amount !== undefined
+              ? roundIn(creditCurrencyOf(inst.credit), dto.amount)
+              : undefined,
         },
       });
       await this.refresh(tx, inst.creditId);
@@ -947,20 +1165,35 @@ export class FernanceCreditsService {
         : today);
     if (daysBetween(today, paidKey) > 1)
       throw new BadRequestException('La fecha del pago no puede ser futura.');
-    if (dto.accountId)
-      await this.accounts.assertActiveAccount(userId, dto.accountId);
-
+    const currency = creditCurrencyOf(inst.credit);
     const accountId =
       dto.accountId !== undefined ? dto.accountId : inst.paidAccountId;
+    const payer = accountId ?? inst.credit.accountId;
+    const account = dto.accountId
+      ? await this.accounts.assertActiveAccount(userId, dto.accountId)
+      : payer === inst.credit.accountId
+        ? inst.credit.account
+        : await this.accounts.assertAccount(userId, payer);
     const amount = decimalToNumber(inst.amount);
-    const round =
-      inst.credit.mode === CreditMode.FINANCIAL ? roundMoney : roundPesos;
+    const round = (v: number) =>
+      inst.credit.mode === CreditMode.FINANCIAL
+        ? roundMoney(v)
+        : roundIn(currency, v);
     const paidAmount =
       dto.paidAmount !== undefined
         ? round(dto.paidAmount)
         : inst.paidAmount === null
           ? null
           : decimalToNumber(inst.paidAmount);
+    assertMinimum(paidAmount ?? amount, currency);
+    const exchange = await this.installmentExchange(
+      userId,
+      inst,
+      dto,
+      { payer, currency, accountCurrency: account.currency },
+      paidAmount ?? amount,
+      paidKey,
+    );
 
     await this.prisma.$transaction(async (tx) => {
       await tx.creditInstallment.update({
@@ -973,11 +1206,60 @@ export class FernanceCreditsService {
             paidAmount === null || paidAmount === amount ? null : paidAmount,
           paidAccountId:
             accountId && accountId !== inst.credit.accountId ? accountId : null,
+          ...exchange,
         },
       });
       await this.refresh(tx, inst.creditId);
     });
     return this.getOne(userId, inst.creditId);
+  }
+
+  /**
+   * El cambio de una cuota pagada con «Pagar». Si ya estaba pagada y no cambia nada de la plata, queda como estaba: la
+   * tasa de un pago no se vuelve a calcular.
+   */
+  private async installmentExchange(
+    userId: string,
+    inst: Awaited<ReturnType<FernanceCreditsService['assertInstallment']>>,
+    dto: PayInstallmentDto,
+    m: { payer: string; currency: string; accountCurrency: string },
+    paid: number,
+    dateKey: string,
+  ) {
+    const wasPaid = inst.status === InstallmentStatus.PAID;
+    const before = decimalToNumber(inst.paidAmount ?? inst.amount);
+    const typed = dto.accountAmount !== undefined || dto.fxRate !== undefined;
+    if (
+      wasPaid &&
+      !typed &&
+      paid === before &&
+      m.payer === (inst.paidAccountId ?? inst.credit.accountId) &&
+      dateKey === paidKeyOf(inst)
+    )
+      return {};
+    // Solo cambió el día y ya había una tasa real: lo que salió de la cuenta es lo mismo.
+    const same =
+      wasPaid &&
+      !typed &&
+      paid === before &&
+      m.payer === (inst.paidAccountId ?? inst.credit.accountId);
+    if (same && !inst.paidFxRate && !inst.credit.currencySet) return {};
+    const e = await paymentExchange(this.prisma, userId, {
+      creditCurrency: m.currency,
+      accountCurrency: m.accountCurrency,
+      amount: paid,
+      accountAmount:
+        dto.accountAmount ??
+        (same ? (inst.paidAccountAmount?.toString() ?? null) : null),
+      fxRate: dto.fxRate,
+      date: dateKey,
+    });
+    assertExchange(e);
+    return {
+      paidAccountAmount: e.accountAmount,
+      paidFxRate: e.rate,
+      paidFxRateDate: e.rateDate ? parseDateKey(e.rateDate) : null,
+    };
   }
 
   async unpayInstallment(userId: string, installmentId: string) {
@@ -996,6 +1278,9 @@ export class FernanceCreditsService {
           paidDate: null,
           paidAmount: null,
           paidAccountId: null,
+          paidAccountAmount: null,
+          paidFxRate: null,
+          paidFxRateDate: null,
         },
       });
       await this.refresh(tx, inst.creditId);

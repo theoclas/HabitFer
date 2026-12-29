@@ -18,7 +18,7 @@ import {
 } from './decimal';
 import { annuityPayment } from './annuity';
 import { EngineError, info, warning, type EngineMessage } from './errors';
-import { fmtEM, fmtMoney } from './format';
+import { fmtEM, fmtMoney, inCurrency } from './format';
 import { dayInMonth } from './recurrence';
 import { MAX_PERIODS } from './types';
 
@@ -80,6 +80,13 @@ export interface DebtSpec {
   /** «credit:<id>» o «card:<id>». */
   key: string;
   name: string;
+  /** La moneda de la deuda: todos sus valores van en ella (por defecto, pesos). */
+  currency?: string | null;
+  /**
+   * Pesos por cada unidad de su moneda (1 en pesos; null = falta la tasa). Solo se usa para pasar lo de una deuda que
+   * termina a otra en otra moneda.
+   */
+  toBase?: DecLike | null;
   /** Lo que se debe hoy: el capital (crédito) o el saldo (tarjeta), en la moneda de la deuda. */
   balance: DecLike;
   /** Tasa mensual en fracción. null = no se sabe (se proyecta sin intereses y se avisa). */
@@ -372,6 +379,28 @@ function emptyProjection(d: DebtSpec, rateUnknown: boolean): DebtProjection {
 export function projectDebt(
   d: DebtSpec,
   rollovers: Map<number, Rollover> = new Map(),
+): DebtProjection {
+  return inCurrency(d.currency ?? 'COP', () => projectOne(d, rollovers));
+}
+
+const currencyOf = (d: DebtSpec) => d.currency ?? 'COP';
+
+/**
+ * Lo que libera una deuda, en la moneda de la que lo recibe: pasa por pesos con las tasas de referencia. null = falta
+ * una tasa (no se inventa: ese paso no se cuenta y se avisa).
+ */
+function acrossDebts(amount: Dec, from: DebtSpec, to: DebtSpec): Dec | null {
+  if (currencyOf(from) === currencyOf(to)) return amount;
+  const rate = (d: DebtSpec) =>
+    currencyOf(d) === 'COP' ? dec(1) : decOrNull(d.toBase ?? null);
+  const a = rate(from);
+  const b = rate(to);
+  return a === null || b === null || b.lte(0) ? null : amount.times(a).div(b);
+}
+
+function projectOne(
+  d: DebtSpec,
+  rollovers: Map<number, Rollover>,
 ): DebtProjection {
   checkDebt(d);
   const messages: EngineMessage[] = [];
@@ -783,6 +812,7 @@ export function projectPlans(debts: DebtSpec[]): PlansProjection {
     const resultByKey = new Map(results.map((r) => [r.key, r]));
     const starts = new Map<string, Map<number, Rollover>>();
     const unresolved = new Map<string, string[]>();
+    const withoutRate = new Map<string, string[]>();
     for (const d of debts) {
       d.steps.forEach((s, idx) => {
         if (s.kind !== 'ROLLOVER' || !s.afterDebt) return;
@@ -799,8 +829,16 @@ export function projectPlans(debts: DebtSpec[]): PlansProjection {
           unresolved.set(d.key, list);
           return;
         }
+        // El valor escrito va en la moneda de esta deuda; lo que libera la otra, en la suya: se convierte.
         const amount =
-          decOrNull(s.amount ?? null) ?? dec(other.freed?.monthly ?? 0);
+          decOrNull(s.amount ?? null) ??
+          acrossDebts(dec(other.freed?.monthly ?? 0), otherSpec, d);
+        if (amount === null) {
+          const list = withoutRate.get(d.key) ?? [];
+          list.push(otherSpec.name);
+          withoutRate.set(d.key, list);
+          return;
+        }
         if (amount.lte(0)) return;
         const map = starts.get(d.key) ?? new Map<number, Rollover>();
         map.set(idx, {
@@ -824,6 +862,14 @@ export function projectPlans(debts: DebtSpec[]): PlansProjection {
           warning(
             'ROLLOVER_UNRESOLVED',
             `La plata de «${name}» no llega en esta proyección: esa deuda no termina con lo que hay planeado.`,
+            'steps',
+          ),
+        );
+      for (const name of withoutRate.get(d.key) ?? [])
+        r.messages.push(
+          warning(
+            'ROLLOVER_UNRESOLVED',
+            `«${name}» está en otra moneda y falta la tasa de cambio para pasar lo que libera: escríbela en «Tasas de cambio» o pon el valor en el paso.`,
             'steps',
           ),
         );

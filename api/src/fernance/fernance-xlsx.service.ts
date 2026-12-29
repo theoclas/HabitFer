@@ -164,6 +164,11 @@ export class FernanceXlsxService {
       add('Tu parte', `${c.ownSharePct} %`);
     add('Moneda', cur);
     add('Cuenta', c.account.name);
+    if (cur !== 'COP' && c.fxBaseRate !== null)
+      add(
+        'Tasa con que se anotó',
+        `${fmtMoney(c.fxBaseRate)}${c.fxBaseDate ? ` (${longDateEs(c.fxBaseDate)})` : ''}`,
+      );
     if (sched && c.terms) {
       const s = sched.stats;
       add(
@@ -293,6 +298,9 @@ export class FernanceXlsxService {
       });
     }
 
+    const withFx = history.payments.some(
+      (p) => p.fxRate !== null || p.accountAmount !== null,
+    );
     const inst = c.installments;
     sheets.push({
       name: 'Cuotas',
@@ -347,6 +355,11 @@ export class FernanceXlsxService {
         ...(history.payments.length
           ? []
           : ['Todavía no hay pagos registrados con «Registrar pago».']),
+        ...(withFx
+          ? [
+              `Los valores van en ${cur}. «Salió de la cuenta» va en la moneda de la cuenta y la tasa es la que quedó guardada en cada pago.`,
+            ]
+          : []),
       ],
       columns: [
         DATE('Fecha'),
@@ -358,6 +371,9 @@ export class FernanceXlsxService {
         MONEY('Otros', 12),
         TEXT('Estado', 12),
         TEXT('Nota', 30),
+        ...(withFx
+          ? [MONEY('Salió de la cuenta'), MONEY('Tasa', 12), DATE('Tasa del')]
+          : []),
       ],
       rows: history.payments.map((p) => [
         p.date,
@@ -369,6 +385,9 @@ export class FernanceXlsxService {
         p.totals.other,
         p.status === 'REVERSED' ? 'Reversado' : 'Activo',
         p.note,
+        ...(withFx
+          ? [p.accountAmount ?? p.amount, p.fxRate, p.fxRateDate]
+          : []),
       ]),
     });
 
@@ -468,6 +487,11 @@ export class FernanceXlsxService {
       `Totales en ${res.currency} (de todo lo filtrado): entradas ${fmtMoney(t.income, res.currency)}, salidas ${fmtMoney(t.expense + t.installments, res.currency)}, neto ${fmtMoney(t.net, res.currency)}.`,
       '«Efecto» es lo que el movimiento le hizo a tu plata (+ entró, − salió, 0 entre tus cuentas), en la moneda de los totales.',
     ];
+    const withFx = res.items.some((m) => m.creditFx !== null);
+    if (withFx)
+      notes.push(
+        '«En el crédito» es lo que se pagó en la moneda del crédito, con la tasa que quedó guardada en ese pago.',
+      );
     if (res.truncated)
       notes.push(
         'Hay más movimientos de los que caben: aquí van los primeros 2.000. Filtra por fechas para ver el resto.',
@@ -499,6 +523,14 @@ export class FernanceXlsxService {
               MONEY('Intereses y cargos'),
               TEXT('Comercio', 16),
               TEXT('Nota', 30),
+              ...(withFx
+                ? [
+                    MONEY('En el crédito'),
+                    TEXT('Moneda del crédito', 10),
+                    MONEY('Tasa', 12),
+                    MONEY('Diferencia en cambio'),
+                  ]
+                : []),
             ],
             rows: res.items.map((m) => [
               m.date,
@@ -515,6 +547,14 @@ export class FernanceXlsxService {
               m.breakdown ? breakdownCost(m.breakdown) : null,
               m.merchant,
               m.note,
+              ...(withFx
+                ? [
+                    m.creditFx?.creditAmount ?? null,
+                    m.creditFx?.creditCurrency ?? null,
+                    m.creditFx?.rate ?? null,
+                    m.creditFx?.diff ?? null,
+                  ]
+                : []),
             ]),
           },
         ],

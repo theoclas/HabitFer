@@ -7,6 +7,7 @@ import {
   dec,
   decOrNull,
   EngineError,
+  inCurrency,
   info,
   isZeroRate,
   longDateEs,
@@ -157,10 +158,13 @@ export function engineErrorToHttp(e: unknown): never {
   throw e;
 }
 
-/** Ejecuta algo del motor y devuelve sus errores como 400. */
-export function runEngine<T>(fn: () => T): T {
+/**
+ * Ejecuta algo del motor y devuelve sus errores como 400. Con la moneda del crédito, los avisos y las tolerancias de
+ * redondeo van en ella (sin decirla, en pesos).
+ */
+export function runEngine<T>(fn: () => T, currency?: string | null): T {
   try {
-    return fn();
+    return inCurrency(currency, fn);
   } catch (e) {
     return engineErrorToHttp(e);
   }
@@ -246,7 +250,7 @@ export function solveTerms(
         accrued,
       });
     return buildDirect(dto, charges, accrued, original);
-  });
+  }, dto.currency);
 }
 
 function missing(fields: SolveResult['missing'], text: string): SolveResult {
@@ -458,8 +462,10 @@ export function termsToSpec(
   t: TermsData,
   charges: ChargeData[],
   originalPrincipal: string | null,
+  currency?: string | null,
 ): LoanSpec {
   return {
+    ...(currency ? { currency } : {}),
     system: t.system,
     principal: t.principal,
     rate:

@@ -23,6 +23,7 @@ import {
   type CashEvent,
   type DateKey,
   type FxRateRow,
+  dec,
 } from './engine';
 import { runEngine } from './fernance-credit-finance.utils';
 import { FernanceFxService } from './fernance-fx.service';
@@ -66,10 +67,10 @@ export function converter(
     if (from === target) return amount;
     const toCop = rate(from, on);
     if (toCop === null) return null;
-    const cop = amount * toCop;
-    if (target === 'COP') return roundMoney(cop);
+    const cop = dec(amount).times(toCop);
+    if (target === 'COP') return roundMoney(cop.toNumber());
     const back = rate(target, on);
-    return back === null ? null : roundMoney(cop / back);
+    return back === null ? null : roundMoney(cop.div(back).toNumber());
   };
   return { convert, missing };
 }
@@ -111,7 +112,13 @@ export class FernancePlanningService {
           accountId: { in: ids },
           date: { gte: parseDateKey(from), lte: parseDateKey(to) },
         },
-        select: { creditId: true, date: true, amount: true, accountId: true },
+        select: {
+          creditId: true,
+          date: true,
+          amount: true,
+          accountAmount: true,
+          accountId: true,
+        },
       }),
       this.prisma.creditInstallment.findMany({
         where: paidWithPagarWhere(userId, { accountIds: ids, from, to }),
@@ -147,7 +154,8 @@ export class FernancePlanningService {
       out.push({
         key: `credit:${p.creditId}`,
         date: toDateKey(p.date),
-        amount: decimalToNumber(p.amount),
+        // Lo que salió de la cuenta, en su moneda.
+        amount: decimalToNumber(p.accountAmount ?? p.amount),
         accountId: p.accountId,
       });
     for (const i of installments) {

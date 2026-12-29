@@ -88,6 +88,8 @@ export interface ArrearsSpec {
 
 /** Todo lo que el motor necesita para armar la tabla de un crédito. */
 export interface LoanSpec {
+  /** La moneda del crédito: solo cambia cómo se escriben los avisos y las tolerancias de redondeo (por defecto, pesos). */
+  currency?: string | null;
   system: AmortizationSystem;
   /** Capital al empezar (el prestado, o el pendiente a la fecha de inicio si el crédito ya va por la mitad). */
   principal: DecLike;

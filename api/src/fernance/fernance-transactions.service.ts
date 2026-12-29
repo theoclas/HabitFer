@@ -28,6 +28,7 @@ import { FernanceCategoriesService } from './fernance-categories.service';
 import { FernanceLedgerService } from './fernance-ledger.service';
 import { FernanceLookalikesService } from './fernance-lookalikes.service';
 import { FernanceRequestKeysService } from './fernance-request-keys.service';
+import { CREDIT_FX_SELECT } from './fernance-credit-currency.utils';
 import {
   ACTIVE_PAYMENT,
   breakdownCost,
@@ -568,7 +569,9 @@ export class FernanceTransactionsService {
           select: {
             ...PAID_INSTALLMENT_SELECT,
             creditId: true,
-            credit: { select: { name: true, accountId: true } },
+            credit: {
+              select: { name: true, accountId: true, ...CREDIT_FX_SELECT },
+            },
           },
         }),
         this.prisma.creditPayment.findMany({
@@ -587,10 +590,12 @@ export class FernanceTransactionsService {
           },
           include: {
             allocations: true,
-            credit: { select: { name: true } },
+            credit: { select: { name: true, ...CREDIT_FX_SELECT } },
           },
         }),
       ]);
+      const currencies = new Map(scope.accounts.map((a) => [a.id, a.currency]));
+      const currencyOf = (id: string) => currencies.get(id);
       const textKey = text ? normalizeKeyword(text) : null;
       const matches = (words: string, amount: number) =>
         (q.min === undefined || amount >= q.min) &&
@@ -600,7 +605,7 @@ export class FernanceTransactionsService {
           (amountMatch !== null &&
             Math.round(amount) === Math.round(amountMatch)));
       for (const row of paymentRows) {
-        const p = paymentOutflow(row);
+        const p = paymentOutflow(row, { credit: row.credit, currencyOf });
         const words = `cuota abono cancelacion ${row.credit.name} ${row.note ?? ''}`;
         if (!matches(words, p.amount)) continue;
         if (creditCosts && breakdownCost(p.breakdown) <= 0) continue;
@@ -611,7 +616,10 @@ export class FernanceTransactionsService {
         });
       }
       for (const row of paidRows) {
-        const p = paidWithPagar(row, row.credit.accountId);
+        const p = paidWithPagar(row, row.credit.accountId, {
+          credit: row.credit,
+          currencyOf,
+        });
         if (!p || !scope.ids.has(p.accountId)) continue;
         if ((from && p.dateKey < from) || (to && p.dateKey > to)) continue;
         if (!matches(`cuota ${row.credit.name}`, p.amount)) continue;
@@ -625,6 +633,7 @@ export class FernanceTransactionsService {
           amount: p.amount,
           accountId: p.accountId,
           breakdown: p.breakdown,
+          fx: p.fx,
         });
       }
     }
@@ -661,7 +670,7 @@ export class FernanceTransactionsService {
 
     return {
       items: items.slice(0, limit),
-      totals: movementTotals(items),
+      totals: movementTotals(items, view.currency),
       /** Hay más de lo que se muestra (los totales sí son de todo). */
       truncated: items.length > limit,
       reconciled,

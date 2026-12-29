@@ -94,8 +94,26 @@ const moneyText = (v: unknown): string | null => {
   return s === null ? null : Number(s).toFixed(2);
 };
 
+const RATE_FX = /^\d{3,6}(\.\d{1,4})?$/;
+/** Pesos por unidad de otra moneda. */
+const fxRateText = (v: unknown): string | null => {
+  const s = decText(v, RATE_FX);
+  return s !== null && Number(s) >= 100 && Number(s) <= 100_000 ? s : null;
+};
+
+/** El cambio de una cuota pagada (v10). Si su cuenta no vino en el respaldo, lo que salió de ella no se sabe. */
+export function paidExchangeFrom(i: Obj, known: boolean) {
+  const rate = known ? fxRateText(i.paidFxRate) : null;
+  return {
+    paidAccountAmount: known ? positive(i.paidAccountAmount) : null,
+    paidFxRate: rate,
+    paidFxRateDate: rate ? dateOrNull(i.paidFxRateDate) : null,
+  };
+}
+
 /** Los datos generales de un crédito (también de los sencillos). */
 export function importedCreditFields(r: Obj) {
+  const fxBaseRate = fxRateText(r.fxBaseRate);
   const reference = cleanText(r.reference, 40);
   const ownership = pick(r.ownership, CreditOwnership) ?? CreditOwnership.OWN;
   const share =
@@ -117,6 +135,10 @@ export function importedCreditFields(r: Obj) {
       typeof r.currency === 'string' && /^[A-Z]{3}$/.test(r.currency)
         ? r.currency
         : 'COP',
+    // Hasta el respaldo v9, la moneda de un crédito era la de su cuenta.
+    currencySet: r.currencySet === true,
+    fxBaseRate,
+    fxBaseDate: fxBaseRate ? dateOrNull(r.fxBaseDate) : null,
     originalPrincipal: positive(r.originalPrincipal),
     disbursementDate: dateOrNull(r.disbursementDate),
     originalTermPeriods: int(r.originalTermPeriods, 1, MAX_PERIODS),
@@ -322,6 +344,12 @@ function installmentFrom(
       paid && typeof i.paidAccountId === 'string'
         ? (accountMap.get(i.paidAccountId) ?? null)
         : null,
+    ...paidExchangeFrom(
+      i,
+      paid &&
+        (typeof i.paidAccountId !== 'string' ||
+          accountMap.has(i.paidAccountId)),
+    ),
     seq: int(i.seq, 1, MAX_PERIODS),
     principalPart: nonNeg(i.principalPart),
     interestPart: nonNeg(i.interestPart),
@@ -356,6 +384,10 @@ export type PaymentImport = {
   extraStrategy: CreditExtraStrategy | null;
   /** Ya traducida a la cuenta nueva; null = la del crédito. */
   accountId: string | null;
+  /** Lo que salió de la cuenta en su moneda y la tasa del pago (v10). */
+  accountAmount: number | null;
+  fxRate: string | null;
+  fxRateDate: Date | null;
   note: string | null;
   createdAt: Date | null;
   reversedAt: Date | null;
@@ -400,6 +432,11 @@ function paymentFrom(
   if (extraAmount > 0 && !extraDate) return null;
   const status =
     pick(p.status, CreditPaymentStatus) ?? CreditPaymentStatus.ACTIVE;
+  const accountId =
+    typeof p.accountId === 'string'
+      ? (accountMap.get(p.accountId) ?? null)
+      : null;
+  const fxRate = accountId ? fxRateText(p.fxRate) : null;
   return {
     backupId,
     backupTermsId: typeof p.termsId === 'string' ? p.termsId : null,
@@ -413,10 +450,10 @@ function paymentFrom(
       ? (pick(p.extraStrategy, CreditExtraStrategy) ??
         CreditExtraStrategy.REDUCE_TERM)
       : null,
-    accountId:
-      typeof p.accountId === 'string'
-        ? (accountMap.get(p.accountId) ?? null)
-        : null,
+    accountId,
+    accountAmount: accountId ? positive(p.accountAmount) : null,
+    fxRate,
+    fxRateDate: fxRate ? dateOrNull(p.fxRateDate) : null,
     note: cleanText(p.note, 300),
     createdAt: instant(p.createdAt),
     reversedAt:
