@@ -2356,7 +2356,14 @@ Pedido de la persona. El botón ya existía («Traer la TRM»), pero solo al fin
 - **Sin cambios en la base de datos.** Pruebas: `fernance-fx.spec.ts`, `engine-fase3.spec.ts` y `fx-rates.test.ts`. También se
   probó en local contra la fuente real y en el navegador, a 375 y 1280 px.
 - **Límite:** el euro se sigue escribiendo a mano, porque la TRM es solo del dólar.
-- **Pendiente de desplegar:** espera el «sí» de la persona.
+- **En producción desde el 29 dic 2026,** con el «sí» de la persona: de cddd805 a 72f2fb8.
+  - Diff en seco vacío; conteos y huellas de las 26 tablas iguales antes y después.
+  - La versión vieja y la nueva dan las mismas 26.864 cifras, ninguna distinta.
+  - La API arrancó sin errores, la ruta sin sesión responde 401 y la web publicada trae el botón. El servidor alcanza
+    datos.gov.co.
+  - Respaldo: `~/backups/habitfer-antes-ff-dolar-20261229-225641.sql`. Para volver atrás: `habitfer-api:cddd805` y
+    `habitfer-web:cddd805`.
+  - No se tocó el botón con la sesión de la persona.
 
 ## Cómo desplegar (cada fase, con el «sí» de la persona)
 
