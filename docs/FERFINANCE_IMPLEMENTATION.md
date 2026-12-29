@@ -40,7 +40,8 @@ Desde el 20 dic 2026 va una **auditoría de créditos, balance y proyecciones**,
 de los créditos) está en producción desde el 21 dic 2026 (82c5f16). La fase 2 (conciliar con el banco) está en
 producción desde el 28 dic 2026 (79d8239). La fase 3 (integridad del balance) está en producción
 desde el 28 dic 2026 (5877aac). La fase 4 (créditos en dólares) está en producción desde el
-28 dic 2026 (60dbd88). La fase 5 (salud financiera) está terminada y espera el «sí» para desplegarse. El detalle está en [Auditoría de créditos](#auditoría-de-créditos-desde-el-20-dic-2026).
+28 dic 2026 (60dbd88). La fase 5 (salud financiera) está en
+producción desde el 28 dic 2026 (b3c8958). El detalle está en [Auditoría de créditos](#auditoría-de-créditos-desde-el-20-dic-2026).
 
 ## Auditoría de créditos (desde el 20 dic 2026)
 
@@ -2249,6 +2250,21 @@ Con el «sí» de la persona. El servidor pasó de 5877aac a 60dbd88; `main` sol
 - **La API** arrancó sin reinicios ni errores, con sus dos rutas nuevas; sin sesión responden 401. La web publicada trae los
   textos nuevos y el service worker 4c430b1713a8.
 - **No se probó** con la sesión de la persona: las pantallas se revisaron con datos de prueba locales.
+
+## Despliegue de la fase 5 de la auditoría de créditos (28 dic 2026)
+
+Con el «sí» de la persona. Producción pasó de 60dbd88 a b3c8958; `main` no traía nada más.
+
+- **Diff en seco:** cinco columnas nuevas y nada más, igual que en la base local.
+- **Datos:** conteos y huellas de las 26 tablas iguales antes y después. Nada quedó marcado y los límites son los de fábrica.
+- **Cifras, solo leyendo:** 26.649 valores iguales. Lo único distinto es lo esperado: el compromiso de este mes suma ahora
+  las deudas terminadas en el mes, y el ingreso extraordinario tiene su propia fila en Balance. Lo que salió en el mes es
+  igual en Salud y en Balance.
+- **Antes de encender** se agregó un arreglo: sin conexión, una copia guardada de Salud de la versión anterior muestra un
+  mensaje en vez de tumbar la pantalla.
+- **Respaldo:** `~/backups/habitfer-antes-ff-auditoria-f5-20261229-020534.sql`.
+- **Para volver atrás:** imágenes `habitfer-api:60dbd88` y `habitfer-web:60dbd88`, con `PRISMA_DB_PUSH=false`.
+- No se revisó con la sesión de la persona.
 
 ## Cómo desplegar (cada fase, con el «sí» de la persona)
 
