@@ -1,11 +1,33 @@
-import type { FxRate } from "./types";
+import { formatMoney, fullDate } from "./money.ts";
+import type { FxRate, PickedRate, TrmUpdate } from "./types";
+
+/** El mismo día manda la última que se guardó; si no se sabe cuál fue, la escrita a mano. Igual que la API. */
+function byDateAndSaved(a: RateLike, b: RateLike) {
+  if (a.date !== b.date) return a.date.localeCompare(b.date);
+  if (a.updatedAt && b.updatedAt && a.updatedAt !== b.updatedAt) return a.updatedAt.localeCompare(b.updatedAt);
+  return Number(a.source === "MANUAL") - Number(b.source === "MANUAL");
+}
+type RateLike = Pick<FxRate, "currency" | "date" | "rate" | "source" | "updatedAt">;
+
+/** De dónde sale el dólar que se ve: «TRM oficial de hoy», «Escrita por ti el 19 de diciembre de 2026». */
+export function dollarOrigin(r: Pick<PickedRate, "date" | "source">, today: string): string {
+  return `${r.source === "TRM" ? "TRM oficial" : "Escrita por ti"} ${r.date === today ? "de hoy" : `del ${fullDate(r.date)}`}`;
+}
+
+/** Lo que se dice al actualizar: el valor nuevo y el de antes, o que ya estaba al día. */
+export function dollarUpdateText(r: Pick<TrmUpdate, "rate" | "date" | "previous">): string {
+  const now = formatMoney(r.rate, true);
+  if (!r.previous) return `Dólar guardado: ${now} (TRM del ${fullDate(r.date)})`;
+  if (r.previous.rate === r.rate) return `El dólar ya estaba al día: ${now}`;
+  return `Dólar actualizado: ${now} (antes ${formatMoney(r.previous.rate, true)})`;
+}
 
 /**
  * La tasa de referencia que regía un día: la última escrita o la TRM hasta ese día (la de presupuesto es solo para
  * planear). Solo se escoge entre las guardadas; si todas son de después, la más cercana. null = no hay ninguna.
  */
-export function referenceOn(rates: Pick<FxRate, "currency" | "date" | "rate" | "source">[], currency: string, on: string) {
-  const list = rates.filter((r) => r.currency === currency && r.source !== "BUDGET").sort((a, b) => a.date.localeCompare(b.date) || Number(a.source === "MANUAL") - Number(b.source === "MANUAL"));
+export function referenceOn(rates: RateLike[], currency: string, on: string) {
+  const list = rates.filter((r) => r.currency === currency && r.source !== "BUDGET").sort(byDateAndSaved);
   return [...list].reverse().find((r) => r.date <= on) ?? list[0] ?? null;
 }
 

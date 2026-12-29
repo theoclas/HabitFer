@@ -23,9 +23,42 @@ import { fxRateRows } from './fernance-credit-currency.utils';
 import { decimalToNumber, roundMoney } from './fernance.utils';
 
 /** La TRM oficial (Superintendencia Financiera) en datos abiertos: solo se descarga; no se envía nada tuyo. */
-export const TRM_URL =
-  'https://www.datos.gov.co/resource/32sa-8pi3.json?$order=vigenciadesde%20DESC&$limit=1';
+const TRM_URL = 'https://www.datos.gov.co/resource/32sa-8pi3.json';
 const TRM_TIMEOUT_MS = 8000;
+/** Si la página no responde a la primera, se intenta una vez más. */
+const TRM_TRIES = 2;
+
+/** La última TRM que ya rige: la de mañana se publica desde la tarde y todavía no cuenta. */
+export function trmUrl(todayKey: string): string {
+  const q = new URLSearchParams({
+    $where: `vigenciadesde <= '${todayKey}T00:00:00.000'`,
+    $order: 'vigenciadesde DESC',
+    $limit: '1',
+  });
+  return `${TRM_URL}?${q.toString()}`;
+}
+
+/**
+ * Lee la respuesta de datos abiertos. Un fin de semana o un festivo sigue rigiendo la del último día hábil, así que la
+ * tasa queda con la fecha de hoy; si la publicación está atrasada, con el último día en que rigió.
+ */
+export function readTrm(
+  data: unknown,
+  todayKey: string,
+): { rate: number; date: string } {
+  const first = (Array.isArray(data) ? data[0] : undefined) as
+    | { valor?: string; vigenciadesde?: string; vigenciahasta?: string }
+    | undefined;
+  const rate = Number(first?.valor);
+  const from = String(first?.vigenciadesde ?? '').slice(0, 10);
+  const until = String(first?.vigenciahasta ?? '').slice(0, 10) || from;
+  const isKey = (k: string) => /^\d{4}-\d{2}-\d{2}$/.test(k);
+  if (!Number.isFinite(rate) || !isKey(from) || !isKey(until))
+    throw new Error('respuesta sin TRM');
+  if (from > todayKey) throw new Error('la TRM todavía no rige');
+  checkFxRate(rate);
+  return { rate, date: until < todayKey ? until : todayKey };
+}
 
 export interface FxConverter {
   /** Un valor a pesos con la tasa vigente en su fecha (null = no hay tasa de esa moneda). */
@@ -54,6 +87,7 @@ function serializeRate(r: {
   source: FinanceFxSource;
   note: string | null;
   createdAt: Date;
+  updatedAt: Date;
 }) {
   return {
     id: r.id,
@@ -63,6 +97,7 @@ function serializeRate(r: {
     source: r.source,
     note: r.note,
     createdAt: r.createdAt.toISOString(),
+    updatedAt: r.updatedAt.toISOString(),
   };
 }
 
@@ -216,40 +251,35 @@ export class FernanceFxService {
     return { ok: true };
   }
 
+  /** Descarga la TRM que rige hoy, con un segundo intento. El pedido no lleva nada tuyo. */
+  private async downloadTrm(todayKey: string) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const res = await fetch(trmUrl(todayKey), {
+          signal: AbortSignal.timeout(TRM_TIMEOUT_MS),
+          headers: { Accept: 'application/json' },
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return readTrm(await res.json(), todayKey);
+      } catch (e) {
+        this.logger.warn(
+          `No se pudo traer la TRM (intento ${attempt}): ${(e as Error).message}`,
+        );
+        if (attempt >= TRM_TRIES)
+          throw new ServiceUnavailableException(
+            'No se pudo consultar el dólar en este momento. Tu tasa sigue igual: intenta en un rato o escríbela a mano.',
+          );
+      }
+    }
+  }
+
   /**
-   * Trae la TRM oficial del dólar (datos abiertos del Gobierno). Solo se descarga: el pedido no lleva nada tuyo.
-   * Si no responde, se pide escribir la tasa a mano.
+   * Pone el dólar al día con la TRM oficial (datos abiertos del Gobierno) y dice cuál era la tasa de antes. Si no
+   * responde, no cambia nada.
    */
   async fetchTrm(userId: string) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), TRM_TIMEOUT_MS);
-    let value: number;
-    let dateKey: string;
-    try {
-      const res = await fetch(TRM_URL, {
-        signal: controller.signal,
-        headers: { Accept: 'application/json' },
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as {
-        valor?: string;
-        vigenciadesde?: string;
-      }[];
-      const first = Array.isArray(data) ? data[0] : undefined;
-      value = Number(first?.valor);
-      dateKey = String(first?.vigenciadesde ?? '').slice(0, 10);
-      if (!Number.isFinite(value) || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey))
-        throw new Error('respuesta sin TRM');
-      checkFxRate(value);
-    } catch (e) {
-      this.logger.warn(`No se pudo traer la TRM: ${(e as Error).message}`);
-      throw new ServiceUnavailableException(
-        'No se pudo traer la TRM en este momento. Escribe la tasa a mano.',
-      );
-    } finally {
-      clearTimeout(timer);
-    }
-    // La TRM de un día que todavía no llega (la publican el día hábil anterior) queda con su fecha.
+    const { rate, date: dateKey } = await this.downloadTrm(localTodayKey());
+    const previous = pickRate(await this.rows(userId), 'USD', 'REFERENCE');
     const date = parseDateKey(dateKey);
     const row = await this.prisma.financeFxRate.upsert({
       where: {
@@ -265,12 +295,15 @@ export class FernanceFxService {
         currency: 'USD',
         date,
         source: FinanceFxSource.TRM,
-        rate: roundMoney(value),
+        rate: roundMoney(rate),
         note: 'TRM oficial',
       },
-      update: { rate: roundMoney(value) },
+      update: { rate: roundMoney(rate) },
     });
-    return serializeRate(row);
+    return {
+      ...serializeRate(row),
+      previous: previous && { ...previous, rate: Number(previous.rate) },
+    };
   }
 
   /** ¿Cuánto sería en pesos con distintas tasas? Y, si hay pagos en esa moneda, presupuesto contra realidad. */

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { exchangeGuide, referenceOn } from "./fx-rates.ts";
+import { dollarOrigin, dollarUpdateText, exchangeGuide, referenceOn } from "./fx-rates.ts";
 import { formatMoneyShort, unitWord } from "./money.ts";
 
 const rate = (date: string, value: number, source: "MANUAL" | "TRM" | "BUDGET" = "TRM", currency = "USD") => ({ currency, date, rate: value, source });
@@ -22,6 +22,25 @@ describe("referenceOn: la tasa que regía un día", () => {
     const same = [rate("2027-01-10", 4050, "MANUAL"), rate("2027-01-10", 4000)];
     assert.equal(referenceOn(same, "USD", "2027-01-10")?.rate, 4050);
     assert.equal(referenceOn([...same].reverse(), "USD", "2027-01-10")?.rate, 4050);
+  });
+});
+
+describe("actualizar el dólar con un clic", () => {
+  it("el mismo día manda la última guardada, sea la escrita o la TRM", () => {
+    const manual = { ...rate("2027-01-10", 4050, "MANUAL"), updatedAt: "2027-01-10T14:00:00.000Z" };
+    const trm = { ...rate("2027-01-10", 4000), updatedAt: "2027-01-10T15:00:00.000Z" };
+    assert.equal(referenceOn([manual, trm], "USD", "2027-01-10")?.rate, 4000);
+    assert.equal(referenceOn([trm, { ...manual, updatedAt: "2027-01-10T16:00:00.000Z" }], "USD", "2027-01-10")?.rate, 4050);
+  });
+  it("dice de dónde sale y de cuándo es", () => {
+    assert.equal(dollarOrigin({ date: "2027-01-10", source: "TRM" }, "2027-01-10"), "TRM oficial de hoy");
+    assert.match(dollarOrigin({ date: "2027-01-09", source: "MANUAL" }, "2027-01-10"), /^Escrita por ti del 9 de enero/);
+  });
+  it("dice el valor nuevo y el de antes, o que ya estaba al día", () => {
+    const text = (previous: number | null) => dollarUpdateText({ rate: 4000.5, date: "2027-01-10", previous: previous === null ? null : { rate: previous, date: "2027-01-09", source: "TRM" } });
+    assert.match(text(4050), /^Dólar actualizado: .*4\.000,50 \(antes .*4\.050/);
+    assert.match(text(4000.5), /^El dólar ya estaba al día/);
+    assert.match(text(null), /^Dólar guardado/);
   });
 });
 

@@ -51,13 +51,20 @@ export async function fxRateRows(db: Db, userId: string): Promise<FxRateRow[]> {
   const rows = await db.financeFxRate.findMany({
     where: { userId },
     orderBy: [{ date: 'asc' }],
-    select: { currency: true, date: true, rate: true, source: true },
+    select: {
+      currency: true,
+      date: true,
+      rate: true,
+      source: true,
+      updatedAt: true,
+    },
   });
   return rows.map((r) => ({
     currency: r.currency,
     date: toDateKey(r.date),
     rate: r.rate.toString(),
     source: r.source,
+    updatedAt: r.updatedAt?.getTime(),
   }));
 }
 

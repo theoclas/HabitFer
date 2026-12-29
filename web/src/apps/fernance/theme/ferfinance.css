@@ -1500,6 +1500,9 @@ dl.ff-kv { margin: 0; }
 .ff-mini__table tr.is-done td { color: var(--ff-muted); }
 
 /* Tasas de cambio y cuotas iguales seguidas */
+.ff-dollar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 10px 14px; border: 1px solid var(--ff-line); border-radius: 14px; background: var(--ff-surface); min-width: 0; }
+.ff-dollar__text { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; color: var(--ff-body); }
+.ff-dollar__text b { color: var(--ff-ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ff-fxsum { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); min-width: 0; }
 .ff-fxsum__item { display: grid; gap: 3px; padding: 10px 12px; border-radius: 12px; background: var(--ff-sunk); min-width: 0; overflow-wrap: anywhere; }
 .ff-fxsum__label { font-size: 0.8rem; font-weight: 700; color: var(--ff-muted); }

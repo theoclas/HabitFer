@@ -1,13 +1,14 @@
-import { CloudDownloadOutlined, DeleteOutlined, PlusOutlined } from "@ant-design/icons";
+import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import { App, Button, DatePicker, Input, InputNumber, Modal, Segmented, Skeleton } from "antd";
 import dayjs from "dayjs";
 import { useCallback, useEffect, useState } from "react";
 import { todayKey } from "../../../utils/dates";
 import { apiErrorMessage } from "../../habitfer/format";
-import { deleteFxRate, fetchFxRates, fetchTrm, fxScenarios, saveFxRate } from "../api";
+import { deleteFxRate, fetchFxRates, fxScenarios, saveFxRate } from "../api";
 import { useFinanceContext } from "../context/FinanceContext";
 import { formatMoney, formatMoneyIn, fullDate } from "../money";
 import { FX_SOURCE_LABELS, type FxRatesResponse, type FxScenariosResponse, type PickedRate } from "../types";
+import { UpdateDollarButton } from "./DollarRate";
 import { FfHelp } from "./FfHelp";
 
 type Foreign = "USD" | "EUR";
@@ -54,20 +55,6 @@ export function FxRatesCard() {
   useEffect(() => {
     void load();
   }, [load, dataVersion]);
-
-  const trm = async () => {
-    setBusy("trm");
-    try {
-      const r = await fetchTrm();
-      message.success(`TRM del ${fullDate(r.date)}: ${formatMoney(r.rate, true)} por dólar`);
-      await load();
-      bumpData();
-    } catch (err) {
-      message.error(apiErrorMessage(err, "No se pudo traer la TRM. Escribe la tasa a mano."));
-    } finally {
-      setBusy(null);
-    }
-  };
 
   const save = async () => {
     if (!form.rate || form.rate <= 0) return;
@@ -124,9 +111,7 @@ export function FxRatesCard() {
           Dólares y euros
         </h2>
         <span className="ff-actions">
-          <Button size="small" icon={<CloudDownloadOutlined />} loading={busy === "trm"} onClick={() => void trm()}>
-            Traer la TRM
-          </Button>
+          <UpdateDollarButton onDone={load} />
           <Button size="small" icon={<PlusOutlined />} onClick={() => setForm((f) => ({ ...f, open: true }))}>
             Escribir una tasa
           </Button>
@@ -165,7 +150,7 @@ export function FxRatesCard() {
           </div>
           {data.currenciesInUse.some((c) => c !== "COP" && !data.summary.find((s) => s.currency === c)?.reference) && (
             <p className="ff-note ff-note--warning">
-              Tienes cuentas en otra moneda sin tasa: trae la TRM o escribe una tasa para que se sumen a tus pesos.
+              Tienes cuentas en otra moneda sin tasa: toca «Actualizar dólar» o escribe una tasa para que se sumen a tus pesos.
             </p>
           )}
           {data.rates.length > 0 && (
@@ -231,7 +216,7 @@ export function FxRatesCard() {
             {calc.result && calc.result.scenarios.length > 1 && (
               <p className="ff-hint">Entre paréntesis: la diferencia frente a «{calc.result.scenarios[0].label.toLowerCase()}».</p>
             )}
-            {calc.result && calc.result.scenarios.length === 0 && <p className="ff-hint">Sin tasa para {calc.currency}: trae la TRM o escribe una.</p>}
+            {calc.result && calc.result.scenarios.length === 0 && <p className="ff-hint">Sin tasa para {calc.currency}: {calc.currency === "USD" ? "toca «Actualizar dólar» o escribe una" : "escribe una"}.</p>}
           </div>
         </>
       )}

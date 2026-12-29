@@ -1455,7 +1455,9 @@ export const CURRENCY_LABELS: Record<Currency, string> = { COP: "Pesos (COP)", U
 
 export type FxSource = "MANUAL" | "TRM" | "BUDGET";
 export const FX_SOURCE_LABELS: Record<FxSource, string> = { MANUAL: "Escrita por ti", TRM: "TRM oficial", BUDGET: "De presupuesto" };
-export type FxRate = { id: string; currency: string; date: string; rate: number; source: FxSource; note: string | null; createdAt: string };
+export type FxRate = { id: string; currency: string; date: string; rate: number; source: FxSource; note: string | null; createdAt: string; updatedAt?: string };
+/** La TRM recién traída, con la tasa que había antes. */
+export type TrmUpdate = FxRate & { previous?: { rate: number; date: string; source: FxSource } | null };
 export type PickedRate = { rate: string; date: string; source: FxSource; approximate: boolean };
 export type FxRatesResponse = {
   rates: FxRate[];

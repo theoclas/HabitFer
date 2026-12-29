@@ -59,6 +59,7 @@ import type {
   FxRate,
   FxRatePayload,
   FxRatesResponse,
+  TrmUpdate,
   FxScenariosResponse,
   MonthBudget,
   PlanPreview,
@@ -495,9 +496,9 @@ export async function deleteFxRate(id: string) {
   await api.delete("/fernance/fx/rates/" + id);
 }
 
-/** Trae la TRM oficial del dólar (datos abiertos del Gobierno). Solo se descarga: no se envía nada tuyo. */
+/** Pone el dólar al día con la TRM oficial (datos abiertos del Gobierno). Solo se descarga: no se envía nada tuyo. */
 export async function fetchTrm() {
-  const { data } = await api.post<FxRate>("/fernance/fx/trm", {}, { timeout: 20000 });
+  const { data } = await api.post<TrmUpdate>("/fernance/fx/trm", {}, { timeout: 20000 });
   return data;
 }
 

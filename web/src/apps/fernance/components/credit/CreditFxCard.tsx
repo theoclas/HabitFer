@@ -7,6 +7,7 @@ import { fetchCreditFx, undoCreditCurrency } from "../../api";
 import { useFinanceContext } from "../../context/FinanceContext";
 import { CURRENCY_WORDS, formatMoneyIn, formatMoneyInSigned, fullDate, shortDate, toAmount, unitWord } from "../../money";
 import type { Credit, CreditFx } from "../../types";
+import { UpdateDollarButton } from "../DollarRate";
 import { FfHelp } from "../FfHelp";
 
 const BASE = "/app/fernance";
@@ -81,7 +82,12 @@ export function CreditFxCard({ credit, onEdit, onUndone }: Props) {
         <h2 id="ff-fx-title" className="ff-section-title">
           {foreign ? "Tu deuda en pesos" : "Pagos desde otra moneda"}
         </h2>
-        {foreign && <span className="ff-chip">Está en {CURRENCY_WORDS[credit.currency] ?? credit.currency}</span>}
+        {foreign && (
+          <span className="ff-actions">
+            <span className="ff-chip">Está en {CURRENCY_WORDS[credit.currency] ?? credit.currency}</span>
+            {credit.currency === "USD" && <UpdateDollarButton />}
+          </span>
+        )}
       </div>
       {error ? (
         <p className="ff-note ff-note--error" role="alert">
@@ -136,7 +142,7 @@ export function CreditFxCard({ credit, onEdit, onUndone }: Props) {
           )}
           {foreign && !data.reference && (
             <p className="ff-note ff-note--warning">
-              No hay tasa de cambio guardada. Trae la TRM o escríbela en <Link to={`${BASE}/accounts`}>Cuentas › Dólares y euros</Link>.
+              No hay tasa de cambio guardada. {credit.currency === "USD" ? "Toca «Actualizar dólar» o escríbela en" : "Escríbela en"} <Link to={`${BASE}/accounts`}>Cuentas › Dólares y euros</Link>.
             </p>
           )}
           {foreign && !data.base && (

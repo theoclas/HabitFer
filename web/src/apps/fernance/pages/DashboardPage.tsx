@@ -9,6 +9,7 @@ import { Billete } from "../components/Billete";
 import { DateBlock, EmptyState } from "../components/bits";
 import { Money } from "../components/Money";
 import { MovementRow } from "../components/MovementRow";
+import { DollarRate } from "../components/DollarRate";
 import { InPesos } from "../components/InPesos";
 import { PayInstallmentModal, type PayTarget } from "../components/PayInstallmentModal";
 import { PeriodPicker } from "../components/PeriodPicker";
@@ -157,6 +158,7 @@ export function DashboardPage() {
                 Falta la tasa de cambio de {summary.missingRates.join(" y ")}: esas cuentas no se suman al total en pesos. Escríbela en Cuentas › Dólares y euros.
               </p>
             )}
+            <DollarRate />
             <AlertsCard />
             {!accountId && summary.balances.accounts.length > 0 && (
               <div className="ff-accstrip" role="list" aria-label="Saldo de cada cuenta">

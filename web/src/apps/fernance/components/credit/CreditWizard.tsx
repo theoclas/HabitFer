@@ -309,7 +309,7 @@ function WizardBody({ onClose, onDone, replaces }: { onClose: () => void; onDone
                 extra={
                   reference
                     ? `Si la dejas vacía uso la de referencia: ${formatMoneyIn(reference.rate)}, del ${fullDate(reference.date)}.`
-                    : "No hay una tasa guardada: escríbela aquí o trae la TRM en Cuentas › Dólares y euros. Sin ella no se ve la deuda en pesos."
+                    : "No hay una tasa guardada: escríbela aquí o toca «Actualizar dólar» en Cuentas › Dólares y euros. Sin ella no se ve la deuda en pesos."
                 }
               >
                 <MoneyInput id="wz-fx" cents currency="COP" value={baseRate ?? undefined} onChange={(v) => setBaseRate(v ?? null)} />

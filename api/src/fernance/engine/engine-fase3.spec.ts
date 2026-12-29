@@ -383,6 +383,34 @@ describe('monedas', () => {
     expect(pickRate(rows, 'COP', 'REFERENCE')).toMatchObject({ rate: '1' });
   });
 
+  it('el mismo día manda la última guardada, sea la escrita o la TRM', () => {
+    const at = (manual: number, trm: number): FxRateRow[] => [
+      {
+        currency: 'USD',
+        date: '2026-12-10',
+        rate: '3950',
+        source: 'MANUAL',
+        updatedAt: manual,
+      },
+      {
+        currency: 'USD',
+        date: '2026-12-10',
+        rate: '3960',
+        source: 'TRM',
+        updatedAt: trm,
+      },
+    ];
+    expect(pickRate(at(1, 2), 'USD', 'REFERENCE')).toMatchObject({
+      source: 'TRM',
+    });
+    expect(pickRate(at(2, 1), 'USD', 'REFERENCE')).toMatchObject({
+      source: 'MANUAL',
+    });
+    expect(pickRate(at(1, 1), 'USD', 'REFERENCE')).toMatchObject({
+      source: 'MANUAL',
+    });
+  });
+
   it('convierte a pesos y saca la tasa real de una transferencia', () => {
     expect(toBase('870', 'USD', '3476')?.toFixed(2)).toBe('3024120.00');
     expect(toBase('5000', 'COP', null)?.toFixed(2)).toBe('5000.00');

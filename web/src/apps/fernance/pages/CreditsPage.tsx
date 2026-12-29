@@ -6,6 +6,7 @@ import { todayKey } from "../../../utils/dates";
 import { apiErrorMessage } from "../../habitfer/format";
 import { downloadXlsx, fetchCredits, fetchCreditsDashboard, fetchCreditsOverview } from "../api";
 import { CardsSection } from "../components/card/CardsSection";
+import { DollarRate } from "../components/DollarRate";
 import { ScopeSelector } from "../components/ScopeSelector";
 import { EmptyState, longDate } from "../components/bits";
 import { CashflowCard, CommitmentCard } from "../components/dashboard/CashflowCard";
@@ -497,6 +498,8 @@ export function CreditsPage() {
           </Button>
         </div>
       </div>
+
+      <DollarRate />
 
       {overviewError && (
         <div className="ff-note ff-note--error" role="alert">

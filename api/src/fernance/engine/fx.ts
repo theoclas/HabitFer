@@ -28,6 +28,8 @@ export interface FxRateRow {
   date: DateKey;
   rate: DecLike;
   source: FxSource;
+  /** Cuándo se guardó o se cambió (milisegundos): el mismo día manda la última que tocó la persona. */
+  updatedAt?: number;
 }
 
 export interface PickedRate {
@@ -57,8 +59,19 @@ export function checkFxRate(rate: DecLike, field = 'rate') {
 }
 
 /**
+ * El orden de las tasas de referencia: por fecha y, el mismo día, la última que se guardó (la que escribiste o la TRM
+ * que trajiste). Si no se sabe cuál fue la última, manda la escrita a mano.
+ */
+export function compareRates(a: FxRateRow, b: FxRateRow): number {
+  if (a.date !== b.date) return a.date.localeCompare(b.date);
+  if (a.updatedAt && b.updatedAt && a.updatedAt !== b.updatedAt)
+    return a.updatedAt - b.updatedAt;
+  return Number(a.source === 'MANUAL') - Number(b.source === 'MANUAL');
+}
+
+/**
  * La tasa vigente de una moneda en una fecha: la más reciente en esa fecha o antes. `kind`:
- * - REFERENCE: las escritas por ti y la TRM (si el mismo día hay las dos, gana la tuya).
+ * - REFERENCE: las escritas por ti y la TRM (si el mismo día hay las dos, la última que guardaste).
  * - BUDGET: las de presupuesto; si no hay ninguna, la de referencia.
  * Sin `on`, la más reciente de todas.
  */
@@ -79,13 +92,7 @@ export function pickRate(
     kind === 'BUDGET' ? s === 'BUDGET' : s === 'MANUAL' || s === 'TRM';
   const list = rows
     .filter((r) => r.currency === currency && wanted(r.source))
-    .sort((a, b) =>
-      a.date === b.date
-        ? a.source === 'MANUAL'
-          ? 1
-          : -1
-        : a.date.localeCompare(b.date),
-    );
+    .sort(compareRates);
   if (!list.length)
     return kind === 'BUDGET' ? pickRate(rows, currency, 'REFERENCE', on) : null;
   let chosen: FxRateRow | null = null;

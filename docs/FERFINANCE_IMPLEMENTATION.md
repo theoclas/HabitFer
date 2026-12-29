@@ -419,7 +419,7 @@ errores.
 
 **Límites conocidos:**
 - Un crédito sin tasa de interés no separa capital y costos: toda la diferencia en cambio se mide sobre lo pagado.
-- La TRM se trae cuando la persona lo pide; no se actualiza sola.
+- La TRM se trae cuando la persona toca «Actualizar dólar»; no se actualiza sola.
 - La primera vez que se abre una cuenta nueva, dos lecturas a la vez de las categorías pueden dar un error 500 pasajero. Es
   de antes de esta fase.
 
@@ -832,7 +832,7 @@ con `PRISMA_DB_PUSH=false` y las imágenes con nombre. Los pasos completos está
   - El Resumen y Movimientos dan los totales en la moneda de lo que se mira, o en pesos si se mezclan monedas. Si falta
     una tasa, lo dicen y no suman esa moneda.
   - **«Dólares y euros»**, en Cuentas:
-    - «Traer la TRM» la descarga de datos.gov.co (no envía nada) y «Escribir una tasa» guarda la de un día o una de
+    - «Actualizar dólar» (antes «Traer la TRM») la descarga de datos.gov.co (no envía nada) y «Escribir una tasa» guarda la de un día o una de
       presupuesto.
     - Muestra la lista de tasas y la calculadora «¿Cuánto son en pesos?»: el mismo valor con la tasa de presupuesto,
       la de hoy y si sube o baja 5 % o 10 %.
@@ -1503,7 +1503,7 @@ compras admiten 300, como las del motor.
   - Los totales en pesos usan la tasa de cada movimiento si la tiene; si no, la de referencia vigente en su fecha. Una
     tasa nueva no cambia lo que ya pasó.
   - **La tasa de referencia** es la más reciente: la escrita por la persona o la TRM; si el mismo día están las dos,
-    gana la de la persona.
+    manda la última que guardó. Si no se sabe cuál fue, la escrita a mano.
   - **La de presupuesto** va aparte y solo sirve para planear.
   - **Una tasa con un cero de más o de menos se rechaza.**
   - **Nunca se suman monedas distintas como si fueran una**:
@@ -2336,6 +2336,27 @@ Con el «sí» de la persona. Producción pasó de b3c8958 a cddd805; `main` no 
 - **Respaldo:** `~/backups/habitfer-antes-ff-auditoria-f6-20261229-154930.sql` (890.915 bytes, completo).
 - **Para volver atrás:** imágenes `habitfer-api:b3c8958` y `habitfer-web:b3c8958`.
 - No se revisó con la sesión de la persona.
+
+## Actualizar el dólar con un clic (29 dic 2026)
+
+Pedido de la persona. El botón ya existía («Traer la TRM»), pero solo al final de Cuentas y con dos fallas.
+
+- **Dónde está ahora «Actualizar dólar»:** en Créditos, en el Resumen, en el detalle de una deuda en dólares y en Cuentas ›
+  Dólares y euros. En Créditos y en el Resumen sale con el valor, de dónde viene y de cuándo es, solo si hay algo en
+  dólares.
+- **Qué hace:** trae la TRM oficial de datos.gov.co, la guarda, recalcula las pantallas y dice el valor nuevo y el de antes.
+  No envía nada de la persona. No toca pagos, movimientos ni lo que se debe en dólares.
+- **Fallas corregidas:**
+  - traía la última publicada, que desde la tarde es la de mañana. Ahora pide la que ya rige;
+  - si ese día había una tasa escrita a mano, esa seguía mandando y el botón parecía no servir. Ahora manda la última que se
+    guardó; la otra queda en la lista.
+- **Fines de semana y festivos:** sigue rigiendo la del último día hábil, así que queda con la fecha de hoy. Si la
+  publicación está atrasada, queda con el último día en que rigió.
+- **Si la página no responde:** se intenta dos veces; si no, avisa y la tasa sigue igual.
+- **Sin cambios en la base de datos.** Pruebas: `fernance-fx.spec.ts`, `engine-fase3.spec.ts` y `fx-rates.test.ts`. También se
+  probó en local contra la fuente real y en el navegador, a 375 y 1280 px.
+- **Límite:** el euro se sigue escribiendo a mano, porque la TRM es solo del dólar.
+- **Pendiente de desplegar:** espera el «sí» de la persona.
 
 ## Cómo desplegar (cada fase, con el «sí» de la persona)
 
