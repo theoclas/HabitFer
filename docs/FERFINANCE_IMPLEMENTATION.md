@@ -37,8 +37,8 @@ Después se arregló el calendario del rango en el teléfono y la tableta: se sa
 Desde el 20 dic 2026 va una **auditoría de créditos, balance y proyecciones**, en seis fases. La fase 1 (números exactos
 de los créditos) está en producción desde el 21 dic 2026 (82c5f16). La fase 2 (conciliar con el banco) está en
 producción desde el 28 dic 2026 (79d8239). La fase 3 (integridad del balance) está en producción
-desde el 28 dic 2026 (5877aac). La fase 4 (créditos en dólares) está hecha y espera el «sí» para
-desplegar. El detalle está en [Auditoría de créditos](#auditoría-de-créditos-desde-el-20-dic-2026).
+desde el 28 dic 2026 (5877aac). La fase 4 (créditos en dólares) está en producción desde el
+28 dic 2026 (60dbd88). El detalle está en [Auditoría de créditos](#auditoría-de-créditos-desde-el-20-dic-2026).
 
 ## Auditoría de créditos (desde el 20 dic 2026)
 
@@ -51,7 +51,7 @@ pide su «sí».
 | 1 | Números exactos de los créditos | En producción desde el 21 dic 2026 (82c5f16) |
 | 2 | Conciliar con el banco | En producción desde el 28 dic 2026 (79d8239) |
 | 3 | Integridad del balance | En producción desde el 28 dic 2026 (5877aac) |
-| 4 | Créditos en dólares | Hecha el 28 dic 2026; espera el «sí» para desplegar |
+| 4 | Créditos en dólares | En producción desde el 28 dic 2026 (60dbd88) |
 | 5 | Salud financiera | Espera su «arranca» |
 | 6 | Tablero de créditos con gráficas | Espera su «arranca» |
 
@@ -2160,6 +2160,22 @@ Con el «sí» de la persona. El servidor pasó de 79d8239 a 5877aac; `main` sol
   encender: la versión nueva no puede leer la base hasta que tenga las columnas nuevas.
 - **La API** arrancó sin reinicios ni errores, con sus cinco rutas nuevas; sin sesión responden 401. La web publicada trae
   los textos nuevos y el service worker 0e2517f1e85e.
+- **No se probó** con la sesión de la persona: las pantallas se revisaron con datos de prueba locales.
+
+## Despliegue de la fase 4 de la auditoría de créditos (28 dic 2026)
+
+Con el «sí» de la persona. El servidor pasó de 5877aac a 60dbd88; `main` solo traía este cambio.
+
+- **Imágenes de antes, para volver atrás:** `habitfer-api:5877aac` y `habitfer-web:5877aac`.
+- **Diff en seco:** diez `ADD COLUMN` en tres tablas, sin `DROP` ni `MODIFY`. Igual al diff local.
+- **Respaldo:** `~/backups/habitfer-antes-ff-auditoria-f4-20261229-011005.sql` (887.528 bytes, completo).
+- **Datos:** conteos y huellas de 26 tablas iguales antes y después. Las columnas nuevas quedaron vacías y todos los créditos
+  siguen en pesos.
+- **Cifras, solo leyendo:** la versión vieja y la nueva, el mismo día, con los mismos datos: 23.786 valores iguales y ninguno
+  distinto. Solo aparecen los campos nuevos. Las pantallas cuadran entre sí en los ocho periodos. Al comparar, «Deudas» del
+  Balance incluye también los gastos anotados con la categoría «Intereses y mora»; Movimientos los cuenta como gastos.
+- **La API** arrancó sin reinicios ni errores, con sus dos rutas nuevas; sin sesión responden 401. La web publicada trae los
+  textos nuevos y el service worker 4c430b1713a8.
 - **No se probó** con la sesión de la persona: las pantallas se revisaron con datos de prueba locales.
 
 ## Cómo desplegar (cada fase, con el «sí» de la persona)
