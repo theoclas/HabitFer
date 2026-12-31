@@ -1988,7 +1988,8 @@ compras admiten 300, como las del motor.
     la barra de abajo se ve;
   - la consola, en una carga limpia, solo muestra el aviso de antd que ya estaba (`destroyOnClose`).
 
-**Balance, «Día a día» y «Hoja»** (31 dic 2026; lista en `ferfinance`, sin desplegar):
+**Balance, «Día a día» y «Hoja»** (en producción desde el 31 dic 2026, 7f592c3; sin cambio de esquema, con respaldo
+y conteos y huellas iguales antes y después):
 
 - **API**: 1.089 pruebas bien (4 se saltan sin el archivo privado de casos reales). Las 7 nuevas revisan que:
   - cada día empieza con lo que dejó el anterior y termina en el saldo del balance; lo proyectado de hoy va aparte;
