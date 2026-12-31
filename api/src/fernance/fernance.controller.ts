@@ -23,6 +23,7 @@ import {
   type AuthUserPayload,
 } from '../common/decorators/current-user.decorator';
 import {
+  AddCardCurrencyDto,
   CreateFinanceAccountDto,
   ListAccountsQuery,
   ReconcileAccountDto,
@@ -157,6 +158,16 @@ export class FernanceAccountsController {
   @Post(':id/restore')
   restore(@CurrentUser() user: AuthUserPayload, @Param('id') id: string) {
     return this.accounts.restore(user.userId, id);
+  }
+
+  /** Una tarjeta que también se usa en otra moneda: le agrega ese saldo, con el mismo cupo. */
+  @Post(':id/currencies')
+  addCurrency(
+    @CurrentUser() user: AuthUserPayload,
+    @Param('id') id: string,
+    @Body() dto: AddCardCurrencyDto,
+  ) {
+    return this.accounts.addCurrency(user.userId, id, dto);
   }
 
   /** Cuadrar con el banco: crea el ajuste que falte y marca «revisado hasta aquí». */

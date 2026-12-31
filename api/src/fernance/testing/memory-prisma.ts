@@ -11,6 +11,8 @@ type Args = {
   where?: Row;
   data?: Row | Row[];
   include?: Row;
+  create?: unknown;
+  update?: unknown;
   select?: Row;
   orderBy?: Row | Row[];
   take?: number;
@@ -307,6 +309,12 @@ export function memoryPrisma() {
         if (!row) throw new Error(`No está: ${model}`);
         change(model, row, a.data as Row);
         return read(model, row, a);
+      }),
+      upsert: wrap((a) => {
+        const [found] = find({ where: a.where });
+        if (!found) return read(model, insert(model, a.create as Row), a);
+        change(model, found, a.update as Row);
+        return read(model, found, a);
       }),
       delete: wrap((a) => {
         const [row] = find({ where: a.where });

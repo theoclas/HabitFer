@@ -1,10 +1,12 @@
-import { ArrowLeftOutlined, CheckOutlined, DeleteOutlined, EditOutlined, PlusOutlined, SettingOutlined, StopOutlined, SwapOutlined } from "@ant-design/icons";
+import { ArrowLeftOutlined, CheckOutlined, DeleteOutlined, DollarOutlined, EditOutlined, PlusOutlined, SettingOutlined, StopOutlined, SwapOutlined, UnorderedListOutlined } from "@ant-design/icons";
 import { App, Button, Segmented, Skeleton } from "antd";
 import { useCallback, useEffect, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { apiErrorMessage } from "../../habitfer/format";
 import { cancelCardPurchase, deleteCardPurchase, deleteCardStatement, fetchCard } from "../api";
+import { currencyTitle, currencyWord } from "../card-currencies";
 import { EmptyState } from "../components/bits";
+import { CardPayModal } from "../components/card/CardPayModal";
 import { CardProfileModal } from "../components/card/CardProfileModal";
 import { PurchaseModal, type PurchaseIntent } from "../components/card/PurchaseModal";
 import { RedeferModal } from "../components/card/RedeferModal";
@@ -15,7 +17,7 @@ import { PlanEditor } from "../components/plan/PlanEditor";
 import { ReconcileModal } from "../components/ReconcileModal";
 import { useFinanceContext } from "../context/FinanceContext";
 import { formatMoneyIn, fullDate } from "../money";
-import { PURCHASE_KIND_LABELS, PURCHASE_STATUS_LABELS, STATEMENT_STATUS_LABELS, type CardDetail, type CardPurchase, type CardStatement, type StatementStatus } from "../types";
+import { PURCHASE_KIND_LABELS, PURCHASE_STATUS_LABELS, STATEMENT_STATUS_LABELS, type CardDetail, type CardNextPayment, type CardPurchase, type CardStatement, type StatementStatus } from "../types";
 
 const BASE = "/app/fernance";
 type Tab = "resumen" | "compras" | "extractos" | "plan";
@@ -31,30 +33,41 @@ const STATUS_CHIP: Record<StatementStatus, string> = {
 
 const SOURCE_TEXT = { STATEMENT: "Del extracto", ESTIMATE: "Estimado", PLANNED: "Lo que planeas" } as const;
 
-/** Una tarjeta de crédito: lo que debes, el próximo pago, sus compras a cuotas, sus extractos y su plan. */
+/** Lo que toca pagar: el extracto, el estimado o lo que planeas. */
+const nextAmount = (n: CardNextPayment) => (n.source === "PLANNED" ? n.planned : n.total);
+
+/**
+ * Una tarjeta de crédito: lo que debes, el próximo pago, sus compras a cuotas, sus extractos y su plan. Si se usa en pesos
+ * y en dólares, arriba va todo junto y abajo se escoge la moneda.
+ */
 export function CardDetailPage() {
   const { accountId } = useParams<{ accountId: string }>();
   const [params, setParams] = useSearchParams();
   const { message, modal } = App.useApp();
-  const { accounts, openQuickAdd, bumpData, dataVersion } = useFinanceContext();
-  const [card, setCard] = useState<CardDetail | null>(null);
+  const navigate = useNavigate();
+  const { accounts, openQuickAdd, bumpData, dataVersion, setScope } = useFinanceContext();
+  const [main, setMain] = useState<CardDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
   const [statement, setStatement] = useState<{ open: boolean; item: CardStatement | null }>({ open: false, item: null });
   const [purchase, setPurchase] = useState<PurchaseIntent | null>(null);
   const [redeferOpen, setRedeferOpen] = useState(false);
   const [reconcileOpen, setReconcileOpen] = useState(false);
+  const [payOpen, setPayOpen] = useState(false);
   const [openPurchase, setOpenPurchase] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!accountId) return;
     try {
       setError(null);
-      setCard(await fetchCard(accountId));
+      const c = await fetchCard(accountId);
+      // El saldo en dólares se ve en su tarjeta, con esa moneda ya escogida.
+      if (c.partOfId) navigate(`${BASE}/cards/${c.partOfId}?moneda=${c.currency}`, { replace: true });
+      else setMain(c);
     } catch (err) {
       setError(apiErrorMessage(err, "No encontré esa tarjeta."));
     }
-  }, [accountId]);
+  }, [accountId, navigate]);
 
   useEffect(() => {
     void load();
@@ -62,19 +75,20 @@ export function CardDetailPage() {
 
   const asked = params.get("tab") as Tab | null;
   const tab: Tab = asked && TABS.includes(asked) ? asked : "resumen";
-  const setTab = (t: Tab) =>
+  const setParam = (key: string, value: string | null) =>
     setParams(
       (prev) => {
         const next = new URLSearchParams(prev);
-        if (t === "resumen") next.delete("tab");
-        else next.set("tab", t);
+        if (value === null) next.delete(key);
+        else next.set(key, value);
         return next;
       },
       { replace: true },
     );
+  const setTab = (t: Tab) => setParam("tab", t === "resumen" ? null : t);
 
   const changed = (c?: CardDetail) => {
-    if (c) setCard(c);
+    if (c && !c.partOfId) setMain(c);
     else void load();
     bumpData();
   };
@@ -87,20 +101,32 @@ export function CardDetailPage() {
         </EmptyState>
       </div>
     );
-  if (!card)
+  if (!main)
     return (
       <div className="ff-page">
         <Skeleton active paragraph={{ rows: 8 }} />
       </div>
     );
 
+  // Lo que se ve abajo es de la moneda escogida; arriba va la tarjeta completa.
+  const parts = main.parts ?? [];
+  const balances = [main, ...parts];
+  const card = balances.find((c) => c.currency === params.get("moneda")) ?? main;
+  const both = parts.length > 0;
+  const shared = main.shared ?? null;
   const fm = (v: number | string | null | undefined) => formatMoneyIn(v ?? 0, card.currency);
   const account = accounts.find((a) => a.id === card.id) ?? null;
   const next = card.next;
   const st = card.latestStatement;
   // Las fechas que ya cubre el extracto salen en cero: no se muestran.
   const upcomingDues = card.dues.filter((d) => d.amount > 0);
-  const pay = () => openQuickAdd({ type: "TRANSFER", toAccountId: card.id, ...(card.payFrom && !card.payFrom.archived ? { accountId: card.payFrom.id } : {}) });
+  const payFromId = main.payFrom && !main.payFrom.archived ? main.payFrom.id : null;
+  const pay = () => (both ? setPayOpen(true) : openQuickAdd({ type: "TRANSFER", toAccountId: card.id, ...(payFromId ? { accountId: payFromId } : {}) }));
+  const chooseCurrency = (c: CardDetail) => setParam("moneda", c.id === main.id ? null : c.currency);
+  const seeMovements = () => {
+    setScope({ accountId: card.id });
+    navigate(`${BASE}/movements`);
+  };
 
   const removeStatement = (s: CardStatement) =>
     modal.confirm({
@@ -157,7 +183,7 @@ export function CardDetailPage() {
       },
     });
 
-  const util = card.utilization !== null ? Math.round(card.utilization * 100) : null;
+  const util = main.utilization !== null ? Math.round(main.utilization * 100) : null;
   const active = card.purchaseList.filter((p) => p.status === "ACTIVE");
   const closed = card.purchaseList.filter((p) => p.status !== "ACTIVE");
 
@@ -174,11 +200,11 @@ export function CardDetailPage() {
               <span className="ff-credit__icon" aria-hidden="true">
                 💳
               </span>
-              {card.name}
+              {main.name}
             </h1>
             <span className="ff-row__meta">
               <span className="ff-dot" style={{ background: card.color ?? undefined }} />
-              {[card.institution, card.profile?.franchise, card.last4 ? `termina en ${card.last4}` : null, card.currency !== "COP" ? card.currency : null]
+              {[main.institution, main.profile?.franchise, main.last4 ? `termina en ${main.last4}` : null, both ? balances.map((c) => currencyTitle(c.currency).toLowerCase()).join(" y ") : main.currency !== "COP" ? main.currency : null]
                 .filter(Boolean)
                 .join(" · ") || "Tarjeta de crédito"}
               {card.archived ? " (archivada)" : ""}
@@ -188,28 +214,33 @@ export function CardDetailPage() {
         </div>
 
         <div className="ff-kv">
-          <div>
-            <span>Debes</span>
-            <b className={card.debt > 0 ? "ff-amount--out" : undefined}>{fm(card.debt)}</b>
-            {card.debt > 0 && <InPesos amount={card.debt} currency={card.currency} className="ff-kv__sub" />}
-          </div>
-          {card.inFavor > 0 && (
-            <div>
-              <span>A tu favor</span>
-              <b className="ff-amount--in">{fm(card.inFavor)}</b>
+          {balances.map((c) => (
+            <div key={c.id}>
+              <span>
+                {c.inFavor > 0 ? "A tu favor" : "Debes"}
+                {both ? ` en ${currencyWord(c.currency)}` : ""}
+              </span>
+              <b className={c.debt > 0 ? "ff-amount--out" : c.inFavor > 0 ? "ff-amount--in" : undefined}>{formatMoneyIn(c.inFavor > 0 ? c.inFavor : c.debt, c.currency)}</b>
+              {c.debt > 0 && <InPesos amount={c.debt} currency={c.currency} className="ff-kv__sub" />}
             </div>
-          )}
+          ))}
           <div>
             <span className="ff-help-label">
-              Disponible <FfHelp term="cupo" />
+              Disponible{shared?.estimated ? " (estimado)" : ""} <FfHelp term="cupo" />
             </span>
-            <b>{card.availableEstimated !== null ? fm(card.availableEstimated) : "Sin cupo anotado"}</b>
+            <b>
+              {main.availableEstimated !== null
+                ? formatMoneyIn(main.availableEstimated, main.currency)
+                : main.limit !== null && shared?.missingRates.length
+                  ? `Falta la tasa de ${shared.missingRates.map(currencyWord).join(" y ")}`
+                  : "Sin cupo anotado"}
+            </b>
           </div>
           <div>
             <span className="ff-help-label">
               Próximo corte <FfHelp term="corte" />
             </span>
-            <b>{card.cycles ? fullDate(card.cycles.next.cutoff) : "Sin fechas"}</b>
+            <b>{main.cycles ? fullDate(main.cycles.next.cutoff) : "Sin fechas"}</b>
           </div>
         </div>
         {util !== null && (
@@ -218,29 +249,74 @@ export function CardDetailPage() {
               <i style={{ width: `${Math.min(100, util)}%` }} />
             </span>
             <p className="ff-hint">
-              Usas el {util} % del cupo de {fm(card.limit)}
+              Usas el {util} % del cupo de {formatMoneyIn(main.limit ?? 0, main.currency)}
+              {shared?.estimated ? ", con los dólares pasados a pesos" : ""}
               {util > 50 ? ": más de la mitad suele salir caro." : "."}
-              {card.availableReported !== null && card.availableReportedAt
-                ? ` El banco dijo ${fm(card.availableReported)} disponibles el ${fullDate(card.availableReportedAt)}.`
+              {main.availableReported !== null && main.availableReportedAt
+                ? ` El banco dijo ${formatMoneyIn(main.availableReported, main.currency)} disponibles el ${fullDate(main.availableReportedAt)}.`
                 : ""}
             </p>
           </>
         )}
 
-        {!card.profile && (
+        {both && balances.some((c) => c.next) && (
+          <ul className="ff-budget__lines" aria-label="Próximos pagos">
+            {balances.map((c) => {
+              const amount = c.next ? nextAmount(c.next) : null;
+              return c.next ? (
+                <li key={c.id}>
+                  <span>
+                    {c.next.overdue ? "Venció" : "Pagar"} en {currencyWord(c.currency)}, {c.next.overdue ? "el" : "hasta el"} {fullDate(c.next.date)}
+                    <span className={c.next.estimated ? "ff-chip ff-chip--gold" : "ff-chip"}>{SOURCE_TEXT[c.next.source]}</span>
+                  </span>
+                  <b className={c.next.overdue ? "ff-amount--out" : undefined}>{amount === null ? "Sin valor" : formatMoneyIn(amount, c.currency)}</b>
+                </li>
+              ) : null;
+            })}
+          </ul>
+        )}
+
+        {!main.profile && (
           <div className="ff-cta">
             <p>
               <strong>Completa los datos de la tarjeta:</strong> con el día de corte y el de pago, FerFinance te avisa cuándo pagar y la pone en el calendario.
             </p>
-            <Button type="primary" icon={<SettingOutlined />} onClick={() => setProfileOpen(true)}>
+            <Button
+              type="primary"
+              icon={<SettingOutlined />}
+              onClick={() => {
+                chooseCurrency(main);
+                setProfileOpen(true);
+              }}
+            >
               Completar datos
             </Button>
           </div>
         )}
 
-        <div className="ff-actions">
+        {both && (
+          <Segmented
+            block
+            aria-label="Moneda"
+            value={card.id}
+            onChange={(v) => chooseCurrency(balances.find((c) => c.id === v) ?? main)}
+            options={balances.map((c) => ({ value: c.id, label: `En ${currencyWord(c.currency)}` }))}
+          />
+        )}
+        <div className="ff-actions ff-cardactions">
           <Button type="primary" icon={<SwapOutlined />} onClick={pay} disabled={card.archived}>
             Pagar la tarjeta
+          </Button>
+          <Button icon={<PlusOutlined />} onClick={() => openQuickAdd({ type: "EXPENSE", accountId: card.id })} disabled={card.archived}>
+            Compra{both ? ` en ${currencyWord(card.currency)}` : ""}
+          </Button>
+          <Button
+            icon={<DollarOutlined />}
+            onClick={() => openQuickAdd({ type: "TRANSFER", accountId: card.id, ...(payFromId ? { toAccountId: payFromId } : {}) })}
+            disabled={card.archived}
+            title="Plata que sacas con la tarjeta y te entra a una cuenta"
+          >
+            Avance
           </Button>
           <Button icon={<PlusOutlined />} onClick={() => setPurchase({})} disabled={card.archived}>
             Compra a cuotas
@@ -251,8 +327,11 @@ export function CardDetailPage() {
           <Button icon={<CheckOutlined />} onClick={() => setReconcileOpen(true)} disabled={!account}>
             Cuadrar con el banco
           </Button>
+          <Button icon={<UnorderedListOutlined />} onClick={seeMovements} disabled={card.archived}>
+            Movimientos
+          </Button>
           <Button icon={<SettingOutlined />} onClick={() => setProfileOpen(true)}>
-            Datos de la tarjeta
+            {card.partOfId ? `Datos en ${currencyWord(card.currency)}` : "Datos de la tarjeta"}
           </Button>
         </div>
       </section>
@@ -283,7 +362,7 @@ export function CardDetailPage() {
             {!next ? (
               <p className="ff-hint">
                 {card.debt <= 0
-                  ? "No debes nada en esta tarjeta."
+                  ? `No debes nada en esta tarjeta${both ? `, en ${currencyWord(card.currency)}` : ""}.`
                   : card.profile?.statementDay
                     ? "Anota el extracto (o tus compras a cuotas) para saber cuánto pagar."
                     : "Completa el día de corte y el de pago, y anota el extracto, para saber cuánto y cuándo pagar."}
@@ -573,8 +652,9 @@ export function CardDetailPage() {
         </section>
       )}
 
-      {tab === "plan" && <PlanEditor cardAccountId={card.id} onChanged={() => void load()} />}
+      {tab === "plan" && <PlanEditor key={card.id} cardAccountId={card.id} onChanged={() => void load()} />}
 
+      {both && <CardPayModal card={main} currency={card.currency} open={payOpen} onClose={() => setPayOpen(false)} onDone={() => changed()} />}
       <CardProfileModal card={card} open={profileOpen} onClose={() => setProfileOpen(false)} onSaved={(c) => changed(c)} />
       <StatementModal card={card} statement={statement.item} open={statement.open} onClose={() => setStatement({ open: false, item: null })} onSaved={(c) => changed(c)} />
       <PurchaseModal card={card} intent={purchase} onClose={() => setPurchase(null)} onSaved={() => changed()} />

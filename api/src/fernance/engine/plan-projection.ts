@@ -109,6 +109,8 @@ export interface DebtSpec {
   defaultPayment?: DecLike | null;
   /** Una deuda de un solo pago (un préstamo de un amigo, una compra a una cuota): al terminarla no se libera nada al mes. */
   singlePayment?: boolean;
+  /** Una tarjeta: si se paga completa en el próximo pago, tampoco se libera nada al mes (era un solo pago). */
+  revolving?: boolean;
   /** La cuota de siempre del contrato (cuota fija): lo que se libera al terminar aunque la última cuota sea menor. */
   usualPayment?: DecLike | null;
   steps: PlanStepSpec[];
@@ -770,7 +772,10 @@ function projectOne(
   let freedKind: FreedKind = 'CONTRACT';
   let freedMonthly = tailMax;
   if (newInstallment) freedMonthly = newInstallment;
-  else if (d.singlePayment && !tail.some((r) => r.budget)) {
+  else if (
+    (d.singlePayment && !tail.some((r) => r.budget)) ||
+    (d.revolving && rows.length === 1 && !d.steps.length)
+  ) {
     freedKind = 'ONE_TIME';
     freedMonthly = ZERO;
   } else if (tail.length && tail[0].budget) freedKind = 'BUDGET';

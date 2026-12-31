@@ -134,6 +134,17 @@ describe('Estado de una tarjeta', () => {
     expect(planned.next?.source).toBe('PLANNED');
     expect(planned.next?.minimum).toBeNull();
     expect(planned.next?.planned).toBe(300_000);
+
+    // Si queda menos de lo que planeas pagar, se paga lo que queda.
+    const last = cardState({
+      balance: -120_000,
+      currency: 'COP',
+      profile: profile({ plannedPayment: 300_000 }),
+      statements: [],
+      purchases: [],
+      today: '2026-11-20',
+    });
+    expect(last.next?.planned).toBe(120_000);
   });
 
   it('una tarjeta detallada estima el extracto y lo marca como estimado', () => {

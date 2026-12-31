@@ -565,10 +565,13 @@ export class FernancePlanningService {
           statementDay: { not: null },
           dueDay: { not: null },
         },
-        include: { account: { select: { name: true, archivedAt: true } } },
+        include: {
+          account: { select: { name: true, archivedAt: true, partOfId: true } },
+        },
       });
       for (const c of cards) {
-        if (c.account.archivedAt) continue;
+        // El corte es uno solo para todas las monedas de la tarjeta.
+        if (c.account.archivedAt || c.account.partOfId) continue;
         for (const cy of runEngine(() =>
           cyclesFrom(start, c.statementDay as number, c.dueDay as number, 4),
         ))

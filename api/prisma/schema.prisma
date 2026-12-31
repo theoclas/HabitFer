@@ -1121,6 +1121,11 @@ model FinanceAccount {
   reconciledMoment    DateTime?
   /// La cuenta con que abre FerFinance (una sola por persona; null = no es ella). Sin ninguna, abre con todas.
   defaultSince        DateTime?
+  /// Una tarjeta en pesos y en dólares es una sola: aquí va la parte en la otra moneda, que apunta a su tarjeta. Cada parte
+  /// lleva su saldo en su moneda; el cupo, el corte y la fecha de pago son los de la tarjeta. null = cuenta normal.
+  partOfId            String?
+  partOf              FinanceAccount?       @relation("CardParts", fields: [partOfId], references: [id], onDelete: SetNull)
+  parts               FinanceAccount[]      @relation("CardParts")
   incomes             Income[]
   credits             Credit[]
   /// Cuotas que se pagaron desde esta cuenta (cuando no fue la del crédito).
@@ -1148,6 +1153,7 @@ model FinanceAccount {
   archivedAt          DateTime?
 
   @@index([userId])
+  @@index([partOfId])
 }
 
 /// Cada cambio del saldo inicial de una cuenta: cómo estaba, cómo quedó y qué le hizo al saldo de ese día. Solo se

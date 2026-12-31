@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { todayKey } from "../../../../utils/dates";
 import { apiErrorMessage } from "../../../habitfer/format";
 import { saveCardProfile } from "../../api";
+import { currencyWord } from "../../card-currencies";
 import { useFinanceContext } from "../../context/FinanceContext";
 import { currencyHasCents } from "../../money";
 import type { CardDetail, CardDetailMode, CardProfilePayload, CardRateSource, RateKind, RateTiming } from "../../types";
@@ -65,6 +66,8 @@ export function CardProfileModal({ card, open, onClose, onSaved }: { card: CardD
   const [error, setError] = useState<string | null>(null);
   const cents = currencyHasCents(card.currency);
   const prefix = cents ? card.currency : "$";
+  // El saldo en otra moneda: el cupo, los días y la cuenta de pago son los de la tarjeta.
+  const isPart = Boolean(card.partOfId);
 
   useEffect(() => {
     if (open) {
@@ -90,11 +93,18 @@ export function CardProfileModal({ card, open, onClose, onSaved }: { card: CardD
     setError(null);
     const payload: CardProfilePayload = {
       detailMode: d.detailMode,
-      statementDay: d.statementDay,
-      dueDay: d.dueDay,
-      creditLimit: d.creditLimit,
-      availableReported: d.availableReported,
-      availableReportedAt: d.availableReported !== null ? (d.availableReportedAt ?? todayKey()) : null,
+      ...(isPart
+        ? {}
+        : {
+            statementDay: d.statementDay,
+            dueDay: d.dueDay,
+            creditLimit: d.creditLimit,
+            availableReported: d.availableReported,
+            availableReportedAt: d.availableReported !== null ? (d.availableReportedAt ?? todayKey()) : null,
+            handlingFee: d.handlingFee,
+            payFromAccountId: d.payFromAccountId,
+            franchise: d.franchise,
+          }),
       rate:
         d.ratePercent && d.ratePercent > 0
           ? {
@@ -104,11 +114,8 @@ export function CardProfileModal({ card, open, onClose, onSaved }: { card: CardD
             }
           : null,
       rateSource: d.rateSource,
-      handlingFee: d.handlingFee,
       plannedPayment: d.plannedPayment,
       defaultInstallments: d.defaultInstallments,
-      payFromAccountId: d.payFromAccountId,
-      franchise: d.franchise,
     };
     try {
       const c = await saveCardProfile(card.id, payload);
@@ -155,36 +162,44 @@ export function CardProfileModal({ card, open, onClose, onSaved }: { card: CardD
           </p>
         </div>
 
-        <div className="ff-grid2">
-          <Field id="ff-card-cut" label="Día de corte" help="corte">
-            <InputNumber id="ff-card-cut" min={1} max={31} precision={0} value={d.statementDay ?? undefined} onChange={(v) => set({ statementDay: num(v) })} style={{ width: "100%" }} placeholder="Ej.: 15" />
-          </Field>
-          <Field id="ff-card-due" label="Día límite de pago" help="fechaLimite">
-            <InputNumber id="ff-card-due" min={1} max={31} precision={0} value={d.dueDay ?? undefined} onChange={(v) => set({ dueDay: num(v) })} style={{ width: "100%" }} placeholder="Ej.: 3" />
-          </Field>
-        </div>
-        {daysProblem && <p className="ff-field__error">{daysProblem}</p>}
+        {isPart ? (
+          <p className="ff-note ff-note--info">
+            El cupo, los días de corte y de pago, y la cuenta de donde la pagas son los mismos de la tarjeta. Aquí va solo lo de los {currencyWord(card.currency)}.
+          </p>
+        ) : (
+          <>
+          <div className="ff-grid2">
+            <Field id="ff-card-cut" label="Día de corte" help="corte">
+              <InputNumber id="ff-card-cut" min={1} max={31} precision={0} value={d.statementDay ?? undefined} onChange={(v) => set({ statementDay: num(v) })} style={{ width: "100%" }} placeholder="Ej.: 15" />
+            </Field>
+            <Field id="ff-card-due" label="Día límite de pago" help="fechaLimite">
+              <InputNumber id="ff-card-due" min={1} max={31} precision={0} value={d.dueDay ?? undefined} onChange={(v) => set({ dueDay: num(v) })} style={{ width: "100%" }} placeholder="Ej.: 3" />
+            </Field>
+          </div>
+          {daysProblem && <p className="ff-field__error">{daysProblem}</p>}
 
-        <div className="ff-grid2">
-          <Field id="ff-card-limit" label="Cupo" help="cupo">
-            <MoneyInput id="ff-card-limit" cents={cents} prefix={prefix} value={d.creditLimit ?? undefined} onChange={(v) => set({ creditLimit: num(v) })} />
-          </Field>
-          <Field id="ff-card-avail" label="Disponible que dice el banco (opcional)">
-            <MoneyInput id="ff-card-avail" cents={cents} prefix={prefix} allowZero value={d.availableReported ?? undefined} onChange={(v) => set({ availableReported: num(v) })} />
-          </Field>
-        </div>
-        {d.availableReported !== null && (
-          <Field id="ff-card-avail-date" label="De qué día es ese disponible">
-            <DatePicker
-              id="ff-card-avail-date"
-              value={dayjs(d.availableReportedAt ?? todayKey())}
-              onChange={(x) => x && set({ availableReportedAt: x.format("YYYY-MM-DD") })}
-              format="D MMM YYYY"
-              allowClear={false}
-              disabledDate={(x) => x.isAfter(dayjs(), "day")}
-              style={{ width: "100%" }}
-            />
-          </Field>
+          <div className="ff-grid2">
+            <Field id="ff-card-limit" label="Cupo" help="cupo">
+              <MoneyInput id="ff-card-limit" cents={cents} prefix={prefix} value={d.creditLimit ?? undefined} onChange={(v) => set({ creditLimit: num(v) })} />
+            </Field>
+            <Field id="ff-card-avail" label="Disponible que dice el banco (opcional)">
+              <MoneyInput id="ff-card-avail" cents={cents} prefix={prefix} allowZero value={d.availableReported ?? undefined} onChange={(v) => set({ availableReported: num(v) })} />
+            </Field>
+          </div>
+          {d.availableReported !== null && (
+            <Field id="ff-card-avail-date" label="De qué día es ese disponible">
+              <DatePicker
+                id="ff-card-avail-date"
+                value={dayjs(d.availableReportedAt ?? todayKey())}
+                onChange={(x) => x && set({ availableReportedAt: x.format("YYYY-MM-DD") })}
+                format="D MMM YYYY"
+                allowClear={false}
+                disabledDate={(x) => x.isAfter(dayjs(), "day")}
+                style={{ width: "100%" }}
+              />
+            </Field>
+          )}
+          </>
         )}
 
         <Field id="ff-card-rate" label="Tasa de interés de las compras (opcional)" extra="Sale en el extracto. Si no la sabes, déjala vacía: FerFinance no inventa tasas.">
@@ -218,40 +233,46 @@ export function CardProfileModal({ card, open, onClose, onSaved }: { card: CardD
         ) : null}
 
         <div className="ff-grid2">
-          <Field id="ff-card-fee" label="Cuota de manejo al mes (opcional)">
-            <MoneyInput id="ff-card-fee" cents={cents} prefix={prefix} allowZero value={d.handlingFee ?? undefined} onChange={(v) => set({ handlingFee: num(v) })} />
-          </Field>
-          <Field id="ff-card-planned" label="Lo que piensas pagar al mes (opcional)" extra="Para proyectar cuándo terminas si no anotas extractos.">
+          {!isPart && (
+            <Field id="ff-card-fee" label="Cuota de manejo al mes (opcional)">
+              <MoneyInput id="ff-card-fee" cents={cents} prefix={prefix} allowZero value={d.handlingFee ?? undefined} onChange={(v) => set({ handlingFee: num(v) })} />
+            </Field>
+          )}
+          <Field id="ff-card-planned" label={`Lo que piensas pagar al mes${isPart || card.parts?.length ? `, en ${currencyWord(card.currency)}` : ""} (opcional)`} extra="Para proyectar cuándo terminas si no anotas extractos.">
             <MoneyInput id="ff-card-planned" cents={cents} prefix={prefix} value={d.plannedPayment ?? undefined} onChange={(v) => set({ plannedPayment: num(v) })} />
           </Field>
         </div>
 
         <div className="ff-grid2">
-          <Field id="ff-card-from" label="La pagas desde">
-            <Select
-              id="ff-card-from"
-              allowClear
-              value={d.payFromAccountId ?? undefined}
-              onChange={(v: string | undefined) => set({ payFromAccountId: v ?? null })}
-              options={payAccounts.map((a) => ({ value: a.id, label: a.name }))}
-              placeholder="Tu cuenta de nómina, por ejemplo"
-              style={{ width: "100%" }}
-            />
-          </Field>
+          {!isPart && (
+            <Field id="ff-card-from" label="La pagas desde">
+              <Select
+                id="ff-card-from"
+                allowClear
+                value={d.payFromAccountId ?? undefined}
+                onChange={(v: string | undefined) => set({ payFromAccountId: v ?? null })}
+                options={payAccounts.map((a) => ({ value: a.id, label: a.name }))}
+                placeholder="Tu cuenta de nómina, por ejemplo"
+                style={{ width: "100%" }}
+              />
+            </Field>
+          )}
           <Field id="ff-card-inst" label="Cuotas que sueles diferir (opcional)">
             <InputNumber id="ff-card-inst" min={1} max={120} precision={0} value={d.defaultInstallments ?? undefined} onChange={(v) => set({ defaultInstallments: num(v) })} style={{ width: "100%" }} placeholder="Ej.: 1" />
           </Field>
         </div>
-        <Field id="ff-card-fr" label="Franquicia (opcional)" extra="Nunca escribas el número de la tarjeta ni el código de seguridad: FerFinance no los necesita.">
-          <Select
-            id="ff-card-fr"
-            allowClear
-            value={d.franchise ?? undefined}
-            onChange={(v: string | undefined) => set({ franchise: v ?? null })}
-            options={FRANCHISES.map((f) => ({ value: f, label: f }))}
-            style={{ width: "100%" }}
-          />
-        </Field>
+        {!isPart && (
+          <Field id="ff-card-fr" label="Franquicia (opcional)" extra="Nunca escribas el número de la tarjeta ni el código de seguridad: FerFinance no los necesita.">
+            <Select
+              id="ff-card-fr"
+              allowClear
+              value={d.franchise ?? undefined}
+              onChange={(v: string | undefined) => set({ franchise: v ?? null })}
+              options={FRANCHISES.map((f) => ({ value: f, label: f }))}
+              style={{ width: "100%" }}
+            />
+          </Field>
+        )}
         {error && (
           <p className="ff-note ff-note--error" role="alert">
             {error}

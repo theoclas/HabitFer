@@ -32,6 +32,8 @@ export type FinanceAccount = {
   reconcileStale: boolean;
   /** Es la cuenta con que abre FerFinance (una sola). */
   isDefault?: boolean;
+  /** Es el saldo en otra moneda de esta tarjeta (null = es una cuenta por sí sola). */
+  partOfId?: string | null;
   /** Saldo de hoy (en una tarjeta, negativo = lo que debes). */
   balance: number | null;
   createdAt: string;
@@ -1036,6 +1038,8 @@ export type AccountBalance = {
   color: string | null;
   institution: string | null;
   currency?: string;
+  /** El saldo en otra moneda de esta tarjeta. */
+  partOfId?: string | null;
   balance: number;
   /** El saldo en la moneda del total (en pesos si se mezclan monedas; null = sin tasa). */
   baseBalance?: number | null;
@@ -1136,7 +1140,10 @@ export type AccountPayload = {
   confirmOpening?: boolean;
   /** COP, USD o EUR. Solo se cambia si la cuenta no tiene movimientos. */
   currency?: string;
+  /** Al crear una tarjeta: lo que también debes en otra moneda (negativo), con el mismo cupo. */
+  foreign?: CardCurrencyPayload;
 };
+export type CardCurrencyPayload = { currency: string; openingBalance?: number; openingDate?: string | null };
 export type TransactionPayload = {
   type: EntryType;
   accountId: string;
@@ -1667,9 +1674,22 @@ export type CardSummary = {
   plan: { id: string; steps: number } | null;
   today: string;
   purchaseCount?: number;
+  /** Es el saldo en otra moneda de esta tarjeta. */
+  partOfId?: string | null;
+  /** Sus saldos en otras monedas: comparten el cupo, el corte y la fecha de pago. */
+  parts?: CardSummary[];
+  /** El cupo con todas las monedas juntas, en la de la tarjeta (null = una sola moneda). */
+  shared?: {
+    /** Lo usado del cupo (null = falta una tasa). */
+    used: number | null;
+    estimated: boolean;
+    rates: { currency: string; rate: string; date: string }[];
+    missingRates: string[];
+  } | null;
 };
 
-export type CardDetail = CardSummary & {
+export type CardDetail = Omit<CardSummary, "parts"> & {
+  parts?: CardDetail[];
   purchaseList: CardPurchase[];
   payFrom: { id: string; name: string; currency: string; archived: boolean } | null;
   unlinkedExpenses: { id: string; date: string; amount: number; merchant: string | null; note: string | null; categoryName: string | null; categoryIcon: string | null }[];

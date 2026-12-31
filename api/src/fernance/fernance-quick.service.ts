@@ -15,13 +15,14 @@ import {
   CreateShortcutDto,
   UpdateShortcutDto,
 } from './dto/quick.dto';
-import { decimalToNumber, roundPesos } from './fernance.utils';
+import { decimalToNumber, roundMoney, roundPesos } from './fernance.utils';
 import { FernanceAccountsService } from './fernance-accounts.service';
 import { FernanceCategoriesService } from './fernance-categories.service';
 import { suggestShortcuts } from './fernance-quick.utils';
 import {
   normalizeKeyword,
   parseMoneyText,
+  THOUSANDS_HINT,
   type ParseContext,
 } from './text/money-text.parse';
 
@@ -47,6 +48,50 @@ function serializeShortcut(s: FinanceShortcut) {
  * Lo que hace rápido anotar: entender lo que se escribe («almuerzo 18 lucas nequi»), las palabras que le enseñaste
  * y «lo de siempre» (guardado por ti o sugerido porque se repite).
  */
+const CURRENCY_IN_TEXT = [
+  { code: 'USD', words: /(^|[^\p{L}])(d[oó]lar(es)?|usd|us\$)(?![\p{L}])/iu },
+  { code: 'EUR', words: /(^|[^\p{L}])(euros?|eur)(?![\p{L}])/iu },
+];
+
+/** La moneda que dice el texto («20 dólares con la tarjeta»), o null si no dice ninguna. */
+export function currencyInText(text: string): string | null {
+  return CURRENCY_IN_TEXT.find((c) => c.words.test(text))?.code ?? null;
+}
+
+/**
+ * Si el texto dice «dólares» y la tarjeta también lleva dólares, el movimiento va en ese saldo. Ahí «20» son veinte
+ * dólares, no veinte mil. Al pagarla, el valor es lo que sale de tu cuenta: ese se escribe a mano.
+ */
+export function inCardCurrency(
+  r: ReturnType<typeof parseMoneyText>,
+  currency: string,
+  parts: { id: string; partOfId: string | null }[],
+) {
+  const partOf = (id: string | null) =>
+    parts.find((p) => p.partOfId === id && id)?.id ?? null;
+  const from = partOf(r.accountId);
+  const to = partOf(r.toAccountId);
+  if (!from && !to) return r;
+  const units =
+    r.assumedThousands && r.amount !== null
+      ? roundMoney(r.amount / 1000)
+      : r.amount;
+  const word = currency === 'EUR' ? 'euros' : 'dólares';
+  return {
+    ...r,
+    accountId: from ?? r.accountId,
+    toAccountId: to ?? r.toAccountId,
+    amount: from ? units : null,
+    assumedThousands: false,
+    hints: [
+      ...r.hints.filter((h) => h !== THOUSANDS_HINT),
+      from
+        ? `Va en el saldo en ${word} de la tarjeta.`
+        : `Va al saldo en ${word} de la tarjeta: escribe cuánto salió de tu cuenta y cuántos ${word} pagaste.`,
+    ],
+  };
+}
+
 @Injectable()
 export class FernanceQuickService {
   constructor(
@@ -59,7 +104,8 @@ export class FernanceQuickService {
     await this.categories.ensureSeeded(userId);
     const [accounts, categories, keywords] = await Promise.all([
       this.prisma.financeAccount.findMany({
-        where: { userId, archivedAt: null },
+        // El saldo de una tarjeta en otra moneda se escoge aparte (si el texto dice «dólares»).
+        where: { userId, archivedAt: null, partOfId: null },
         orderBy: { createdAt: 'asc' },
         select: { id: true, name: true, institution: true, kind: true },
       }),
@@ -82,7 +128,14 @@ export class FernanceQuickService {
   }
 
   async parse(userId: string, text: string) {
-    return parseMoneyText(text, await this.parseContext(userId));
+    const r = parseMoneyText(text, await this.parseContext(userId));
+    const currency = currencyInText(text);
+    if (!currency || !(r.accountId || r.toAccountId)) return r;
+    const parts = await this.prisma.financeAccount.findMany({
+      where: { userId, archivedAt: null, currency, partOfId: { not: null } },
+      select: { id: true, partOfId: true },
+    });
+    return inCardCurrency(r, currency, parts);
   }
 
   // ---------- Palabras que le enseñaste ----------

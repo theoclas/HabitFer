@@ -184,6 +184,7 @@ function QuickAddBody({ request }: { request: QuickAddRequest }) {
   const fromCur = currencyOf(draft.accountId);
   const toCur = transfer && draft.toAccountId ? currencyOf(draft.toAccountId) : null;
   const crossCurrency = Boolean(transfer && toCur && toCur !== fromCur);
+  const toCard = accounts.find((a) => a.id === draft.toAccountId)?.kind === "CREDIT_CARD";
   const cents = currencyHasCents(fromCur);
   const toAmount = crossCurrency ? keypadAmount(draft.toDigits) : 0;
   const kind = draft.type === "INCOME" ? "INCOME" : "EXPENSE";
@@ -679,7 +680,7 @@ function QuickAddBody({ request }: { request: QuickAddRequest }) {
                 <AccountChips label="Cuenta de llegada" value={draft.toAccountId} exclude={draft.accountId} onChange={(id) => set({ toAccountId: id })} />
                 {crossCurrency && toCur && (
                   <div className="ff-qa__fx">
-                    <span className="ff-qa__label">Llegaron ({toCur})</span>
+                    <span className="ff-qa__label">{toCard ? `Bajó la deuda en (${toCur})` : `Llegaron (${toCur})`}</span>
                     <MoneyInput
                       key={toCur}
                       aria-label={`Lo que llegó en ${toCur}`}

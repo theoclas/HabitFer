@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import type { RateDto } from './dto/credit-finance.dto';
 import {
   currentCycles,
+  dec,
   EngineError,
   fmtMoney,
   info,
@@ -488,7 +489,10 @@ export function cardState(input: {
       source: detailed ? 'ESTIMATE' : 'PLANNED',
       total: estimate ? estimate.total : null,
       minimum: estimate ? estimate.total : null,
-      planned: profile?.plannedPayment ?? null,
+      // Nadie paga más de lo que debe: si queda menos que lo planeado, se paga lo que queda.
+      planned: profile?.plannedPayment
+        ? Math.min(profile.plannedPayment, debt)
+        : (profile?.plannedPayment ?? null),
       estimated: detailed,
       cutoff: cycle.cutoff,
       statementId: null,
@@ -522,6 +526,60 @@ export function cardState(input: {
     estimate,
     messages,
     assumptions,
+  };
+}
+
+/**
+ * El cupo de una tarjeta que se usa en varias monedas: uno solo, en la moneda de la tarjeta. Lo que se debe en las otras
+ * se pasa con la tasa de referencia más reciente, así que es un estimado. Si falta una tasa, no se dice cuánto queda.
+ */
+export function sharedLimit(
+  card: { currency: string; debt: number; limit: number | null },
+  parts: { currency: string; debt: number }[],
+  rateOf: (currency: string) => { rate: string; date: DateKey } | null,
+) {
+  const perUnit = (currency: string) =>
+    currency === 'COP' ? { rate: '1', date: null } : rateOf(currency);
+  const own = perUnit(card.currency);
+  const missingRates: string[] = [];
+  const rates: { currency: string; rate: string; date: DateKey }[] = [];
+  let used = dec(card.debt);
+  for (const p of parts) {
+    const other = perUnit(p.currency);
+    if (!own || !other) {
+      const missing = own ? p.currency : card.currency;
+      if (p.debt > 0 && !missingRates.includes(missing))
+        missingRates.push(missing);
+      continue;
+    }
+    if (other.date)
+      rates.push({
+        currency: p.currency,
+        rate: other.rate,
+        date: other.date,
+      });
+    used = used.plus(dec(p.debt).times(other.rate).div(own.rate));
+  }
+  const total = missingRates.length ? null : roundMoney(used.toNumber());
+  const known = card.limit !== null && total !== null;
+  return {
+    /** Lo que se debe en todas las monedas, en la de la tarjeta (null = falta una tasa). */
+    used: total,
+    available: known
+      ? roundMoney(
+          dec(card.limit as number)
+            .minus(total as number)
+            .toNumber(),
+        )
+      : null,
+    utilization:
+      known && card.limit
+        ? Math.round(((total as number) / card.limit) * 10000) / 10000
+        : null,
+    /** Con deuda en otra moneda, el valor en pesos depende de la tasa del día. */
+    estimated: parts.some((p) => p.debt > 0),
+    rates,
+    missingRates,
   };
 }
 

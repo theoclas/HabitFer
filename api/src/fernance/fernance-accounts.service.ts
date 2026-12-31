@@ -16,6 +16,7 @@ import {
 import { localTodayKey, parseDateKey, toDateKey } from '../common/date.utils';
 import { PrismaService } from '../prisma/prisma.service';
 import {
+  AddCardCurrencyDto,
   CreateFinanceAccountDto,
   ReconcileAccountDto,
   UpdateFinanceAccountDto,
@@ -57,6 +58,8 @@ export function serializeAccount(
     reconcileStale: extra.reconcileStale ?? false,
     /** Es la cuenta con que abre FerFinance. */
     isDefault: Boolean(a.defaultSince) && !a.archivedAt,
+    /** Es el saldo en otra moneda de esta tarjeta (null = es una cuenta por sí sola). */
+    partOfId: a.partOfId ?? null,
     /** Saldo de hoy. */
     balance: extra.balance ?? null,
     createdAt: a.createdAt.toISOString(),
@@ -69,6 +72,20 @@ const cleanInstitution = (v: string | undefined) =>
   v === undefined ? undefined : v.trim() || null;
 const cleanLast4 = (v: string | undefined) =>
   v === undefined ? undefined : v.trim() || null;
+
+const NAME_MAX = 120;
+const CURRENCY_WORDS: Record<string, string> = {
+  COP: 'pesos',
+  USD: 'dólares',
+  EUR: 'euros',
+};
+const currencyWord = (c: string) => CURRENCY_WORDS[c] ?? c;
+
+/** El saldo en otra moneda se llama como su tarjeta, con la moneda: «Mi tarjeta (dólares)». */
+export function cardPartName(cardName: string, currency: string) {
+  const end = ` (${currencyWord(currency)})`;
+  return `${cardName.slice(0, NAME_MAX - end.length).trimEnd()}${end}`;
+}
 
 /**
  * Cuentas de FerFinance: las de verdad (ahorros, efectivo, Nequi, tarjetas…) dentro de dos libros separados
@@ -160,24 +177,134 @@ export class FernanceAccountsService {
 
   async create(userId: string, dto: CreateFinanceAccountDto) {
     this.assertOpeningDate(dto.openingDate);
-    const row = await this.prisma.financeAccount.create({
+    const kind = dto.kind ?? FinanceAccountKind.OTHER;
+    if (dto.foreign && kind !== FinanceAccountKind.CREDIT_CARD)
+      throw new BadRequestException(
+        'Solo una tarjeta de crédito lleva dos monedas. Para plata en otra moneda, crea otra cuenta.',
+      );
+    // La tarjeta y su saldo en la otra moneda se crean juntos, o no se crea ninguno.
+    const id = await this.prisma.$transaction(async (tx) => {
+      const row = await tx.financeAccount.create({
+        data: {
+          userId,
+          name: dto.name.trim(),
+          type: dto.type,
+          kind,
+          color: dto.color ?? '#D4AF37',
+          institution: cleanInstitution(dto.institution) ?? null,
+          last4: cleanLast4(dto.last4) ?? null,
+          currency: dto.currency ?? 'COP',
+          openingBalance:
+            dto.openingBalance !== undefined
+              ? roundIn(dto.currency, dto.openingBalance)
+              : 0,
+          openingDate: dto.openingDate ? parseDateKey(dto.openingDate) : null,
+        },
+      });
+      if (dto.foreign)
+        await this.createPart(tx, row, {
+          ...dto.foreign,
+          openingDate: dto.foreign.openingDate ?? dto.openingDate ?? null,
+        });
+      return row.id;
+    });
+    return this.getOne(userId, id);
+  }
+
+  /** El saldo de una tarjeta en otra moneda. Los días, la franquicia y la cuenta de pago son los de la tarjeta. */
+  private async createPart(
+    tx: Prisma.TransactionClient,
+    card: FinanceAccount,
+    dto: AddCardCurrencyDto,
+  ) {
+    this.assertOpeningDate(dto.openingDate);
+    const taken = await tx.financeAccount.findMany({
+      where: { partOfId: card.id, userId: card.userId, archivedAt: null },
+    });
+    if ([card, ...taken].some((a) => a.currency === dto.currency))
+      throw new BadRequestException(
+        `«${card.name}» ya lleva su saldo en ${currencyWord(dto.currency)}.`,
+      );
+    const profile = await tx.creditCardProfile.findUnique({
+      where: { accountId: card.id },
+    });
+    const part = await tx.financeAccount.create({
       data: {
-        userId,
-        name: dto.name.trim(),
-        type: dto.type,
-        kind: dto.kind ?? FinanceAccountKind.OTHER,
-        color: dto.color ?? '#D4AF37',
-        institution: cleanInstitution(dto.institution) ?? null,
-        last4: cleanLast4(dto.last4) ?? null,
-        currency: dto.currency ?? 'COP',
-        openingBalance:
-          dto.openingBalance !== undefined
-            ? roundIn(dto.currency, dto.openingBalance)
-            : 0,
+        userId: card.userId,
+        partOfId: card.id,
+        name: cardPartName(card.name, dto.currency),
+        type: card.type,
+        kind: card.kind,
+        color: card.color,
+        institution: card.institution,
+        last4: card.last4,
+        currency: dto.currency,
+        openingBalance: roundIn(dto.currency, dto.openingBalance ?? 0),
         openingDate: dto.openingDate ? parseDateKey(dto.openingDate) : null,
+        // Siempre después de su tarjeta en las listas.
+        createdAt: new Date(
+          Math.max(Date.now(), card.createdAt.getTime() + 1000),
+        ),
       },
     });
-    return this.getOne(userId, row.id);
+    if (profile)
+      await tx.creditCardProfile.create({
+        data: {
+          userId: card.userId,
+          accountId: part.id,
+          statementDay: profile.statementDay,
+          dueDay: profile.dueDay,
+          franchise: profile.franchise,
+          payFromAccountId: profile.payFromAccountId,
+        },
+      });
+  }
+
+  /** Una tarjeta que ya existe empieza a llevar también otra moneda. */
+  async addCurrency(userId: string, id: string, dto: AddCardCurrencyDto) {
+    const account = await this.assertActiveAccount(userId, id);
+    if (account.kind !== FinanceAccountKind.CREDIT_CARD || account.partOfId)
+      throw new BadRequestException(
+        'Solo a una tarjeta de crédito se le agrega otra moneda.',
+      );
+    await this.prisma.$transaction(async (tx) => {
+      await this.lock(tx, userId, id);
+      await this.createPart(tx, account, dto);
+    });
+    return this.getOne(userId, id);
+  }
+
+  /** Lo que es de toda la tarjeta (nombre, libro, color, banco y dígitos) pasa a sus saldos en otras monedas. */
+  private async syncParts(
+    tx: Prisma.TransactionClient,
+    card: FinanceAccount,
+    dto: UpdateFinanceAccountDto,
+  ) {
+    const parts = await tx.financeAccount.findMany({
+      where: { userId: card.userId, partOfId: card.id },
+    });
+    if (!parts.length) return;
+    if (dto.kind && dto.kind !== FinanceAccountKind.CREDIT_CARD)
+      throw new BadRequestException(
+        `«${card.name}» también lleva saldo en ${currencyWord(parts[0].currency)}: tiene que seguir como tarjeta de crédito.`,
+      );
+    if (dto.currency && parts.some((p) => p.currency === dto.currency))
+      throw new BadRequestException(
+        `«${card.name}» ya lleva su saldo en ${currencyWord(dto.currency)}.`,
+      );
+    for (const p of parts)
+      await tx.financeAccount.update({
+        where: { id: p.id },
+        data: {
+          name: dto.name
+            ? cardPartName(dto.name.trim(), p.currency)
+            : undefined,
+          type: dto.type,
+          color: dto.color,
+          institution: cleanInstitution(dto.institution),
+          last4: cleanLast4(dto.last4),
+        },
+      });
   }
 
   /**
@@ -211,6 +338,22 @@ export class FernanceAccountsService {
   async update(userId: string, id: string, dto: UpdateFinanceAccountDto) {
     const account = await this.assertAccount(userId, id);
     const currency = dto.currency ?? account.currency;
+    // Del saldo en otra moneda solo se cambia ese saldo: lo demás es de toda la tarjeta.
+    if (
+      account.partOfId &&
+      [
+        dto.name,
+        dto.type,
+        dto.kind,
+        dto.color,
+        dto.institution,
+        dto.last4,
+        dto.currency,
+      ].some((v) => v !== undefined)
+    )
+      throw new BadRequestException(
+        `«${account.name}» es parte de una tarjeta: el nombre y los demás datos se cambian en la tarjeta.`,
+      );
     if (dto.currency && dto.currency !== account.currency)
       await this.assertCurrencyChangeable(userId, id);
     this.assertOpeningDate(dto.openingDate);
@@ -228,6 +371,7 @@ export class FernanceAccountsService {
       const now = await tx.financeAccount.findFirstOrThrow({
         where: { id, userId },
       });
+      await this.syncParts(tx, now, dto);
       const previous = {
         balance: decimalToNumber(now.openingBalance),
         date: now.openingDate ? toDateKey(now.openingDate) : null,
@@ -427,16 +571,21 @@ export class FernanceAccountsService {
   async archive(userId: string, id: string) {
     const account = await this.assertAccount(userId, id);
     if (account.archivedAt) return serializeAccount(account);
-    const row = await this.prisma.financeAccount.update({
-      where: { id },
-      data: { archivedAt: new Date(), defaultSince: null },
+    const archivedAt = new Date();
+    // Una tarjeta se va a la papelera con todos sus saldos (con la misma hora, para volver juntos).
+    await this.prisma.financeAccount.updateMany({
+      where: { userId, archivedAt: null, OR: [{ id }, { partOfId: id }] },
+      data: { archivedAt, defaultSince: null },
     });
-    return serializeAccount(row);
+    return serializeAccount(await this.assertAccount(userId, id));
   }
 
   /** Con qué cuenta abre FerFinance: una sola, o ninguna (abre con todas). No toca saldos ni movimientos. */
   async setDefault(userId: string, accountId: string | null) {
-    if (accountId) await this.assertActiveAccount(userId, accountId);
+    if (accountId) {
+      const account = await this.assertActiveAccount(userId, accountId);
+      accountId = account.partOfId ?? account.id;
+    }
     await this.prisma.$transaction(async (tx) => {
       await tx.financeAccount.updateMany({
         where: { userId, defaultSince: { not: null } },
@@ -452,9 +601,33 @@ export class FernanceAccountsService {
   }
 
   async restore(userId: string, id: string) {
-    await this.assertAccount(userId, id);
-    await this.prisma.financeAccount.update({
-      where: { id },
+    const account = await this.assertAccount(userId, id);
+    if (!account.archivedAt) return this.getOne(userId, id);
+    if (account.partOfId) {
+      const card = await this.assertAccount(userId, account.partOfId);
+      if (card.archivedAt)
+        throw new BadRequestException(
+          `Restaura la tarjeta «${card.name}»: este saldo vuelve con ella.`,
+        );
+      const same = await this.prisma.financeAccount.count({
+        where: {
+          userId,
+          partOfId: card.id,
+          currency: account.currency,
+          archivedAt: null,
+        },
+      });
+      if (same || card.currency === account.currency)
+        throw new BadRequestException(
+          `«${card.name}» ya lleva su saldo en ${currencyWord(account.currency)}.`,
+        );
+    }
+    // Con la tarjeta vuelven los saldos que se fueron con ella (no uno que se había quitado antes).
+    await this.prisma.financeAccount.updateMany({
+      where: {
+        userId,
+        OR: [{ id }, { partOfId: id, archivedAt: account.archivedAt }],
+      },
       data: { archivedAt: null },
     });
     return this.getOne(userId, id);
@@ -472,89 +645,102 @@ export class FernanceAccountsService {
         'Primero archiva la cuenta; desde la papelera se borra para siempre.',
       );
     await this.prisma.$transaction(async (tx) => {
-      // Lo de los créditos no se borra con la cuenta: se perdería su historia o cambiarían los saldos de otras cuentas.
-      const [credits, payments, paidFrom] = await Promise.all([
-        tx.credit.count({ where: { userId, accountId: id } }),
-        tx.creditPayment.count({
-          where: { userId, accountId: id, status: CreditPaymentStatus.ACTIVE },
-        }),
-        tx.creditInstallment.count({
-          where: {
-            paidAccountId: id,
-            status: InstallmentStatus.PAID,
-            credit: { userId },
-          },
-        }),
-      ]);
-      if (credits || payments || paidFrom) {
-        const parts = [
-          credits ? `${credits} ${credits === 1 ? 'crédito' : 'créditos'}` : '',
-          payments
-            ? `${payments} ${payments === 1 ? 'pago' : 'pagos'} de créditos`
-            : '',
-          paidFrom
-            ? `${paidFrom} ${paidFrom === 1 ? 'cuota pagada' : 'cuotas pagadas'} desde ella`
-            : '',
-        ].filter(Boolean);
-        const list =
-          parts.length > 1
-            ? `${parts.slice(0, -1).join(', ')} y ${parts[parts.length - 1]}`
-            : parts[0];
-        throw new BadRequestException(
-          `No la borro para siempre: tiene ${list}. Pásalos a otra cuenta primero (cambia la cuenta en el crédito, en el pago o en la cuota), así no se pierde su historia ni cambian los saldos de las otras cuentas.`,
-        );
-      }
-      // Los pagos reversados no movieron plata: quedan en la cuenta de su crédito.
-      const reversed = await tx.creditPayment.findMany({
-        where: { userId, accountId: id },
-        select: { id: true, credit: { select: { accountId: true } } },
+      // Una tarjeta se borra con sus saldos en otras monedas.
+      const parts = await tx.financeAccount.findMany({
+        where: { userId, partOfId: id },
       });
-      for (const p of reversed)
-        await tx.creditPayment.update({
-          where: { id: p.id },
-          data: { accountId: p.credit.accountId },
-        });
-      const transfers = await tx.financeTransaction.findMany({
-        where: {
-          userId,
-          type: FinanceTxType.TRANSFER,
-          OR: [{ accountId: id }, { toAccountId: id }],
-        },
-      });
-      for (const t of transfers) {
-        if (t.accountId === id && t.toAccountId && t.toAccountId !== id) {
-          await tx.financeTransaction.update({
-            where: { id: t.id },
-            data: {
-              type: FinanceTxType.ADJUSTMENT,
-              accountId: t.toAccountId,
-              toAccountId: null,
-              // Entre monedas distintas, a la otra cuenta le entró `toAmount`, no lo que salió de esta.
-              amount: t.toAmount ?? t.amount,
-              toAmount: null,
-              fxRate: null,
-              note:
-                t.note ??
-                `Transferencia desde «${account.name}» (cuenta borrada)`,
-            },
-          });
-        } else if (t.toAccountId === id && t.accountId !== id) {
-          await tx.financeTransaction.update({
-            where: { id: t.id },
-            data: {
-              type: FinanceTxType.ADJUSTMENT,
-              toAccountId: null,
-              amount: t.amount.negated(),
-              toAmount: null,
-              fxRate: null,
-              note:
-                t.note ?? `Transferencia a «${account.name}» (cuenta borrada)`,
-            },
-          });
-        }
-      }
-      await tx.financeAccount.delete({ where: { id } });
+      for (const a of [...parts, account]) await this.purgeOne(tx, userId, a);
     });
     return { ok: true };
+  }
+
+  private async purgeOne(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    account: FinanceAccount,
+  ) {
+    const id = account.id;
+    // Lo de los créditos no se borra con la cuenta: se perdería su historia o cambiarían los saldos de otras cuentas.
+    const [credits, payments, paidFrom] = await Promise.all([
+      tx.credit.count({ where: { userId, accountId: id } }),
+      tx.creditPayment.count({
+        where: { userId, accountId: id, status: CreditPaymentStatus.ACTIVE },
+      }),
+      tx.creditInstallment.count({
+        where: {
+          paidAccountId: id,
+          status: InstallmentStatus.PAID,
+          credit: { userId },
+        },
+      }),
+    ]);
+    if (credits || payments || paidFrom) {
+      const parts = [
+        credits ? `${credits} ${credits === 1 ? 'crédito' : 'créditos'}` : '',
+        payments
+          ? `${payments} ${payments === 1 ? 'pago' : 'pagos'} de créditos`
+          : '',
+        paidFrom
+          ? `${paidFrom} ${paidFrom === 1 ? 'cuota pagada' : 'cuotas pagadas'} desde ella`
+          : '',
+      ].filter(Boolean);
+      const list =
+        parts.length > 1
+          ? `${parts.slice(0, -1).join(', ')} y ${parts[parts.length - 1]}`
+          : parts[0];
+      throw new BadRequestException(
+        `No la borro para siempre: tiene ${list}. Pásalos a otra cuenta primero (cambia la cuenta en el crédito, en el pago o en la cuota), así no se pierde su historia ni cambian los saldos de las otras cuentas.`,
+      );
+    }
+    // Los pagos reversados no movieron plata: quedan en la cuenta de su crédito.
+    const reversed = await tx.creditPayment.findMany({
+      where: { userId, accountId: id },
+      select: { id: true, credit: { select: { accountId: true } } },
+    });
+    for (const p of reversed)
+      await tx.creditPayment.update({
+        where: { id: p.id },
+        data: { accountId: p.credit.accountId },
+      });
+    const transfers = await tx.financeTransaction.findMany({
+      where: {
+        userId,
+        type: FinanceTxType.TRANSFER,
+        OR: [{ accountId: id }, { toAccountId: id }],
+      },
+    });
+    for (const t of transfers) {
+      if (t.accountId === id && t.toAccountId && t.toAccountId !== id) {
+        await tx.financeTransaction.update({
+          where: { id: t.id },
+          data: {
+            type: FinanceTxType.ADJUSTMENT,
+            accountId: t.toAccountId,
+            toAccountId: null,
+            // Entre monedas distintas, a la otra cuenta le entró `toAmount`, no lo que salió de esta.
+            amount: t.toAmount ?? t.amount,
+            toAmount: null,
+            fxRate: null,
+            note:
+              t.note ??
+              `Transferencia desde «${account.name}» (cuenta borrada)`,
+          },
+        });
+      } else if (t.toAccountId === id && t.accountId !== id) {
+        await tx.financeTransaction.update({
+          where: { id: t.id },
+          data: {
+            type: FinanceTxType.ADJUSTMENT,
+            toAccountId: null,
+            amount: t.amount.negated(),
+            toAmount: null,
+            fxRate: null,
+            note:
+              t.note ?? `Transferencia a «${account.name}» (cuenta borrada)`,
+          },
+        });
+      }
+    }
+    await tx.financeAccount.delete({ where: { id } });
   }
 }

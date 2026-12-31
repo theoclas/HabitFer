@@ -1,9 +1,10 @@
-import { App, AutoComplete, DatePicker, Form, Input, Modal, Segmented } from "antd";
+import { App, AutoComplete, Button, Checkbox, DatePicker, Form, Input, Modal, Segmented } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
 import { useEffect, useState } from "react";
 import { todayKey } from "../../../utils/dates";
 import { apiErrorMessage } from "../../habitfer/format";
-import { conflictOf, createFinanceAccount, fetchOpeningChanges, updateFinanceAccount } from "../api";
+import { useFinanceContext } from "../context/FinanceContext";
+import { addCardCurrency, archiveFinanceAccount, conflictOf, createFinanceAccount, fetchOpeningChanges, updateFinanceAccount } from "../api";
 import {
   ACCOUNT_KIND_ICONS,
   ACCOUNT_KIND_LABELS,
@@ -41,7 +42,12 @@ type Values = {
   opening?: number;
   openingDate?: Dayjs | null;
   currency: Currency;
+  /** Una tarjeta que también se usa en dólares, y lo que se debe en ellos. */
+  withUsd?: boolean;
+  openingUsd?: number;
 };
+
+const roundTo = (v: number | undefined, currency: string) => (v ? (currencyHasCents(currency) ? Math.round(v * 100) / 100 : Math.round(v)) : 0);
 
 const openingText = (balance: number, date: string | null, currency: string) =>
   `${formatMoneyIn(balance, currency)}${date ? ` del ${fullDate(date)}` : " sin fecha"}`;
@@ -57,6 +63,13 @@ export function AccountFormModal({ open, account, initialKind, onClose, onDone }
   const isCash = kind === "CASH";
   const currency = (Form.useWatch("currency", form) as Currency | undefined) ?? "COP";
   const cents = currencyHasCents(currency);
+  const { accounts } = useFinanceContext();
+  // Los dólares de esta tarjeta, si ya los lleva.
+  const usdPart = account ? (accounts.find((a) => a.partOfId === account.id && a.currency === "USD") ?? null) : null;
+  const usdPartId = usdPart?.id ?? null;
+  const usdOpening = usdPart ? Math.abs(usdPart.openingBalance) : 0;
+  const withUsd = Boolean(Form.useWatch("withUsd", form));
+  const takesUsd = isCard && currency === "COP";
 
   useEffect(() => {
     if (!open) return;
@@ -71,12 +84,14 @@ export function AccountFormModal({ open, account, initialKind, onClose, onDone }
         opening: Math.abs(account.openingBalance) || undefined,
         openingDate: account.openingDate ? dayjs(account.openingDate) : null,
         currency: (account.currency as Currency) ?? "COP",
+        withUsd: Boolean(usdPartId),
+        openingUsd: usdOpening || undefined,
       });
     else {
       form.resetFields();
       form.setFieldsValue({ type: "PERSONAL", kind: initialKind ?? "SAVINGS", color: COLORS[0], currency: "COP", openingDate: dayjs(todayKey()) });
     }
-  }, [open, account, initialKind, form]);
+  }, [open, account, initialKind, form, usdPartId, usdOpening]);
 
   useEffect(() => {
     setChanges([]);
@@ -92,12 +107,56 @@ export function AccountFormModal({ open, account, initialKind, onClose, onDone }
     };
   }, [open, account]);
 
+  /** Guarda un cambio; si mueve el saldo de hoy, primero lo muestra y pregunta. Devuelve false si se deja como estaba. */
+  const saveChange = async (id: string, payload: Parameters<typeof updateFinanceAccount>[1]) => {
+    try {
+      await updateFinanceAccount(id, payload);
+      return true;
+    } catch (err) {
+      const conflict = conflictOf(err, "OPENING_CHANGE");
+      if (!conflict) throw err;
+      const accepted = await new Promise<boolean>((resolve) => {
+        modal.confirm({
+          title: "Esto cambia el saldo de la cuenta",
+          content: `${conflict.message} El cambio queda en el historial de la cuenta.`,
+          okText: "Sí, cambiarlo",
+          cancelText: "Dejarlo como estaba",
+          onOk: () => resolve(true),
+          onCancel: () => resolve(false),
+        });
+      });
+      if (accepted) await updateFinanceAccount(id, { ...payload, confirmOpening: true });
+      return accepted;
+    }
+  };
+
+  const removeUsd = () => {
+    if (!usdPart || !account) return;
+    modal.confirm({
+      title: `¿Quitar los dólares de «${account.name}»?`,
+      content: "Ese saldo y sus movimientos van a la papelera de Cuentas. De ahí los puedes restaurar cuando quieras.",
+      okText: "Quitar",
+      cancelText: "Cancelar",
+      onOk: async () => {
+        try {
+          await archiveFinanceAccount(usdPart.id);
+          message.success("La tarjeta quedó solo en pesos");
+          onDone();
+          onClose();
+        } catch (err) {
+          message.error(apiErrorMessage(err, "No se pudo quitar"));
+        }
+      },
+    });
+  };
+
   const submit = async () => {
     const v = await form.validateFields();
     setSaving(true);
     try {
       const wasCard = account?.kind === "CREDIT_CARD";
-      const opening = v.opening ? (currencyHasCents(v.currency) ? Math.round(v.opening * 100) / 100 : Math.round(v.opening)) : 0;
+      const opening = roundTo(v.opening, v.currency);
+      const usd = v.kind === "CREDIT_CARD" && v.currency === "COP" && v.withUsd ? roundTo(v.openingUsd, "USD") : null;
       const payload = {
         name: v.name.trim(),
         type: v.type,
@@ -114,25 +173,10 @@ export function AccountFormModal({ open, account, initialKind, onClose, onDone }
         ...(!account || account.currency !== v.currency ? { currency: v.currency } : {}),
       };
       if (account) {
-        try {
-          await updateFinanceAccount(account.id, payload);
-        } catch (err) {
-          const conflict = conflictOf(err, "OPENING_CHANGE");
-          if (!conflict) throw err;
-          const accepted = await new Promise<boolean>((resolve) => {
-            modal.confirm({
-              title: "Esto cambia el saldo de la cuenta",
-              content: `${conflict.message} El cambio queda en el historial de la cuenta.`,
-              okText: "Sí, cambiarlo",
-              cancelText: "Dejarlo como estaba",
-              onOk: () => resolve(true),
-              onCancel: () => resolve(false),
-            });
-          });
-          if (!accepted) return;
-          await updateFinanceAccount(account.id, { ...payload, confirmOpening: true });
-        }
-      } else await createFinanceAccount(payload);
+        if (!(await saveChange(account.id, payload))) return;
+        if (usd !== null && !usdPart) await addCardCurrency(account.id, { currency: "USD", openingBalance: -usd, openingDate: payload.openingDate });
+        else if (usd !== null && usdPart && usd !== usdOpening && !(await saveChange(usdPart.id, { openingBalance: -usd }))) return;
+      } else await createFinanceAccount({ ...payload, ...(usd !== null ? { foreign: { currency: "USD", openingBalance: -usd } } : {}) });
       message.success(account ? "Cuenta actualizada" : "Cuenta creada");
       onDone();
       onClose();
@@ -180,8 +224,7 @@ export function AccountFormModal({ open, account, initialKind, onClose, onDone }
         )}
         {isCard && !account && (
           <p className="ff-note ff-note--info" style={{ marginBottom: 16 }}>
-            Si esta tarjeta ya la llevas como crédito, después de crearla cancela allá ese crédito: así la deuda no suma dos veces y tus pagos se quedan en la historia. ¿En pesos y en
-            dólares? Crea una para cada moneda.
+            Si esta tarjeta ya la llevas como crédito, después de crearla cancela allá ese crédito: así la deuda no suma dos veces y tus pagos se quedan en la historia.
           </p>
         )}
         <Form.Item name="name" label="Nombre" rules={[{ required: true, whitespace: true, message: "Ponle un nombre" }]}>
@@ -210,7 +253,7 @@ export function AccountFormModal({ open, account, initialKind, onClose, onDone }
         </Form.Item>
         <Form.Item
           name="opening"
-          label={isCard ? (account ? "Lo que debías al empezar" : "Lo que debes en ella") : "Saldo al empezar"}
+          label={isCard ? `${account ? "Lo que debías al empezar" : "Lo que debes en ella"}${takesUsd && withUsd ? ", en pesos" : ""}` : "Saldo al empezar"}
           extra={
             account
               ? "Cambiarlo mueve el saldo de hoy. Para corregir el saldo de hoy, mejor usa «Cuadrar»."
@@ -221,6 +264,27 @@ export function AccountFormModal({ open, account, initialKind, onClose, onDone }
         >
           <MoneyInput key={cents ? "cents" : "pesos"} min={0} placeholder="0" cents={cents} allowZero prefix={cents ? currency : "$"} />
         </Form.Item>
+        {takesUsd && (
+          <>
+            <Form.Item name="withUsd" valuePropName="checked" style={{ marginBottom: withUsd ? 8 : 24 }} extra={withUsd ? undefined : "Es la misma tarjeta, con un solo cupo: aquí llevas lo que debes en cada moneda."}>
+              <Checkbox disabled={Boolean(usdPart)}>También tiene saldo en dólares</Checkbox>
+            </Form.Item>
+            {withUsd && (
+              <Form.Item
+                name="openingUsd"
+                label={account && usdPart ? "Lo que debías al empezar, en dólares" : "Lo que debes en ella, en dólares"}
+                extra="Si no debes dólares, déjalo vacío. El cupo es uno solo para las dos monedas."
+              >
+                <MoneyInput min={0} placeholder="0" cents allowZero prefix="USD" />
+              </Form.Item>
+            )}
+            {usdPart && (
+              <Button size="small" onClick={removeUsd} style={{ marginBottom: 24 }}>
+                Quitar los dólares
+              </Button>
+            )}
+          </>
+        )}
         <Form.Item
           name="openingDate"
           label="¿De qué día es ese saldo?"

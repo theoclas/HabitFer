@@ -564,7 +564,7 @@ describe('Copia de seguridad y Excel de una deuda sin fecha fija', () => {
     const file = fromJson(
       JSON.stringify(await service(w.client).exportJson('u1')),
     );
-    expect(file.version).toBe(12);
+    expect(file.version).toBe(13);
     const { client } = memoryPrisma();
     const report = await service(client).importJson('u1', file);
     expect(report).toMatchObject({ credits: 2, creditPayments: 1 });

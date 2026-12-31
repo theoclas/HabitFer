@@ -5,6 +5,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { todayKey } from "../../../utils/dates";
 import { apiErrorMessage } from "../../habitfer/format";
 import { archiveFinanceAccount, fetchFinanceAccounts, purgeFinanceAccount, restoreFinanceAccount } from "../api";
+import { currencyWord, groupCards } from "../card-currencies";
 import { AccountFormModal } from "../components/AccountFormModal";
 import { BackupCard } from "../components/BackupCard";
 import { EmptyState, longDate } from "../components/bits";
@@ -26,9 +27,18 @@ import {
 const BASE = "/app/fernance";
 const BOOKS: FinanceAccountType[] = ["PERSONAL", "BUSINESS", "OTHER"];
 
-function Balance({ account }: { account: FinanceAccount }) {
+function Balance({ account, parts = [] }: { account: FinanceAccount; parts?: FinanceAccount[] }) {
   const b = account.balance ?? 0;
   const cur = account.currency ?? "COP";
+  // Una tarjeta en dos monedas: lo que debes en cada una.
+  if (parts.length)
+    return (
+      <>
+        {[account, ...parts].map((a) => (
+          <Balance key={a.id} account={a} />
+        ))}
+      </>
+    );
   if (account.kind === "CREDIT_CARD" && b < 0)
     return (
       <>
@@ -44,12 +54,13 @@ function Balance({ account }: { account: FinanceAccount }) {
   );
 }
 
-/** El total de un libro por moneda: «$ 1.200.000 + USD 100,50» (nunca se suman monedas distintas). */
+/** El total de un libro por moneda: «$ 1.200.000 + USD 100,50», o «−» si en esa debes (nunca se suman monedas distintas). */
 function bookTotalText(list: FinanceAccount[]): { text: string; negative: boolean } {
   const by = new Map<string, number>();
   for (const a of list) by.set(a.currency ?? "COP", (by.get(a.currency ?? "COP") ?? 0) + (a.balance ?? 0));
   const parts = [...by.entries()].sort(([x], [y]) => (x === "COP" ? -1 : y === "COP" ? 1 : x.localeCompare(y)));
-  return { text: parts.map(([c, v]) => formatMoneyIn(v, c)).join(" + ") || formatMoneyIn(0), negative: parts.length === 1 && parts[0][1] < 0 };
+  const text = parts.map(([c, v], i) => (i === 0 ? formatMoneyIn(v, c) : `${v < 0 ? "−" : "+"} ${formatMoneyIn(Math.abs(v), c)}`)).join(" ");
+  return { text: text || formatMoneyIn(0), negative: parts.length === 1 && parts[0][1] < 0 };
 }
 
 export function AccountsPage() {
@@ -92,7 +103,9 @@ export function AccountsPage() {
   };
 
   const active = (all ?? []).filter((a) => !a.archivedAt);
-  const archived = (all ?? []).filter((a) => a.archivedAt);
+  const groups = groupCards(active);
+  // Lo que se fue con su tarjeta vuelve con ella: en la papelera sale una sola vez.
+  const archived = groupCards((all ?? []).filter((a) => a.archivedAt)).map((g) => g.main);
   const total = bookTotalText(active);
   const books = BOOKS.filter((b) => active.some((a) => a.type === b));
   const legacy = active.filter((a) => a.kind === "OTHER");
@@ -185,7 +198,7 @@ export function AccountsPage() {
           <h1 className="ff-title">Cuentas</h1>
           <p className="ff-subtitle">
             {all && active.length
-              ? `Tienes ${total.text} en ${active.length === 1 ? "1 cuenta" : `${active.length} cuentas`} (las tarjetas restan lo que debes).`
+              ? `Tienes ${total.text} en ${groups.length === 1 ? "1 cuenta" : `${groups.length} cuentas`} (las tarjetas restan lo que debes).`
               : "Tus cuentas de verdad: ahorros, Nequi, efectivo y tarjetas, cada una con su saldo."}
           </p>
         </div>
@@ -261,7 +274,7 @@ export function AccountsPage() {
               <span className={`ff-amount${bookTotal.negative ? " ff-amount--out" : ""}`}>{bookTotal.text}</span>
             </div>
             <div className="ff-accounts">
-              {list.map((a) => (
+              {groupCards(list).map(({ main: a, parts }) => (
                 <article key={a.id} className="ff-account" style={{ ["--ff-account" as string]: a.color ?? undefined }}>
                   <div className="ff-account__top">
                     <span className="ff-account__icon" aria-hidden="true">
@@ -276,12 +289,18 @@ export function AccountsPage() {
                         {ACCOUNT_KIND_LABELS[a.kind]}
                         {a.institution && a.institution !== a.name ? ` · ${a.institution}` : ""}
                         {a.last4 ? ` · •••• ${a.last4}` : ""}
-                        {a.currency && a.currency !== "COP" ? ` · ${CURRENCY_LABELS[a.currency as Currency] ?? a.currency}` : ""}
+                        {parts.length ? ` · ${[a, ...parts].map((p) => currencyWord(p.currency)).join(" y ")}` : a.currency && a.currency !== "COP" ? ` · ${CURRENCY_LABELS[a.currency as Currency] ?? a.currency}` : ""}
                       </span>
                     </div>
                   </div>
-                  <Balance account={a} />
-                  {reconcileLine(a)}
+                  <Balance account={a} parts={parts} />
+                  {parts.length
+                    ? [a, ...parts].map((p) => (
+                        <span key={p.id} className="ff-hint">
+                          En {currencyWord(p.currency)}: {reconcileLine(p)}
+                        </span>
+                      ))
+                    : reconcileLine(a)}
                   <div className="ff-actions">
                     {a.kind === "CREDIT_CARD" && (
                       <Button size="small" type="primary" icon={<CreditCardOutlined />} onClick={() => navigate(`${BASE}/cards/${a.id}`)}>
@@ -291,9 +310,11 @@ export function AccountsPage() {
                     <Button size="small" icon={<UnorderedListOutlined />} onClick={() => seeMovements(a)}>
                       Movimientos
                     </Button>
-                    <Button size="small" onClick={() => setReconciling(a)}>
-                      Cuadrar
-                    </Button>
+                    {[a, ...parts].map((p) => (
+                      <Button key={p.id} size="small" onClick={() => setReconciling(p)}>
+                        Cuadrar{parts.length ? ` ${currencyWord(p.currency)}` : ""}
+                      </Button>
+                    ))}
                     <Button
                       size="small"
                       icon={a.isDefault ? <StarFilled /> : <StarOutlined />}

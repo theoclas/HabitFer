@@ -1,4 +1,5 @@
 import { FinanceAccountKind, FinanceAccountType } from '@prisma/client';
+import { Type } from 'class-transformer';
 import {
   IsBoolean,
   IsEnum,
@@ -8,6 +9,7 @@ import {
   Matches,
   MaxLength,
   ValidateIf,
+  ValidateNested,
 } from 'class-validator';
 import { IsBalance, IsDateKey, IsRequestKey } from './validators';
 
@@ -29,6 +31,23 @@ export class SetDefaultAccountDto {
   @IsString({ message: 'Falta decir cuál cuenta.' })
   @Matches(/\S/, { message: 'Falta decir cuál cuenta.' })
   accountId!: string | null;
+}
+
+/** El saldo de una tarjeta en otra moneda (por ejemplo, lo que debes en dólares). */
+export class AddCardCurrencyDto {
+  @IsIn(CURRENCIES, CURRENCY_MSG)
+  currency!: string;
+
+  /** Negativo = lo que debes. */
+  @IsOptional()
+  @IsBalance('El saldo inicial')
+  openingBalance?: number;
+
+  /** El día de ese saldo. Al crear la tarjeta es el mismo de ella. */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsDateKey({ message: 'La fecha del saldo inicial no es válida.' })
+  openingDate?: string | null;
 }
 
 export class CreateFinanceAccountDto {
@@ -76,6 +95,12 @@ export class CreateFinanceAccountDto {
   @IsOptional()
   @IsIn(CURRENCIES, CURRENCY_MSG)
   currency?: string;
+
+  /** Solo en una tarjeta de crédito: lo que también lleva en otra moneda, con el mismo cupo. */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AddCardCurrencyDto)
+  foreign?: AddCardCurrencyDto;
 }
 
 export class UpdateFinanceAccountDto {

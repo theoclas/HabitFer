@@ -578,6 +578,9 @@ function findAccounts(tokens: Token[], ctx: ParseContext): AccountMention[] {
 
 // ---------- El lector ----------
 
+export const THOUSANDS_HINT =
+  'Los números pequeños se toman como miles. Si eran pesos, escribe por ejemplo «500 pesos».';
+
 export function parseMoneyText(
   text: string,
   ctx: ParseContext,
@@ -635,10 +638,7 @@ export function parseMoneyText(
   if (chosen) markUsed(tokens, chosen.from, chosen.to - chosen.from + 1);
   const amount = chosen?.reading.value ?? null;
   const assumedThousands = chosen?.reading.assumedThousands ?? false;
-  if (assumedThousands && amount !== null)
-    hints.push(
-      'Los números pequeños se toman como miles. Si eran pesos, escribe por ejemplo «500 pesos».',
-    );
+  if (assumedThousands && amount !== null) hints.push(THOUSANDS_HINT);
 
   // 2. La fecha.
   let date = ctx.todayKey;

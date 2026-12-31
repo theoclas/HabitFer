@@ -1,9 +1,10 @@
 import { PlusOutlined } from "@ant-design/icons";
 import { Button, Skeleton } from "antd";
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { apiErrorMessage } from "../../habitfer/format";
 import { fetchFinanceSummary } from "../api";
+import { groupCards } from "../card-currencies";
 import { AlertsCard } from "../components/alerts/AlertsCard";
 import { Billete } from "../components/Billete";
 import { DateBlock, EmptyState } from "../components/bits";
@@ -162,7 +163,7 @@ export function DashboardPage() {
             <AlertsCard />
             {!accountId && summary.balances.accounts.length > 0 && (
               <div className="ff-accstrip" role="list" aria-label="Saldo de cada cuenta">
-                {summary.balances.accounts.map((a) => (
+                {groupCards(summary.balances.accounts).map(({ main: a, parts }) => (
                   <button
                     key={a.id}
                     type="button"
@@ -173,17 +174,21 @@ export function DashboardPage() {
                       setScope({ accountId: a.id });
                       navigate(`${BASE}/movements`);
                     }}
-                    aria-label={`${a.name}: ${a.kind === "CREDIT_CARD" && a.balance < 0 ? `debes ${fa(-a.balance, a.currency)}` : fa(a.balance, a.currency)}. Ver sus movimientos`}
+                    aria-label={`${a.name}: ${[a, ...parts].map((p) => (p.kind === "CREDIT_CARD" && p.balance < 0 ? `debes ${fa(-p.balance, p.currency)}` : fa(p.balance, p.currency))).join(" y ")}. Ver sus movimientos`}
                   >
                     <span className="ff-accmini__name">
                       <span aria-hidden="true">{ACCOUNT_KIND_ICONS[a.kind]}</span> {a.name}
                     </span>
-                    {a.kind === "CREDIT_CARD" && a.balance < 0 ? (
-                      <span className="ff-accmini__value is-debt">Debes {fa(-a.balance, a.currency)}</span>
-                    ) : (
-                      <span className={`ff-accmini__value${a.balance < 0 ? " is-debt" : ""}`}>{fa(a.balance, a.currency)}</span>
-                    )}
-                    {a.balance !== 0 && <InPesos short amount={a.kind === "CREDIT_CARD" && a.balance < 0 ? -a.balance : a.balance} currency={a.currency} />}
+                    {[a, ...parts].map((p) => (
+                      <Fragment key={p.id}>
+                        {p.kind === "CREDIT_CARD" && p.balance < 0 ? (
+                          <span className="ff-accmini__value is-debt">Debes {fa(-p.balance, p.currency)}</span>
+                        ) : (
+                          <span className={`ff-accmini__value${p.balance < 0 ? " is-debt" : ""}`}>{fa(p.balance, p.currency)}</span>
+                        )}
+                        {p.balance !== 0 && <InPesos short amount={p.kind === "CREDIT_CARD" && p.balance < 0 ? -p.balance : p.balance} currency={p.currency} />}
+                      </Fragment>
+                    ))}
                   </button>
                 ))}
               </div>

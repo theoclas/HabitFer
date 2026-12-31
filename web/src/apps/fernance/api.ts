@@ -50,6 +50,7 @@ import type {
   TransactionPayload,
   TransactionUpdate,
   CardDetail,
+  CardCurrencyPayload,
   CardProfilePayload,
   CardPurchase,
   CardPurchasePayload,
@@ -125,6 +126,12 @@ export function conflictOf(err: unknown, code: string): { message: string } | nu
 
 export async function createFinanceAccount(payload: AccountPayload) {
   const { data } = await api.post<FinanceAccount>("/fernance/accounts", payload);
+  return data;
+}
+
+/** Una tarjeta que ya existe empieza a llevar también otra moneda. */
+export async function addCardCurrency(id: string, payload: CardCurrencyPayload) {
+  const { data } = await api.post<FinanceAccount>("/fernance/accounts/" + id + "/currencies", payload);
   return data;
 }
 

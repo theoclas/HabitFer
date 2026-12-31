@@ -223,6 +223,9 @@ function setup(
     settings?: Record<string, unknown> | null;
     scenarios?: number;
     goals?: unknown[];
+    /** Los otros saldos de las tarjetas y las tasas para pasarlos a pesos. */
+    cards?: object[];
+    rates?: object[];
   } = {},
 ) {
   const writes: { model: string; op: string; args: unknown }[] = [];
@@ -314,7 +317,7 @@ function setup(
     ),
   };
   const fx = new FernanceFxService({} as never);
-  jest.spyOn(fx, 'rows').mockResolvedValue([]);
+  jest.spyOn(fx, 'rows').mockResolvedValue((opts.rates ?? []) as never);
   const recurringService = { activeRows: jest.fn(async () => RECURRINGS) };
   const plans = {
     // Sin «Tu camino» (sin la proyección del resumen): el deslizador usa sus propias cifras.
@@ -331,6 +334,7 @@ function setup(
           debt: 800_000,
           limit: 1_000_000,
         },
+        ...(opts.cards ?? []),
       ],
     })),
   };
@@ -430,6 +434,42 @@ describe('Salud financiera y capacidad', () => {
     expect(h.capacity.margin).toBe('0.00');
     expect(h.capacity.binding).toBe('CASHFLOW');
     expect(h.capacity.warnings.join(' ')).toMatch(/no es un puntaje/);
+  });
+
+  it('una tarjeta en pesos y en dólares gasta un solo cupo', async () => {
+    const dollars = {
+      id: 'visa-usd',
+      name: 'Visa (dólares)',
+      currency: 'USD',
+      debt: 25,
+      limit: null,
+      partOfId: 'visa',
+    };
+    const { service } = setup({
+      cards: [dollars],
+      rates: [
+        {
+          id: 'r1',
+          currency: 'USD',
+          date: D('2027-01-04'),
+          rate: 4_000,
+          source: 'MANUAL',
+        },
+      ],
+    });
+    const h = await service.health('u1');
+    expect(h.cards.cards).toHaveLength(1);
+    expect(h.cards.cards[0]).toMatchObject({
+      name: 'Visa',
+      owed: '900000.00',
+      available: '100000.00',
+      pct: '90.00',
+    });
+
+    // Sin tasa no se inventa: queda dicho que faltan los dólares.
+    const without = await setup({ cards: [dollars] }).service.health('u1');
+    expect(without.cards.cards[0].owed).toBe('800000.00');
+    expect(without.notes.join(' ')).toMatch(/Falta la tasa de USD/);
   });
 
   it('con otros valores recalcula sin guardar, y con tasa y plazo dice de cuánto sería el crédito', async () => {

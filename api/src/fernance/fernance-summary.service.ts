@@ -123,6 +123,8 @@ export class FernanceSummaryService {
         color: a.color,
         institution: a.institution,
         currency: a.currency,
+        /** El saldo en otra moneda de esta tarjeta. */
+        partOfId: a.partOfId ?? null,
         balance: balances.get(a.id) ?? 0,
         /** El saldo en la moneda del total (en pesos si se mezclan monedas; null = sin tasa). */
         baseBalance: view.mixed

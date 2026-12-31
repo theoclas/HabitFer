@@ -37,6 +37,7 @@ import {
   addDaysKey,
   fmtMoney,
   longDateEs,
+  pickRate,
   plural,
   purchaseSchedule,
   type CardPurchasePlan,
@@ -48,6 +49,7 @@ import {
   cardRateView,
   cardState,
   serializePurchase,
+  sharedLimit,
   statementsWithStatus,
   type CardDays,
   type CardProfileLike,
@@ -55,6 +57,7 @@ import {
   type SerializedPurchase,
   type StatementLike,
 } from './fernance-cards.utils';
+import { fxRateRows } from './fernance-credit-currency.utils';
 import { runEngine } from './fernance-credit-finance.utils';
 import { decimalToNumber, roundIn, roundMoney } from './fernance.utils';
 import { FernanceAccountsService } from './fernance-accounts.service';
@@ -143,12 +146,36 @@ function purchaseRate(
   };
 }
 
+/** Lo mínimo para juntar los saldos de una tarjeta. */
+type Built = {
+  id: string;
+  currency: string;
+  debt: number;
+  limit: number | null;
+  availableEstimated: number | null;
+  utilization: number | null;
+};
+
+/** Lo que es de toda la tarjeta: en el saldo de otra moneda no se cambia. */
+const SHARED_FIELDS = [
+  'creditLimit',
+  'availableReported',
+  'availableReportedAt',
+  'statementDay',
+  'dueDay',
+  'handlingFee',
+  'payFromAccountId',
+  'franchise',
+] as const;
+
 type Db = Prisma.TransactionClient | PrismaService;
 
 /**
  * Tarjetas de crédito de FerFinance. La deuda es el saldo de la cuenta de la tarjeta (una sola fuente: nunca se cuenta
  * dos veces). Simplificada: solo el saldo, los extractos y el pago. Detallada: además, compra por compra con sus
  * cuotas; lo que no se detalla sale como «sin detallar». Pagar la tarjeta es una transferencia a ella.
+ * Una tarjeta en pesos y en dólares es una sola: cada moneda lleva su saldo, sus compras y sus extractos, y las dos
+ * comparten el cupo, el corte y la fecha de pago.
  */
 @Injectable()
 export class FernanceCardsService {
@@ -225,7 +252,7 @@ export class FernanceCardsService {
     };
   }
 
-  /** Todo lo de una o varias tarjetas: saldo, extractos con su estado, compras con sus cuotas y lo que sigue. */
+  /** Todo lo de una o varias tarjetas (cada saldo por aparte): saldo, extractos con su estado, compras con sus cuotas y lo que sigue. */
   async build(
     userId: string,
     cards: { account: FinanceAccount; profile: CreditCardProfile | null }[],
@@ -291,6 +318,7 @@ export class FernanceCardsService {
         type: account.type,
         currency: account.currency,
         archived: account.archivedAt !== null,
+        partOfId: account.partOfId ?? null,
         balance: balances.get(account.id) ?? 0,
         profile: serializeProfile(profile),
         ...state,
@@ -312,6 +340,29 @@ export class FernanceCardsService {
     return out;
   }
 
+  /** La tarjeta con sus saldos en otras monedas: un solo cupo para todos. */
+  private async joined<T extends Built>(userId: string, card: T, parts: T[]) {
+    if (!parts.length) return { ...card, parts, shared: null };
+    const rows = await fxRateRows(this.prisma, userId);
+    const shared = runEngine(() =>
+      sharedLimit(card, parts, (currency) =>
+        pickRate(rows, currency, 'REFERENCE'),
+      ),
+    );
+    return {
+      ...card,
+      availableEstimated: shared.available,
+      utilization: shared.utilization,
+      parts,
+      shared: {
+        used: shared.used,
+        estimated: shared.estimated,
+        rates: shared.rates,
+        missingRates: shared.missingRates,
+      },
+    };
+  }
+
   /** Tus tarjetas (las activas), con lo esencial de cada una. */
   async list(userId: string) {
     const accounts = await this.prisma.financeAccount.findMany({
@@ -328,17 +379,52 @@ export class FernanceCardsService {
       accounts.map((a) => ({ account: a, profile: a.cardProfile })),
     );
     // La lista no necesita las filas de cada compra.
-    return built.map(({ purchaseList, ...card }) => ({
+    const all = built.map(({ purchaseList, ...card }) => ({
       ...card,
       purchaseCount: purchaseList.filter(
         (p) => p.status === 'ACTIVE' && !p.state?.done,
       ).length,
     }));
+    return Promise.all(
+      all
+        .filter((c) => !c.partOfId)
+        .map((c) =>
+          this.joined(
+            userId,
+            c,
+            all.filter((p) => p.partOfId === c.id),
+          ),
+        ),
+    );
   }
 
-  /** Una tarjeta con todo: extractos, compras y sus cuotas, y los gastos que faltan por detallar. */
+  /** Una tarjeta con todo, y con sus saldos en otras monedas. El saldo en otra moneda dice de qué tarjeta es. */
   async getOne(userId: string, accountId: string) {
     const { account, profile } = await this.assertCard(userId, accountId);
+    const card = await this.detail(userId, account, profile);
+    if (account.partOfId) return { ...card, parts: [], shared: null };
+    const rows = await this.prisma.financeAccount.findMany({
+      where: {
+        userId,
+        partOfId: account.id,
+        archivedAt: account.archivedAt,
+      },
+      orderBy: { createdAt: 'asc' },
+      include: { cardProfile: true },
+    });
+    const parts = await Promise.all(
+      rows.map((r) => this.detail(userId, r, r.cardProfile)),
+    );
+    return this.joined(userId, card, parts);
+  }
+
+  /** Un saldo de la tarjeta: extractos, compras y sus cuotas, y los gastos que faltan por detallar. */
+  private async detail(
+    userId: string,
+    account: FinanceAccount,
+    profile: CreditCardProfile | null,
+  ) {
+    const accountId = account.id;
     const [card] = await this.build(userId, [{ account, profile }], {
       allStatements: true,
     });
@@ -429,6 +515,10 @@ export class FernanceCardsService {
   /** Crea o cambia los datos de la tarjeta. Pasar a detallada marca desde cuándo se lleva compra por compra. */
   async saveProfile(userId: string, accountId: string, dto: CardProfileDto) {
     const { account, profile } = await this.assertActiveCard(userId, accountId);
+    if (account.partOfId && SHARED_FIELDS.some((f) => dto[f] !== undefined))
+      throw new BadRequestException(
+        'El cupo, los días de corte y de pago, la cuota de manejo y la cuenta de donde la pagas son de toda la tarjeta: cámbialos en ella.',
+      );
     if (dto.payFromAccountId) {
       if (dto.payFromAccountId === accountId)
         throw new BadRequestException(
@@ -517,7 +607,7 @@ export class FernanceCardsService {
       payFromAccountId: dto.payFromAccountId,
     };
     await this.prisma.$transaction(async (tx) => {
-      await tx.creditCardProfile.upsert({
+      const saved = await tx.creditCardProfile.upsert({
         where: { accountId },
         create: {
           userId,
@@ -528,6 +618,23 @@ export class FernanceCardsService {
         },
         update: data,
       });
+      // Los días, la franquicia y la cuenta de pago son los mismos en todas las monedas de la tarjeta.
+      const same = {
+        statementDay: saved.statementDay,
+        dueDay: saved.dueDay,
+        franchise: saved.franchise,
+        payFromAccountId: saved.payFromAccountId,
+      };
+      const parts = await tx.financeAccount.findMany({
+        where: { userId, partOfId: accountId },
+        select: { id: true },
+      });
+      for (const p of parts)
+        await tx.creditCardProfile.upsert({
+          where: { accountId: p.id },
+          create: { userId, accountId: p.id, ...same },
+          update: same,
+        });
       await this.audit(tx, userId, FinanceAuditAction.CARD_UPDATED, {
         accountId,
         changed: Object.keys(dto),

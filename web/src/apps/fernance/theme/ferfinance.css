@@ -1486,6 +1486,12 @@ dl.ff-kv { margin: 0; }
 
 /* Tarjetas de crédito */
 .ff-cards-section { display: grid; gap: 10px; min-width: 0; }
+/* Los botones de la tarjeta: en el teléfono, de a dos y el de pagar completo */
+@media (max-width: 560px) {
+  .ff-cardactions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ff-cardactions > .ant-btn { height: auto; min-height: 44px; padding-inline: 8px; white-space: normal; line-height: 1.25; }
+  .ff-cardactions > .ant-btn-primary { grid-column: 1 / -1; }
+}
 .ff-cardpay { margin: 0; display: grid; gap: 4px; font-size: 0.95rem; color: var(--ff-body); }
 .ff-cardpay b { color: var(--ff-ink); font-variant-numeric: tabular-nums; }
 .ff-cardpay.is-late,

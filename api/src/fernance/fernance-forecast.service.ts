@@ -236,6 +236,8 @@ export interface Ctx {
     id: string;
     name: string;
     currency: string;
+    /** El saldo en otra moneda de esta tarjeta: comparte su cupo. */
+    partOfId?: string | null;
     debt: number;
     limit: number | null;
     /** El próximo pago de la tarjeta (del extracto, estimado o el que planeas). */
@@ -1445,21 +1447,32 @@ export class FernanceForecastService {
       (s) => s.noRateInfo && ctx.meta.get(s.key)?.ownership !== 'THIRD_PARTY',
     );
 
-    // Las tarjetas: uso del cupo (en pesos).
+    // Las tarjetas: uso del cupo (en pesos). En pesos y en dólares es una sola, con un solo cupo.
+    const owedCop = (c: Ctx['cards'][number]) => {
+      const k = this.fxRate(ctx, c.currency);
+      if (k === null && c.debt > 0) missing.add(c.currency);
+      return k === null ? 0 : roundMoney(c.debt * Number(k));
+    };
     const usage = runEngine(() =>
       cardUsage(
-        ctx.cards.map((c) => {
-          const k = this.fxRate(ctx, c.currency);
-          return {
-            key: c.id,
-            name: c.name,
-            owed: k === null ? 0 : roundMoney(c.debt * Number(k)),
-            limit:
-              c.limit === null || k === null
-                ? null
-                : roundMoney(c.limit * Number(k)),
-          };
-        }),
+        ctx.cards
+          .filter((c) => !c.partOfId)
+          .map((c) => {
+            const k = this.fxRate(ctx, c.currency);
+            return {
+              key: c.id,
+              name: c.name,
+              owed: roundMoney(
+                ctx.cards
+                  .filter((p) => p.partOfId === c.id)
+                  .reduce((t, p) => t + owedCop(p), owedCop(c)),
+              ),
+              limit:
+                c.limit === null || k === null
+                  ? null
+                  : roundMoney(c.limit * Number(k)),
+            };
+          }),
         ctx.settings.cardAlertPct,
       ),
     );

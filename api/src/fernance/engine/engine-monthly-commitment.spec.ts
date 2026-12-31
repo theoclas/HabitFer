@@ -194,6 +194,31 @@ describe('motor: el compromiso del mes', () => {
     });
   });
 
+  it('una tarjeta que se paga completa de una vez no libera nada al mes; si toma varios pagos, sí', () => {
+    const card = {
+      ...debt({
+        key: 'card:visa',
+        name: 'Visa',
+        dues: [{ date: '2027-01-04', amount: '0' }],
+      }),
+      dues: [],
+      duesCloseDebt: false,
+      monthlyRate: null,
+      balance: 90_000,
+      firstPaymentDate: '2027-01-04',
+      paymentDay: 4,
+      revolving: true,
+      singlePayment: false,
+      usualPayment: null,
+      steps: [],
+    };
+    const once = projectDebt({ ...card, defaultPayment: 90_000 });
+    expect(once.payoffDate).toBe('2027-01-04');
+    expect(once.freed).toMatchObject({ kind: 'ONE_TIME', monthly: '0.00' });
+    const many = projectDebt({ ...card, defaultPayment: 30_000 });
+    expect(many.freed).toMatchObject({ kind: 'BUDGET', monthly: '30000.00' });
+  });
+
   it('una deuda de un solo pago: «pagas $X y queda en cero», no es plata de cada mes', () => {
     const s = debt({
       key: 'credit:amigo',

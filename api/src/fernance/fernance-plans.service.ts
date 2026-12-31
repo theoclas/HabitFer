@@ -534,6 +534,8 @@ export class FernancePlansService {
       id: c.id,
       name: c.name,
       currency: c.currency,
+      /** El saldo en otra moneda de esta tarjeta: comparte su cupo. */
+      partOfId: c.partOfId,
       debt: c.debt,
       limit: c.limit,
       // El próximo pago: el mínimo del extracto (o lo que pide), o lo estimado / planeado (se marca estimado).
@@ -580,6 +582,7 @@ export class FernancePlansService {
         firstPaymentDate: first,
         paymentDay: profile?.dueDay ?? dayOf(first),
         defaultPayment: profile?.plannedPayment ?? null,
+        revolving: true,
         steps,
         today,
       });

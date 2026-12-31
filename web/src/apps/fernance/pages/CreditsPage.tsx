@@ -591,7 +591,7 @@ export function CreditsPage() {
         </div>
       )}
 
-      {tab === "active" && !scopeParams.accountId && <CardsSection />}
+      {tab === "active" && <CardsSection accountId={scopeParams.accountId} />}
 
       <CreditWizard
         open={createOpen}

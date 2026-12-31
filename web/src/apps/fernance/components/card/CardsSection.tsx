@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { apiErrorMessage } from "../../../habitfer/format";
 import { fetchCards } from "../../api";
 import { useFinanceContext } from "../../context/FinanceContext";
+import { currencyTitle } from "../../card-currencies";
 import { formatMoneyIn, fullDate } from "../../money";
 import { EmptyState } from "../bits";
 import { InPesos } from "../InPesos";
@@ -12,11 +13,24 @@ import { STATEMENT_STATUS_LABELS, type CardSummary } from "../../types";
 const BASE = "/app/fernance";
 const SOURCE_TEXT = { STATEMENT: "del extracto", ESTIMATE: "estimado", PLANNED: "lo que planeas" } as const;
 
+/** «Pagar $ 300.000 el 4 de febrero de 2027 (lo que planeas)». */
+function nextText(c: CardSummary): string {
+  const n = c.next;
+  if (!n) return c.debt > 0 ? "Anota el extracto para saber cuánto pagar" : "Al día";
+  const amount = n.source === "STATEMENT" ? (c.latestStatement?.remaining ?? n.total) : n.source === "ESTIMATE" ? n.total : n.planned;
+  return `${n.overdue ? "Venció" : "Pagar"} ${amount !== null ? formatMoneyIn(amount, c.currency) : ""} el ${fullDate(n.date)} (${SOURCE_TEXT[n.source]})`;
+}
+
 function CardTile({ c, onOpen }: { c: CardSummary; onOpen: () => void }) {
   const fm = (v: number | null | undefined) => formatMoneyIn(v ?? 0, c.currency);
   const util = c.utilization !== null ? Math.round(c.utilization * 100) : null;
-  const n = c.next;
-  const amount = n ? (n.source === "STATEMENT" ? (c.latestStatement?.remaining ?? n.total) : n.source === "ESTIMATE" ? n.total : n.planned) : null;
+  // En pesos y en dólares es una sola tarjeta: un cupo, dos deudas.
+  const balances = [c, ...(c.parts ?? [])];
+  const both = balances.length > 1;
+  const late = balances.find((b) => b.next?.overdue);
+  const chip = (balances.find((b) => b.latestStatement?.status === "OVERDUE") ?? c).latestStatement;
+  // Lo que toca pagar en cada moneda; lo que está al día no se repite.
+  const pays = balances.filter((b) => b.next || b.debt > 0);
   return (
     <button type="button" className="ff-credit" onClick={onOpen} aria-label={`${c.name}. Abrir la tarjeta`}>
       <span className="ff-credit__top">
@@ -30,12 +44,12 @@ function CardTile({ c, onOpen }: { c: CardSummary; onOpen: () => void }) {
           <span className="ff-row__meta">
             <span className="ff-dot" style={{ background: c.color ?? undefined }} />
             {c.detailed ? `Con compras a cuotas${c.purchaseCount ? ` (${c.purchaseCount})` : ""}` : "Solo el saldo"}
-            {c.currency !== "COP" ? ` · ${c.currency}` : ""}
+            {both ? ` · ${balances.map((b) => currencyTitle(b.currency).toLowerCase()).join(" y ")}` : c.currency !== "COP" ? ` · ${c.currency}` : ""}
           </span>
         </span>
-        {c.latestStatement && c.latestStatement.status !== "NOTHING_DUE" && (
-          <span className={`ff-chip${c.latestStatement.status === "OVERDUE" ? " ff-chip--late" : c.latestStatement.status === "PAID" ? " ff-chip--ok" : ""}`}>
-            {STATEMENT_STATUS_LABELS[c.latestStatement.status]}
+        {chip && chip.status !== "NOTHING_DUE" && (
+          <span className={`ff-chip${chip.status === "OVERDUE" ? " ff-chip--late" : chip.status === "PAID" ? " ff-chip--ok" : ""}`}>
+            {STATEMENT_STATUS_LABELS[chip.status]}
           </span>
         )}
       </span>
@@ -47,25 +61,37 @@ function CardTile({ c, onOpen }: { c: CardSummary; onOpen: () => void }) {
       <span className="ff-credit__nums">
         <span>
           Debes <b>{fm(c.debt)}</b>
+          {(c.parts ?? []).map((p) => (
+            <span key={p.id}>
+              {" "}
+              y <b>{formatMoneyIn(p.debt, p.currency)}</b>
+            </span>
+          ))}
         </span>
         {util !== null && <span>{util} % del cupo</span>}
       </span>
-      {c.debt > 0 && <InPesos amount={c.debt} currency={c.currency} />}
-      <span className={`ff-credit__next${n?.overdue ? " is-late" : ""}`}>
-        {!c.profile
-          ? "Completa el día de corte y el de pago"
-          : n
-            ? `${n.overdue ? "Venció" : "Pagar"} ${amount !== null ? fm(amount) : ""} el ${fullDate(n.date)} (${SOURCE_TEXT[n.source]})`
-            : c.debt > 0
-              ? "Anota el extracto para saber cuánto pagar"
-              : "Al día"}
+      {balances.map((b) => (b.debt > 0 ? <InPesos key={b.id} amount={b.debt} currency={b.currency} /> : null))}
+      <span className={`ff-credit__next${late ? " is-late" : ""}`}>
+        {!c.profile ? (
+          "Completa el día de corte y el de pago"
+        ) : !both ? (
+          nextText(c)
+        ) : pays.length === 0 ? (
+          "Al día"
+        ) : (
+          pays.map((b) => (
+            <span key={b.id} style={{ display: "block" }}>
+              {currencyTitle(b.currency)}: {nextText(b)}
+            </span>
+          ))
+        )}
       </span>
     </button>
   );
 }
 
 /** Tus tarjetas de crédito en Créditos: lo que debes en cada una y su próximo pago. */
-export function CardsSection() {
+export function CardsSection({ accountId }: { accountId?: string | null }) {
   const navigate = useNavigate();
   const { dataVersion } = useFinanceContext();
   const [cards, setCards] = useState<CardSummary[] | null>(null);
@@ -84,7 +110,10 @@ export function CardsSection() {
     void load();
   }, [load, dataVersion]);
 
-  const shown = (cards ?? []).filter((c) => !c.archived);
+  const active = (cards ?? []).filter((c) => !c.archived);
+  // Mirando una sola cuenta: esa tarjeta, o las que se pagan desde esa cuenta.
+  const shown = accountId ? active.filter((c) => c.profile?.payFromAccountId === accountId || [c, ...(c.parts ?? [])].some((b) => b.id === accountId)) : active;
+  if (cards && active.length > 0 && shown.length === 0) return null;
   if (cards && shown.length === 0)
     return (
       <section className="ff-cards-section" aria-labelledby="ff-cards-title">
@@ -92,7 +121,7 @@ export function CardsSection() {
           Tarjetas de crédito
         </h2>
         <EmptyState title="Lleva aquí tus tarjetas" action={<Button onClick={() => navigate(`${BASE}/accounts?nueva=tarjeta`)}>Crear tarjeta</Button>}>
-          Con lo que debes, el día de corte y el de pago. Luego anotas compras, avances y pagos. Puede ser en pesos o en dólares.
+          Con lo que debes, el día de corte y el de pago. Luego anotas compras, avances y pagos. Una misma tarjeta puede llevar pesos y dólares.
         </EmptyState>
       </section>
     );

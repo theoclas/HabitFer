@@ -86,9 +86,10 @@ export const FINANCE_BACKUP_APP = 'FerFinance';
  * inicial de cada cuenta, con sus cambios, y qué veces de un fijo se marcaron con un gasto que ya estaba anotado. 10 = la
  * moneda propia de cada crédito, la tasa con que se anotó y la de cada pago, con lo que salió de la cuenta. 12 = las
  * deudas sin fecha fija: lo que se debía, desde cuándo y cada cuánto recordar el abono, y la cuenta con que abre FerFinance.
+ * 13 = las tarjetas en dos monedas: de qué tarjeta es cada saldo.
  */
-export const FINANCE_BACKUP_VERSION = 12;
-const ACCEPTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+export const FINANCE_BACKUP_VERSION = 13;
+const ACCEPTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
 const HEX = /^#[0-9A-Fa-f]{6}$/;
 
 export type FinanceImportReport = {
@@ -220,6 +221,8 @@ export class FinanceExportService {
         reconciledMoment: a.reconciledMoment?.toISOString() ?? null,
         /** La cuenta con que abre FerFinance. */
         isDefault: a.defaultSince !== null,
+        /** El saldo en otra moneda de esta tarjeta. */
+        partOfId: a.partOfId ?? null,
         archivedAt: a.archivedAt?.toISOString() ?? null,
         createdAt: a.createdAt.toISOString(),
       })),
@@ -748,6 +751,7 @@ export class FinanceExportService {
     const byName = new Map(mine.map((a) => [normTitle(a.name), a.id]));
     const accountMap = new Map<string, string>();
     let hasDefault = mine.some((a) => a.defaultSince);
+    const parts: { id: string; card: string }[] = [];
     for (const r of list(value).filter(isObj)) {
       const srcId = str(r.id);
       const name = cleanText(r.name, 120);
@@ -840,8 +844,37 @@ export class FinanceExportService {
       accountMap.set(srcId, created.id);
       byName.set(normTitle(name), created.id);
       report.accounts++;
+      const card = str(r.partOfId);
+      if (card) parts.push({ id: created.id, card });
     }
+    for (const p of parts)
+      await this.linkPart(userId, p.id, accountMap.get(p.card));
     return accountMap;
+  }
+
+  /** Une un saldo recién traído con su tarjeta, si es una tarjeta que todavía no lleva esa moneda. */
+  private async linkPart(userId: string, id: string, cardId?: string) {
+    if (!cardId || cardId === id) return;
+    const [part, card] = await Promise.all(
+      [id, cardId].map((x) =>
+        this.prisma.financeAccount.findFirst({ where: { id: x, userId } }),
+      ),
+    );
+    if (!part || !card || card.partOfId || card.currency === part.currency)
+      return;
+    if (
+      [part, card].some((a) => a.kind !== FinanceAccountKind.CREDIT_CARD) ||
+      Boolean(card.archivedAt && !part.archivedAt)
+    )
+      return;
+    const taken = await this.prisma.financeAccount.count({
+      where: { userId, partOfId: cardId, currency: part.currency },
+    });
+    if (taken) return;
+    await this.prisma.financeAccount.update({
+      where: { id },
+      data: { partOfId: cardId },
+    });
   }
 
   /** Categorías: las de FerFinance por su clave; las tuyas por tipo, principal y nombre. */
