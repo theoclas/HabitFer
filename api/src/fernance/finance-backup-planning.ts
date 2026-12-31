@@ -23,7 +23,7 @@ import {
   validDateKey,
 } from '../export/export.utils';
 import { PrismaService } from '../prisma/prisma.service';
-import { occurrencesBetween } from './engine';
+import { maxInterval, occurrencesBetween } from './engine';
 import { ruleOf } from './fernance-recurring.service';
 import { decimalToNumber } from './fernance.utils';
 import {
@@ -662,7 +662,7 @@ async function importRecurrings(
           ? (maps.categoryMap.get(r.categoryId) ?? null)
           : null,
       frequency,
-      intervalCount: intIn(r.intervalCount, 1, 24) ?? 1,
+      intervalCount: intIn(r.intervalCount, 1, maxInterval(frequency)) ?? 1,
       dayOfMonth,
       secondDay,
       month:

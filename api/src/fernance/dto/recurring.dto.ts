@@ -86,11 +86,11 @@ export class CreateRecurringDto {
   @IsIn(RECURRENCES, FREQ_MSG)
   frequency!: Recurrence;
 
-  /** Cada cuántos meses (mensual) o años (anual). */
+  /** Cada cuántos meses (mensual), años (anual) o días («cada cierto número de días»). El motor revisa el tope. */
   @IsOptional()
   @IsInt({ message: 'Cada cuánto debe ser un número entero.' })
   @Min(1, { message: 'Cada cuánto debe ser al menos 1.' })
-  @Max(24, { message: 'Cada cuánto va hasta 24.' })
+  @Max(365, { message: 'Cada cuánto va hasta 365.' })
   intervalCount?: number;
 
   @IsOptional()
@@ -190,7 +190,7 @@ export class UpdateRecurringDto {
   @IsOptional()
   @IsInt({ message: 'Cada cuánto debe ser un número entero.' })
   @Min(1, { message: 'Cada cuánto debe ser al menos 1.' })
-  @Max(24, { message: 'Cada cuánto va hasta 24.' })
+  @Max(365, { message: 'Cada cuánto va hasta 365.' })
   intervalCount?: number;
 
   @IsOptional()

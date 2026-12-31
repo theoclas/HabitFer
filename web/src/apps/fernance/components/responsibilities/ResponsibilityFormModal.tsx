@@ -8,12 +8,13 @@ import { apiErrorMessage } from "../../../habitfer/format";
 import { createRecurring, updateRecurring } from "../../api";
 import { useFinanceContext } from "../../context/FinanceContext";
 import { currencyHasCents, formatMoneyIn, fullDate } from "../../money";
-import { dayPassed, fareNote, fareTotal, firstMonthly, firstYearly, monthName } from "../../responsibilities";
+import { dayPassed, fareNote, fareTotal, firstMonthly, firstYearly, MAX_DAYS, monthName } from "../../responsibilities";
 import type { Recurrence, Recurring, RecurringPayload, ResponsibilityPreset, WeekendShift } from "../../types";
 import { AccountChips } from "../AccountChips";
 import { CategoryChips } from "../CategoryPicker";
 import { Field } from "../credit/Field";
 import { MoneyInput } from "../MoneyInput";
+import { EveryDaysFields } from "../plan/EveryDaysFields";
 
 const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 
@@ -29,8 +30,8 @@ export const GROUP_ICONS: Record<string, string> = {
   otras: "📌",
 };
 
-/** Lo de siempre (cada mes, quincena, semana o año) y, si se edita algo hecho en Planear, lo que ya tenía. */
-const BASIC_FREQ: Recurrence[] = ["MONTHLY", "SEMIMONTHLY", "WEEKLY", "YEARLY"];
+/** Lo de siempre (cada mes, quincena, semana, año o cierto número de días) y, si se edita algo hecho en Planear, lo que ya tenía. */
+const BASIC_FREQ: Recurrence[] = ["MONTHLY", "SEMIMONTHLY", "WEEKLY", "YEARLY", "DAYS"];
 const WEEKEND: { value: WeekendShift; label: string }[] = [
   { value: "NONE", label: "Ese día" },
   { value: "BEFORE", label: "El viernes antes" },
@@ -43,6 +44,7 @@ const FREQ_LABEL: Record<Recurrence, string> = {
   YEARLY: "Cada año",
   BIWEEKLY: "Cada 14 días",
   ONCE: "Una vez",
+  DAYS: "Cada cierto número de días",
 };
 
 type Draft = {
@@ -53,6 +55,8 @@ type Draft = {
   accountId: string | null;
   categoryId: string | null;
   frequency: Recurrence;
+  /** Cada cuántos días, meses o años. */
+  intervalCount: number | null;
   dayOfMonth: number | null;
   secondDay: number | null;
   month: number | null;
@@ -79,6 +83,7 @@ function initial(r: Recurring | null, accountId: string | null): Draft {
       accountId: r.accountId,
       categoryId: r.categoryId,
       frequency: r.frequency,
+      intervalCount: r.intervalCount,
       dayOfMonth: r.dayOfMonth ?? Number(r.startDate.slice(8, 10)),
       secondDay: r.secondDay,
       month: r.month ?? (r.frequency === "YEARLY" ? Number(r.startDate.slice(5, 7)) : null),
@@ -100,6 +105,7 @@ function initial(r: Recurring | null, accountId: string | null): Draft {
     accountId,
     categoryId: null,
     frequency: "MONTHLY",
+    intervalCount: 1,
     dayOfMonth: Number(today.slice(8, 10)),
     secondDay: null,
     month: null,
@@ -124,6 +130,7 @@ function problem(d: Draft): string | null {
   if (d.frequency === "SEMIMONTHLY" && (!d.dayOfMonth || !d.secondDay || d.secondDay <= d.dayOfMonth))
     return "En la quincena, el segundo día va después del primero (por ejemplo, 15 y 30).";
   if (d.frequency === "YEARLY" && !d.month) return "Elige el mes en que lo pagas.";
+  if (d.frequency === "DAYS" && (!d.intervalCount || d.intervalCount < 1 || d.intervalCount > MAX_DAYS)) return `Escribe cada cuántos días (de 1 a ${MAX_DAYS}).`;
   if (d.endDate && d.endDate < d.startDate) return "La fecha final va después del inicio.";
   return null;
 }
@@ -188,7 +195,7 @@ export function ResponsibilityFormModal({ open, item = null, presets, presetKey 
   // Una nueva mensual (o quincenal) cuyo día ya pasó: ¿cuenta también la de este mes?
   const thisMonthPassed =
     !item && (freq === "MONTHLY" || freq === "SEMIMONTHLY") && !!d.dayOfMonth && dayPassed(d.dayOfMonth, today);
-  const startDate = item ? d.startDate : thisMonthPassed && d.includeThisMonth ? `${today.slice(0, 7)}-01` : freq === "WEEKLY" ? d.startDate : today;
+  const startDate = item ? d.startDate : thisMonthPassed && d.includeThisMonth ? `${today.slice(0, 7)}-01` : freq === "WEEKLY" || freq === "DAYS" ? d.startDate : today;
   const first =
     item || !d.dayOfMonth
       ? null
@@ -223,6 +230,7 @@ export function ResponsibilityFormModal({ open, item = null, presets, presetKey 
       accountId: d.accountId,
       categoryId: d.categoryId,
       frequency: freq,
+      intervalCount: d.intervalCount ?? 1,
       dayOfMonth: freq === "MONTHLY" || freq === "SEMIMONTHLY" || freq === "YEARLY" ? d.dayOfMonth : null,
       secondDay: freq === "SEMIMONTHLY" ? d.secondDay : null,
       month: freq === "YEARLY" ? d.month : null,
@@ -367,7 +375,7 @@ export function ResponsibilityFormModal({ open, item = null, presets, presetKey 
             </fieldset>
           )}
 
-          <Field id="ff-resp-amount" label={`Valor${freq === "YEARLY" ? " (cada año)" : freq === "SEMIMONTHLY" ? " (cada quincena)" : freq === "WEEKLY" ? " (cada semana)" : " (cada mes)"}${cents ? ` en ${currency}` : ""}`}>
+          <Field id="ff-resp-amount" label={`Valor${freq === "YEARLY" ? " (cada año)" : freq === "SEMIMONTHLY" ? " (cada quincena)" : freq === "WEEKLY" ? " (cada semana)" : freq === "DAYS" ? " (cada vez)" : " (cada mes)"}${cents ? ` en ${currency}` : ""}`}>
             <MoneyInput
               id="ff-resp-amount"
               key={cents ? "c" : "p"}
@@ -397,9 +405,11 @@ export function ResponsibilityFormModal({ open, item = null, presets, presetKey 
                     const f = o.value;
                     set({
                       frequency: f,
+                      // Lo que ya tenía si vuelve a su frecuencia; «cada 50» no se pasa de días a meses.
+                      intervalCount: item?.frequency === f ? item.intervalCount : f === "DAYS" ? null : 1,
                       ...(f === "SEMIMONTHLY" ? { dayOfMonth: d.dayOfMonth && d.dayOfMonth <= 15 ? d.dayOfMonth : 15, secondDay: d.secondDay ?? 30 } : {}),
                       ...(f === "YEARLY" ? { month: d.month ?? Number(today.slice(5, 7)) } : {}),
-                      ...(f === "WEEKLY" && !item ? { startDate: today } : {}),
+                      ...((f === "WEEKLY" || f === "DAYS") && !item ? { startDate: today } : {}),
                     });
                   }}
                 >
@@ -448,6 +458,16 @@ export function ResponsibilityFormModal({ open, item = null, presets, presetKey 
               )}
             </div>
           )}
+          {freq === "DAYS" && (
+            <EveryDaysFields
+              idPrefix="ff-resp"
+              days={d.intervalCount}
+              startDate={d.startDate}
+              startLabel={item ? "Contando desde" : "¿Cuándo lo vuelves a pagar?"}
+              onDays={(v) => set({ intervalCount: v })}
+              onStart={(v) => set({ startDate: v })}
+            />
+          )}
           {freq === "WEEKLY" && !item && (
             <Field id="ff-resp-start" label="Desde (ese día de la semana)">
               <DatePicker
@@ -495,7 +515,7 @@ export function ResponsibilityFormModal({ open, item = null, presets, presetKey 
                 label: "Más opciones",
                 children: (
                   <div className="ff-form-stack">
-                    {item && (
+                    {item && freq !== "DAYS" && (
                       <Field id="ff-resp-since" label="Desde">
                         <DatePicker
                           id="ff-resp-since"

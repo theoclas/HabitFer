@@ -1951,9 +1951,10 @@ article.ff-credit:focus-within { border-color: var(--ff-oro-fill); }
 .ff-resp-fare { border: 1px solid var(--ff-line); border-radius: 14px; padding: 10px 12px 12px; margin: 0; display: grid; gap: 8px; min-width: 0; }
 .ff-resp-fare legend { padding: 0 6px; font-weight: 700; font-size: 0.85rem; color: var(--ff-muted); }
 .ff-resp-fare__grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.ff-resp-fare__grid--2 { grid-template-columns: 1fr 1fr; }
 @media (max-width: 560px) {
   .ff-resp-fare__grid { grid-template-columns: 1fr 1fr; }
-  .ff-resp-fare__grid > :first-child { grid-column: 1 / -1; }
+  .ff-resp-fare__grid:not(.ff-resp-fare__grid--2) > :first-child { grid-column: 1 / -1; }
 }
 .ff-plan-note { grid-column: 1 / -1; }
 .ff-plan-note a { color: var(--ff-oro); font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }

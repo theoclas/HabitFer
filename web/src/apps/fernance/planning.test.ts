@@ -34,6 +34,8 @@ describe("recurrenceText", () => {
     assert.equal(recurrenceText({ ...base, frequency: "WEEKLY" }), "Cada semana (los lunes)");
     assert.equal(recurrenceText({ ...base, frequency: "YEARLY", month: 6, dayOfMonth: 20 }), "Cada año, el 20 de junio");
     assert.equal(recurrenceText({ ...base, frequency: "ONCE" }), "Una vez, el 4 de enero de 2027");
+    assert.equal(recurrenceText({ ...base, frequency: "DAYS", intervalCount: 40 }), "Cada 40 días (desde el 4 de enero)");
+    assert.equal(recurrenceText({ ...base, frequency: "DAYS" }), "Todos los días");
   });
 });
 

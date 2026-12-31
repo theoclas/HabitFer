@@ -57,6 +57,8 @@ export function recurrenceText(r: Pick<Recurring, "frequency" | "intervalCount" 
       return r.intervalCount > 1 ? `Cada ${r.intervalCount} meses, el día ${day}` : `Cada mes, el día ${day}`;
     case "YEARLY":
       return `Cada año, el ${day} de ${MONTHS[(r.month ?? mo) - 1]}`;
+    case "DAYS":
+      return r.intervalCount > 1 ? `Cada ${r.intervalCount} días (desde el ${d} de ${MONTHS[mo - 1]})` : "Todos los días";
     default:
       return "";
   }

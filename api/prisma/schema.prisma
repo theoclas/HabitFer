@@ -1757,6 +1757,8 @@ enum FinanceRecurrence {
   SEMIMONTHLY
   MONTHLY
   YEARLY
+  /// Cada cierto número de días (`intervalCount`), contados desde el inicio: lo que dura un bulto de comida, 50 días.
+  DAYS
 }
 
 /// Si la fecha cae en sábado o domingo: igual, el viernes antes o el lunes después.

@@ -7,11 +7,13 @@ import { createRecurring, updateRecurring } from "../../api";
 import { useFinanceContext } from "../../context/FinanceContext";
 import { autoExtraRecurring } from "../../income";
 import { currencyHasCents } from "../../money";
+import { MAX_DAYS } from "../../responsibilities";
 import { RECURRENCE_LABELS, RECURRING_TYPE_LABELS, type Recurrence, type Recurring, type RecurringPayload, type RecurringType, type WeekendShift } from "../../types";
 import { AccountChips } from "../AccountChips";
 import { CategoryChips } from "../CategoryPicker";
 import { Field } from "../credit/Field";
 import { MoneyInput } from "../MoneyInput";
+import { EveryDaysFields } from "./EveryDaysFields";
 
 const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 
@@ -24,6 +26,8 @@ type Draft = {
   toAccountId: string | null;
   categoryId: string | null;
   frequency: Recurrence;
+  /** Cada cuántos días, meses o años. */
+  intervalCount: number | null;
   dayOfMonth: number | null;
   secondDay: number | null;
   month: number | null;
@@ -47,6 +51,7 @@ function initial(r: Recurring | null, defaults: { type?: RecurringType; accountI
       toAccountId: r.toAccountId,
       categoryId: r.categoryId,
       frequency: r.frequency,
+      intervalCount: r.intervalCount,
       dayOfMonth: r.dayOfMonth,
       secondDay: r.secondDay,
       month: r.month,
@@ -67,6 +72,7 @@ function initial(r: Recurring | null, defaults: { type?: RecurringType; accountI
     toAccountId: null,
     categoryId: null,
     frequency: "MONTHLY",
+    intervalCount: 1,
     dayOfMonth: Number(today.slice(8, 10)),
     secondDay: null,
     month: null,
@@ -87,6 +93,7 @@ function problem(d: Draft): string | null {
   if (d.type === "TRANSFER" && (!d.toAccountId || d.toAccountId === d.accountId)) return "Elige a qué cuenta va.";
   if (d.frequency === "SEMIMONTHLY" && (!d.dayOfMonth || !d.secondDay || d.secondDay <= d.dayOfMonth))
     return "En la quincena, el segundo día va después del primero (por ejemplo, 15 y 30).";
+  if (d.frequency === "DAYS" && (!d.intervalCount || d.intervalCount < 1 || d.intervalCount > MAX_DAYS)) return `Escribe cada cuántos días (de 1 a ${MAX_DAYS}).`;
   if (d.endDate && d.endDate < d.startDate) return "La fecha final va después del inicio.";
   return null;
 }
@@ -129,7 +136,8 @@ export function RecurringFormModal({ open, recurring = null, defaults = {}, onCl
     if (err || !d.accountId || !d.amount) return;
     setSaving(true);
     const payload: RecurringPayload = {
-      type: d.type,
+      // El tipo no se cambia después (un ingreso que pasa a gasto es otro fijo): la API no lo acepta al editar.
+      ...(recurring ? {} : { type: d.type }),
       name: d.name.trim(),
       amount: d.amount,
       estimated: d.estimated,
@@ -137,6 +145,7 @@ export function RecurringFormModal({ open, recurring = null, defaults = {}, onCl
       toAccountId: d.type === "TRANSFER" ? d.toAccountId : null,
       categoryId: d.type === "TRANSFER" ? null : d.categoryId,
       frequency: d.frequency,
+      intervalCount: d.intervalCount ?? 1,
       dayOfMonth: d.frequency === "MONTHLY" || d.frequency === "SEMIMONTHLY" || d.frequency === "YEARLY" ? d.dayOfMonth : null,
       secondDay: d.frequency === "SEMIMONTHLY" ? d.secondDay : null,
       month: d.frequency === "YEARLY" ? d.month : null,
@@ -180,6 +189,7 @@ export function RecurringFormModal({ open, recurring = null, defaults = {}, onCl
           block
           aria-label="Qué es"
           value={d.type}
+          disabled={!!recurring}
           onChange={(v) => set({ type: v as RecurringType, categoryId: null })}
           options={(Object.keys(RECURRING_TYPE_LABELS) as RecurringType[]).map((t) => ({ value: t, label: RECURRING_TYPE_LABELS[t] }))}
         />
@@ -240,6 +250,8 @@ export function RecurringFormModal({ open, recurring = null, defaults = {}, onCl
                 const day = Number(d.startDate.slice(8, 10));
                 set({
                   frequency: v,
+                  // Lo que ya tenía si vuelve a su frecuencia; «cada 50» no se pasa de días a meses.
+                  intervalCount: recurring?.frequency === v ? recurring.intervalCount : v === "DAYS" ? null : 1,
                   ...(v === "SEMIMONTHLY" ? { dayOfMonth: d.dayOfMonth && d.dayOfMonth <= 15 ? d.dayOfMonth : 15, secondDay: 30 } : {}),
                   ...(v === "MONTHLY" ? { dayOfMonth: d.dayOfMonth ?? day } : {}),
                   ...(v === "YEARLY" ? { month: d.month ?? Number(d.startDate.slice(5, 7)), dayOfMonth: d.dayOfMonth ?? day } : {}),
@@ -249,7 +261,7 @@ export function RecurringFormModal({ open, recurring = null, defaults = {}, onCl
               style={{ width: "100%" }}
             />
           </Field>
-          <Field id="ff-rec-start" label={freq === "ONCE" ? "Fecha" : freq === "WEEKLY" || freq === "BIWEEKLY" ? "Desde (ese día de la semana)" : "Desde"}>
+          {freq !== "DAYS" && <Field id="ff-rec-start" label={freq === "ONCE" ? "Fecha" : freq === "WEEKLY" || freq === "BIWEEKLY" ? "Desde (ese día de la semana)" : "Desde"}>
             <DatePicker
               id="ff-rec-start"
               value={dayjs(d.startDate)}
@@ -258,8 +270,18 @@ export function RecurringFormModal({ open, recurring = null, defaults = {}, onCl
               allowClear={false}
               style={{ width: "100%" }}
             />
-          </Field>
+          </Field>}
         </div>
+        {freq === "DAYS" && (
+          <EveryDaysFields
+            idPrefix="ff-rec"
+            days={d.intervalCount}
+            startDate={d.startDate}
+            startLabel={recurring ? "Contando desde" : "¿Cuándo toca la próxima?"}
+            onDays={(v) => set({ intervalCount: v })}
+            onStart={(v) => set({ startDate: v })}
+          />
+        )}
         {(freq === "MONTHLY" || freq === "SEMIMONTHLY" || freq === "YEARLY") && (
           <div className="ff-grid2">
             {freq === "YEARLY" && (

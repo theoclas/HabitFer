@@ -374,7 +374,12 @@ export class FernanceRecurringService {
         toAccountId: pick(dto.toAccountId, row.toAccountId),
         categoryId: pick(dto.categoryId, row.categoryId),
         frequency: (dto.frequency ?? row.frequency) as FinanceRecurrence,
-        intervalCount: dto.intervalCount ?? row.intervalCount,
+        // Al cambiar de «cada 50 días» a «cada mes» el 50 no se hereda.
+        intervalCount:
+          dto.intervalCount ??
+          (dto.frequency && (dto.frequency as string) !== row.frequency
+            ? 1
+            : row.intervalCount),
         dayOfMonth: pick(dto.dayOfMonth, row.dayOfMonth),
         secondDay: pick(dto.secondDay, row.secondDay),
         month: pick(dto.month, row.month),

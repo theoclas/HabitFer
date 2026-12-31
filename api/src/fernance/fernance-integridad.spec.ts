@@ -866,6 +866,64 @@ describe('Responsabilidades pagadas con un gasto ya anotado', () => {
   });
 });
 
+describe('Un gasto cada cierto número de días', () => {
+  const setup = async () => {
+    const w = world();
+    const a = await w.account('Ahorros', { openingBalance: 3_000_000 });
+    jest.setSystemTime(new Date(2026, 11, 1, 10, 0, 0));
+    const food = await w.recurring.create('u1', {
+      type: 'EXPENSE',
+      name: 'Comida del gato',
+      amount: 120_000,
+      accountId: a.id,
+      frequency: 'DAYS',
+      intervalCount: 40,
+      startDate: '2026-12-10',
+    } as never);
+    return { ...w, a, food };
+  };
+
+  it('toca cada 40 días, pesa menos de una vez al mes y al confirmarlo se resta una sola vez', async () => {
+    const w = await setup();
+    expect(w.food).toMatchObject({
+      frequency: 'DAYS',
+      intervalCount: 40,
+      monthly: 91_250,
+      next: { dueDate: '2026-12-10' },
+    });
+    jest.setSystemTime(new Date(2026, 11, 20, 10, 0, 0));
+    await w.recurring.confirm('u1', w.food.id, { dueDate: '2026-12-10' });
+    expect(await w.today(w.a.id)).toBe(2_880_000);
+    const after = await w.recurring.getOne('u1', w.food.id);
+    expect(after.pending).toHaveLength(0);
+    expect(after.next?.dueDate).toBe('2027-01-19');
+    await expect(
+      w.recurring.confirm('u1', w.food.id, { dueDate: '2026-12-15' }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('al pasarlo a cada mes no hereda los 40, y no acepta más de 365 días', async () => {
+    const w = await setup();
+    const update = (dto: Row) =>
+      w.recurring.update('u1', w.food.id, dto as never);
+    await expect(update({ intervalCount: 366 })).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(await update({ amount: 130_000 })).toMatchObject({
+      intervalCount: 40,
+    });
+    expect(await update({ frequency: 'MONTHLY' })).toMatchObject({
+      frequency: 'MONTHLY',
+      intervalCount: 1,
+      monthly: 130_000,
+    });
+    // Y un fijo de cada mes no acepta «cada 40 meses».
+    await expect(update({ intervalCount: 40 })).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+  });
+});
+
 describe('Borrar una cuenta para siempre', () => {
   it('las transferencias quedan como ajuste, por lo que de verdad entró o salió', async () => {
     const w = world();

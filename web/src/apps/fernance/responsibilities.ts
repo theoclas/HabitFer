@@ -81,6 +81,23 @@ export function fareNote(fare: number, trips: number, days: number, money: (v: n
   return `Pasaje ${money(fare)} × ${trips} ${trips === 1 ? "viaje" : "viajes"} al día × ${days} ${days === 1 ? "día" : "días"}`;
 }
 
+/** Hasta cuántos días va «cada cierto número de días» (el mismo tope de la API). */
+export const MAX_DAYS = 365;
+
+/** Cuántos días completos dura algo que se gasta de a poco: un bulto de 10 kg a 250 g al día dura 40. null si falta algo. */
+export function supplyDays(kilos: number | null | undefined, gramsPerDay: number | null | undefined): number | null {
+  if (!kilos || !gramsPerDay || !(kilos > 0) || !(gramsPerDay > 0)) return null;
+  // En gramos enteros, para que 0,3 kg no se vuelva 299,99.
+  const days = Math.floor(Math.round(kilos * 1000) / gramsPerDay);
+  return days >= 1 && days <= MAX_DAYS ? days : null;
+}
+
+/** La fecha `days` días después («2027-01-01», 50 → «2027-02-20»). */
+export function plusDays(key: string, days: number): string {
+  const [y, m, d] = key.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
 const isOpen = (o: ResponsibilityOccurrence) => o.status !== "PAID" && o.status !== "SKIPPED";
 
 /**

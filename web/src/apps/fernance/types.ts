@@ -1782,7 +1782,7 @@ export type RedeferPreview = {
 
 /* Lo que se repite */
 export type RecurringType = "INCOME" | "EXPENSE" | "TRANSFER";
-export type Recurrence = "ONCE" | "WEEKLY" | "BIWEEKLY" | "SEMIMONTHLY" | "MONTHLY" | "YEARLY";
+export type Recurrence = "ONCE" | "WEEKLY" | "BIWEEKLY" | "SEMIMONTHLY" | "MONTHLY" | "YEARLY" | "DAYS";
 export type WeekendShift = "NONE" | "BEFORE" | "AFTER";
 export const RECURRENCE_LABELS: Record<Recurrence, string> = {
   ONCE: "Una vez",
@@ -1791,6 +1791,7 @@ export const RECURRENCE_LABELS: Record<Recurrence, string> = {
   SEMIMONTHLY: "Cada quincena",
   MONTHLY: "Cada mes",
   YEARLY: "Cada año",
+  DAYS: "Cada cierto número de días",
 };
 export const RECURRING_TYPE_LABELS: Record<RecurringType, string> = { INCOME: "Ingreso", EXPENSE: "Gasto", TRANSFER: "Transferencia" };
 export type Occurrence = { dueDate: string; date: string };

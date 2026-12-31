@@ -134,6 +134,51 @@ describe('fijos: fechas que se repiten', () => {
     ).toEqual(['2027-01-10', '2027-04-10', '2027-07-10', '2027-10-10']);
   });
 
+  it('cada cierto número de días se cuenta desde el inicio, aunque cambien los meses y el año', () => {
+    const rule: RecurrenceRule = {
+      frequency: 'DAYS',
+      startDate: '2027-01-10',
+      intervalCount: 40,
+    };
+    expect(dues(rule, '2027-01-01', '2027-06-30')).toEqual([
+      '2027-01-10',
+      '2027-02-19',
+      '2027-03-31',
+      '2027-05-10',
+      '2027-06-19',
+    ]);
+    // Un mes entero sin que toque, y mirando desde lejos del inicio.
+    expect(dues(rule, '2027-04-01', '2027-04-30')).toEqual([]);
+    expect(nextOccurrence(rule, '2027-04-01')?.dueDate).toBe('2027-05-10');
+    expect(isOccurrenceDue(rule, '2027-05-10')).toBe(true);
+    expect(isOccurrenceDue(rule, '2027-05-11')).toBe(false);
+    // Todos los días, muchos años después: no se corta.
+    expect(
+      dues(
+        { frequency: 'DAYS', startDate: '2020-01-01' },
+        '2030-03-01',
+        '2030-03-03',
+      ),
+    ).toEqual(['2030-03-01', '2030-03-02', '2030-03-03']);
+    expect(
+      dues({ ...rule, endDate: '2027-03-01' }, '2027-01-01', '2027-12-31'),
+    ).toEqual(['2027-01-10', '2027-02-19']);
+  });
+
+  it('el tope de «cada cuánto» es 365 en días y 24 en meses o años', () => {
+    const en = (frequency: 'DAYS' | 'MONTHLY', intervalCount: number) => () =>
+      dues(
+        { frequency, startDate: '2027-01-10', intervalCount },
+        '2027-01-01',
+        '2027-01-31',
+      );
+    expect(en('DAYS', 365)).not.toThrow();
+    expect(en('DAYS', 366)).toThrow('El número de días va de 1 a 365.');
+    expect(en('DAYS', 0)).toThrow();
+    expect(en('MONTHLY', 24)).not.toThrow();
+    expect(en('MONTHLY', 25)).toThrow('Cada cuánto se repite va de 1 a 24.');
+  });
+
   it('si cae en fin de semana se corre al viernes o al lunes, y la llave sigue siendo el día que le tocaba', () => {
     // El 30 de enero de 2027 es sábado.
     expect(shiftWeekend('2027-01-30', 'BEFORE')).toBe('2027-01-29');
@@ -165,6 +210,10 @@ describe('fijos: fechas que se repiten', () => {
     expect(timesPerMonth({ frequency: 'YEARLY' })).toBeCloseTo(1 / 12, 6);
     expect(timesPerMonth({ frequency: 'MONTHLY', intervalCount: 2 })).toBe(0.5);
     expect(timesPerMonth({ frequency: 'ONCE' })).toBe(0);
+    expect(timesPerMonth({ frequency: 'DAYS', intervalCount: 40 })).toBeCloseTo(
+      0.7604,
+      4,
+    );
   });
 
   it('rechaza datos que no tienen sentido', () => {

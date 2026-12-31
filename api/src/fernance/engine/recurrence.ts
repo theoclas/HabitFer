@@ -13,6 +13,8 @@ export const RECURRENCES = [
   'SEMIMONTHLY',
   'MONTHLY',
   'YEARLY',
+  /** Cada cierto número de días contados desde el inicio (lo que dura un bulto de comida). */
+  'DAYS',
 ] as const;
 export type Recurrence = (typeof RECURRENCES)[number];
 
@@ -24,7 +26,7 @@ export interface RecurrenceRule {
   startDate: DateKey;
   /** Hasta (incluida), por la fecha que le toca. */
   endDate?: DateKey | null;
-  /** MONTHLY: cada cuántos meses; YEARLY: cada cuántos años. 1 por defecto. */
+  /** MONTHLY: cada cuántos meses; YEARLY: cada cuántos años; DAYS: cada cuántos días. 1 por defecto. */
   intervalCount?: number | null;
   /** Día del mes (31 = el último). Por defecto, el de `startDate`. En la quincena, el primero de los dos. */
   dayOfMonth?: number | null;
@@ -40,6 +42,11 @@ export interface Occurrence {
   dueDate: DateKey;
   /** La fecha real: la misma, o el viernes antes o el lunes después si cae en fin de semana. */
   date: DateKey;
+}
+
+/** Hasta cuánto va «cada cuánto»: 24 meses o años, o 365 días. */
+export function maxInterval(frequency: Recurrence): number {
+  return frequency === 'DAYS' ? 365 : 24;
 }
 
 /** Lo máximo que se genera de una vez (un fijo semanal en 10 años son unas 520). */
@@ -126,10 +133,13 @@ function checkRule(rule: RecurrenceRule) {
   )
     throw new EngineError('INVALID_INPUT', 'El mes va de 1 a 12.', 'month');
   const n = rule.intervalCount ?? 1;
-  if (!Number.isInteger(n) || n < 1 || n > 24)
+  const max = maxInterval(rule.frequency);
+  if (!Number.isInteger(n) || n < 1 || n > max)
     throw new EngineError(
       'INVALID_INPUT',
-      'Cada cuánto se repite va de 1 a 24.',
+      rule.frequency === 'DAYS'
+        ? `El número de días va de 1 a ${max}.`
+        : `Cada cuánto se repite va de 1 a ${max}.`,
       'intervalCount',
     );
 }
@@ -161,6 +171,9 @@ function* nominalDates(
       }
       return;
     }
+    case 'DAYS':
+      for (let key = start; key <= end; key = addDaysKey(key, every)) yield key;
+      return;
     case 'SEMIMONTHLY': {
       const d1 = rule.dayOfMonth ?? 15;
       const d2 = rule.secondDay ?? 30;
@@ -269,5 +282,7 @@ export function timesPerMonth(
       return 1 / every;
     case 'YEARLY':
       return 1 / (12 * every);
+    case 'DAYS':
+      return 365 / 12 / every;
   }
 }

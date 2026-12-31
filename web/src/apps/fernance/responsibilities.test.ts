@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { dayMonth, dayPassed, fareNote, fareTotal, firstMonthly, firstYearly, monthName, occurrenceText, paidShare, payableOccurrence, shownDate } from "./responsibilities.ts";
+import { dayMonth, dayPassed, fareNote, fareTotal, firstMonthly, firstYearly, monthName, occurrenceText, paidShare, payableOccurrence, plusDays, shownDate, supplyDays } from "./responsibilities.ts";
 
 const occ = (over: Record<string, unknown>) => ({
   dueDate: "2026-12-10",
@@ -38,6 +38,26 @@ describe("fechas de las responsabilidades", () => {
   it("textos cortos de fecha", () => {
     assert.equal(dayMonth("2026-12-05"), "5 dic");
     assert.equal(monthName("2026-12"), "diciembre");
+  });
+});
+
+describe("cuánto dura algo que se gasta de a poco", () => {
+  it("kilos ÷ gramos al día, en días completos", () => {
+    assert.equal(supplyDays(10, 250), 40);
+    assert.equal(supplyDays(2, 150), 13);
+    // 0,3 kg son 300 g exactos, no 299,99.
+    assert.equal(supplyDays(0.3, 100), 3);
+    assert.equal(supplyDays(1.1, 100), 11);
+  });
+  it("si falta algo o no da entre 1 y 365 días, no calcula", () => {
+    assert.equal(supplyDays(null, 250), null);
+    assert.equal(supplyDays(10, 0), null);
+    assert.equal(supplyDays(0.1, 250), null);
+    assert.equal(supplyDays(400, 1000), null);
+  });
+  it("la fecha tantos días después, aunque cambie de mes o de año", () => {
+    assert.equal(plusDays("2027-01-10", 40), "2027-02-19");
+    assert.equal(plusDays("2027-12-20", 40), "2028-01-29");
   });
 });
 

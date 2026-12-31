@@ -2570,6 +2570,25 @@ a 1280 px en claro.
   `habitfer-web:397cbe4`.
 - No se revisó con la sesión de la persona.
 
+## Fijos cada cierto número de días (31 dic 2026)
+
+Hay gastos que no van por meses: un bulto de comida para la mascota dura lo que dura. Ahora un fijo o una responsabilidad se
+puede repetir «Cada cierto número de días» (de 1 a 365), contados desde la fecha que se escoja.
+
+- **Motor:** `DAYS` en `engine/recurrence.ts`. El calendario, la proyección, las quincenas y las responsabilidades lo toman de
+  ahí. Para el promedio del mes pesa 365 ÷ 12 ÷ días. El tope es 365 en días y sigue en 24 en meses y años.
+- **La cuenta de cuánto dura:** se escriben los kilos del bulto y los gramos al día, y los días se llenan solos (días completos).
+  Solo llena el campo: se guarda el número de días.
+- **Al cambiar de frecuencia** no se hereda el número: de «cada 40 días» a «cada mes» queda en cada mes.
+- **Formularios:** `EveryDaysFields.tsx`, el mismo en Responsabilidades y en Planear.
+- **Error de antes, corregido:** en Planear › Fijos, editar un fijo no se podía guardar («property type should not exist»),
+  porque la web mandaba el tipo y la API no lo acepta al editar. Ahora no lo manda y el tipo sale fijo al editar.
+
+**Base de datos:** un valor nuevo al final de una lista, [`ferfinance-esquema-cada-dias.md`](ferfinance-esquema-cada-dias.md).
+
+**Pruebas:** las fechas aunque cambien el mes y el año, el tope, el promedio, confirmar sin restar dos veces, el cambio de
+frecuencia y la cuenta de los días. En el navegador, con datos inventados, a 375 px en oscuro y a 1280 px en claro. Sin desplegar.
+
 ## Cómo desplegar (cada fase, con el «sí» de la persona)
 
 1. Revisar qué más trae `main` desde el último despliegue.
