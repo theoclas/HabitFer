@@ -2514,7 +2514,17 @@ completo hasta la fecha límite, así que contaba dos veces. Ahora `alreadyPaid`
 **Base de datos:** sin cambios. La copia de seguridad lleva el día.
 
 **Pruebas:** `engine-dia-de-pago.spec.ts`, `fernance-quincenas.spec.ts` y `planning.test.ts`. En el navegador, con datos
-inventados, a 375 y 1280 px, en claro y en oscuro. **Sin desplegar todavía.**
+inventados, a 375 y 1280 px, en claro y en oscuro.
+
+**Despliegue (31 dic 2026, 397cbe4):**
+
+- Diff en seco: vacío. Conteos y huellas de las 26 tablas iguales antes y después.
+- Cifras, solo leyendo: 51.915 iguales y 18 distintas. Las 18 son el mismo abono, que pasa del mes de la fecha límite al mes en
+  que se paga.
+- La API arrancó sin errores ni reinicios, la ruta nueva responde 401 sin sesión y la web publicada trae la pantalla nueva.
+- Respaldo: `~/backups/habitfer-antes-ff-quincenas-20261231-174851.sql`. Para volver atrás: `habitfer-api:57a764c` y
+  `habitfer-web:57a764c`.
+- No se revisó con la sesión de la persona.
 
 ## Cómo desplegar (cada fase, con el «sí» de la persona)
 
