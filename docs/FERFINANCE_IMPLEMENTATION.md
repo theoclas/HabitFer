@@ -2526,6 +2526,43 @@ inventados, a 375 y 1280 px, en claro y en oscuro.
   `habitfer-web:57a764c`.
 - No se revisó con la sesión de la persona.
 
+## Tarjeta a cuotas: lo pagado cuenta una vez y lo de más baja la deuda (31 dic 2026)
+
+**Lo que estaba mal** en una tarjeta con compras a cuotas (`DETAILED`):
+
+1. Al registrar el pago, la app volvía a pedir la cuota hasta que pasaba la fecha límite.
+2. Lo pagado de más no bajaba las cuotas que seguían: conservaban los intereses del principio.
+3. Si se difería después de un corte, el próximo pago salía en cero, en una fecha sin cuota.
+
+**Causa:** `cardDues` entregaba la tabla original de cada compra, sin mirar los pagos.
+
+**Ahora:**
+
+- `engine/card-extra.ts` tiene la regla, una sola para la tabla de cuotas y para la proyección. El pago cubre primero lo que
+  pidió el mes (el extracto, si se anotó; si no, las cuotas y el cargo) y lo comprado de contado. Lo que sobra baja el capital.
+- Nunca baja más de lo que dice el saldo de la tarjeta. Entre varias compras se reparte según lo que falta de cada una.
+- Después del abono hay dos opciones, y la persona escoge en «Compras» lo que hace su banco:
+
+| Opción | Capital de cada cuota | Resultado |
+|---|---|---|
+| Baja la cuota | Capital de la tabla × lo que falta ÷ lo que faltaba | Misma fecha final |
+| Deja la cuota | El de la tabla; en cuota fija, más lo que baja de intereses | Termina antes |
+
+- En las dos, los intereses bajan en la misma proporción que el capital. Sin escoger, se cuenta con que la cuota no baja: así la
+  app no promete un pago menor del que puede llegar. Se dice que es un estimado.
+- Los intereses de las cuotas que ya pasaron no están en el saldo hasta que se cuadra con el banco. La tarjeta lo explica y ya
+  no muestra el aviso de que las compras suman más que la deuda.
+- Sin pagos de más, las cuotas dan lo mismo que antes. Los créditos no cambian.
+
+**Base de datos:** una columna nueva, [`ferfinance-esquema-tarjeta-a-cuotas.md`](ferfinance-esquema-tarjeta-a-cuotas.md). Va en
+la copia de seguridad.
+
+**Pruebas:** `fernance-tarjeta-a-cuotas.spec.ts` (planear, pagar, que pase la fecha, las dos opciones, pago incompleto, antes del
+primer corte, compras de contado, extracto, cuota fija y quincenas). En el navegador, con datos inventados, a 375 px en oscuro y
+a 1280 px en claro.
+
+**Despliegue:** pendiente del «sí» de la persona.
+
 ## Cómo desplegar (cada fase, con el «sí» de la persona)
 
 1. Revisar qué más trae `main` desde el último despliegue.

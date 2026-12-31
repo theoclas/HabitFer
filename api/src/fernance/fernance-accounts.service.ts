@@ -256,6 +256,7 @@ export class FernanceAccountsService {
           dueDay: profile.dueDay,
           franchise: profile.franchise,
           payFromAccountId: profile.payFromAccountId,
+          extraEffect: profile.extraEffect,
         },
       });
   }

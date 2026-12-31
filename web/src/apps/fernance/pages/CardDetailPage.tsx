@@ -1,9 +1,9 @@
 import { ArrowLeftOutlined, CheckOutlined, DeleteOutlined, DollarOutlined, EditOutlined, PlusOutlined, SettingOutlined, StopOutlined, SwapOutlined, UnorderedListOutlined } from "@ant-design/icons";
-import { App, Button, Segmented, Skeleton } from "antd";
+import { App, Button, Segmented, Select, Skeleton } from "antd";
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { apiErrorMessage } from "../../habitfer/format";
-import { cancelCardPurchase, deleteCardPurchase, deleteCardStatement, fetchCard } from "../api";
+import { cancelCardPurchase, deleteCardPurchase, deleteCardStatement, fetchCard, saveCardProfile } from "../api";
 import { currencyTitle, currencyWord } from "../card-currencies";
 import { EmptyState } from "../components/bits";
 import { CardPayModal } from "../components/card/CardPayModal";
@@ -17,7 +17,7 @@ import { PlanEditor } from "../components/plan/PlanEditor";
 import { ReconcileModal } from "../components/ReconcileModal";
 import { useFinanceContext } from "../context/FinanceContext";
 import { formatMoneyIn, fullDate } from "../money";
-import { PURCHASE_KIND_LABELS, PURCHASE_STATUS_LABELS, STATEMENT_STATUS_LABELS, type CardDetail, type CardNextPayment, type CardPurchase, type CardStatement, type StatementStatus } from "../types";
+import { PURCHASE_KIND_LABELS, PURCHASE_STATUS_LABELS, STATEMENT_STATUS_LABELS, type CardDetail, type CardExtraEffect, type CardNextPayment, type CardPurchase, type CardStatement, type StatementStatus } from "../types";
 
 const BASE = "/app/fernance";
 type Tab = "resumen" | "compras" | "extractos" | "plan";
@@ -55,6 +55,7 @@ export function CardDetailPage() {
   const [reconcileOpen, setReconcileOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
   const [openPurchase, setOpenPurchase] = useState<string | null>(null);
+  const [savingExtra, setSavingExtra] = useState(false);
 
   const load = useCallback(async () => {
     if (!accountId) return;
@@ -119,7 +120,10 @@ export function CardDetailPage() {
   const next = card.next;
   const st = card.latestStatement;
   // Las fechas que ya cubre el extracto salen en cero: no se muestran.
-  const upcomingDues = card.dues.filter((d) => d.amount > 0);
+  // La cuota que viene, con lo que ya le pagaste descontado.
+  const upcomingDues = card.dues
+    .map((d) => (next?.source === "ESTIMATE" && next.paid && d.date === next.date ? { ...d, amount: next.total ?? d.amount } : d))
+    .filter((d) => d.amount > 0);
   const payFromId = main.payFrom && !main.payFrom.archived ? main.payFrom.id : null;
   const pay = () => (both ? setPayOpen(true) : openQuickAdd({ type: "TRANSFER", toAccountId: card.id, ...(payFromId ? { accountId: payFromId } : {}) }));
   const chooseCurrency = (c: CardDetail) => setParam("moneda", c.id === main.id ? null : c.currency);
@@ -144,6 +148,18 @@ export function CardDetailPage() {
         }
       },
     });
+
+  const chooseExtra = async (extraEffect: CardExtraEffect | null) => {
+    setSavingExtra(true);
+    try {
+      changed(await saveCardProfile(main.id, { extraEffect }));
+      message.success("Guardado: ya se recalcularon las cuotas");
+    } catch (err) {
+      message.error(apiErrorMessage(err, "No se pudo guardar"));
+    } finally {
+      setSavingExtra(false);
+    }
+  };
 
   const cancelPurchase = (p: CardPurchase) =>
     modal.confirm({
@@ -393,7 +409,22 @@ export function CardDetailPage() {
                     </>
                   ) : next.source === "ESTIMATE" && card.estimate ? (
                     <span>
-                      Cerca de <b>{fm(card.estimate.total)}</b> (cuotas de tus compras{card.estimate.handlingFee ? " y cuota de manejo" : ""})
+                      {next.paid && !next.total ? (
+                        <>
+                          Ya pagaste <b>{fm(next.paid)}</b>: este pago está listo
+                        </>
+                      ) : (
+                        <>
+                          Cerca de <b>{fm(next.total)}</b>
+                          {next.paid ? ` (ya pagaste ${fm(next.paid)})` : ` (cuotas de tus compras${card.estimate.handlingFee ? " y cuota de manejo" : ""})`}
+                        </>
+                      )}
+                      {next.planned !== null && next.planned > (next.total ?? 0) ? (
+                        <>
+                          . Planeas pagar <b>{fm(next.planned)}</b>
+                          {next.payOn ? <> el <b>{fullDate(next.payOn)}</b></> : null}
+                        </>
+                      ) : null}
                     </span>
                   ) : next.planned !== null ? (
                     <span>
@@ -520,6 +551,27 @@ export function CardDetailPage() {
               </ul>
             </div>
           )}
+          {active.some((p) => p.installments > 1) && (
+            <div className="ff-field">
+              <label className="ff-field__label" htmlFor="ff-card-extra">
+                Si pagas más que la cuota, el banco…
+              </label>
+              <Select
+                id="ff-card-extra"
+                value={main.profile?.extraEffect ?? "UNKNOWN"}
+                loading={savingExtra}
+                disabled={savingExtra || main.archived}
+                onChange={(v: CardExtraEffect | "UNKNOWN") => void chooseExtra(v === "UNKNOWN" ? null : v)}
+                options={[
+                  { value: "UNKNOWN", label: "No sé todavía" },
+                  { value: "REDUCE_INSTALLMENT", label: "Baja la cuota (terminas en la misma fecha)" },
+                  { value: "REDUCE_TERM", label: "Deja la cuota (terminas antes)" },
+                ]}
+                style={{ width: "100%", maxWidth: 420 }}
+              />
+              <p className="ff-field__extra">Cambia las cuotas que faltan y lo que se proyecta (estimado). Si no sabes, pregúntale al banco.</p>
+            </div>
+          )}
           {card.purchaseList.length === 0 ? (
             <EmptyState title="Sin compras a cuotas">
               Anota tus compras diferidas y FerFinance te dice cuánto pagas de cada una cada mes, cuántos intereses y cuándo terminas.
@@ -529,6 +581,7 @@ export function CardDetailPage() {
               {[...active, ...closed].map((p) => {
                 const s = p.state;
                 const isOpen = openPurchase === p.id;
+                const extra = (p.schedule?.rows ?? []).reduce((t, r) => t + (r.extra ?? 0), 0);
                 return (
                   <li key={p.id} className={`ff-purchase${p.status !== "ACTIVE" ? " is-closed" : ""}`}>
                     <div className="ff-purchase__top">
@@ -557,6 +610,7 @@ export function CardDetailPage() {
                         </span>
                       </>
                     )}
+                    {p.status === "ACTIVE" && extra > 0 && <span className="ff-row__meta">Abonaste {fm(extra)} de más: ya se descontó de las cuotas que faltan (estimado).</span>}
                     {p.planError && <p className="ff-note ff-note--warning">{p.planError}</p>}
                     <div className="ff-actions">
                       {p.schedule && p.schedule.rows.length > 1 && (
@@ -596,7 +650,10 @@ export function CardDetailPage() {
                                 <td className="is-num">{fm(r.principal)}</td>
                                 <td className="is-num">{fm(r.interest)}</td>
                                 <td className="is-num">{fm(r.payment)}</td>
-                                <td className="is-num">{fm(r.closingBalance)}</td>
+                                <td className="is-num">
+                                  {fm(r.closingBalance)}
+                                  {r.extra ? <small className="ff-hint"> (abonaste {fm(r.extra)} más)</small> : null}
+                                </td>
                               </tr>
                             ))}
                           </tbody>

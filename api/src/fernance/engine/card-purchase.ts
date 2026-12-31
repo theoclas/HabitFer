@@ -42,6 +42,8 @@ export interface CardPurchaseRow {
   interest: string;
   payment: string;
   closingBalance: string;
+  /** Lo que pagaste de más con esta cuota y bajó el capital (el saldo ya lo descuenta). */
+  extra?: string;
 }
 
 export interface CardPurchasePlan {

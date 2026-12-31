@@ -17,6 +17,11 @@ import {
   type DecLike,
 } from './decimal';
 import { annuityPayment } from './annuity';
+import {
+  DEFAULT_CARD_EXTRA_EFFECT,
+  scaledInstallment,
+  type CardExtraEffect,
+} from './card-extra';
 import { EngineError, info, warning, type EngineMessage } from './errors';
 import { fmtEM, fmtMoney, inCurrency } from './format';
 import { dayInMonth } from './recurrence';
@@ -79,6 +84,21 @@ export interface DebtDue {
    * para no planear dos veces el mismo pago.
    */
   paid?: DecLike | null;
+  /** Una tarjeta a cuotas: el capital de esta fecha, para bajar las cuotas que siguen si se paga de más. */
+  installments?: DueInstallments | null;
+}
+
+/** Lo diferido en una tarjeta, en una fecha límite (todas sus compras juntas). */
+export interface DueInstallments {
+  /** Capital que falta antes y después de esta fecha, con lo que ya abonaste de más. */
+  opening: DecLike;
+  closing: DecLike;
+  principal: DecLike;
+  interest: DecLike;
+  /** De `interest`, lo de las compras a cuota fija. */
+  levelInterest: DecLike;
+  /** Lo que pidió el banco en el extracto, sin descontar lo pagado (sin extracto, null). */
+  asked: DecLike | null;
 }
 
 /** Lo que ya le abonaste al próximo pago de una tarjeta: cuenta dentro de lo que planeas para esa fecha. */
@@ -131,6 +151,8 @@ export interface DebtSpec {
   steps: PlanStepSpec[];
   /** Una tarjeta: lo que ya le abonaste a su próximo pago (el saldo ya lo descontó). */
   alreadyPaid?: AlreadyPaid | null;
+  /** Una tarjeta a cuotas: qué hace el banco con lo que pagas de más. */
+  extraEffect?: CardExtraEffect | null;
   /** Hoy: los abonos y las liquidaciones con fecha anterior ya pasaron y no se cuentan. */
   today?: DateKey | null;
   /**
@@ -617,6 +639,8 @@ function projectOne(
   let prevDate: DateKey | null = null;
   let onContract = true;
   let rolloverNoted = false;
+  /** Tarjeta a cuotas: el capital diferido que de verdad falta (null = todavía el de la tabla). */
+  let deferred: Dec | null = null;
   const rp = d.repricing ?? null;
   const rpRate = rp ? dec(rp.monthlyRate) : ZERO;
   let repriced: {
@@ -650,8 +674,24 @@ function projectOne(
       due?.interest !== undefined && due?.interest !== null
         ? cents(due.interest)
         : null;
-    const interest =
-      onContract && storedInterest !== null
+    const inst = repriced ? null : (due?.installments ?? null);
+    const left: Dec = inst ? (deferred ?? dec(inst.opening)) : ZERO;
+    const scaled = inst
+      ? scaledInstallment({
+          ...inst,
+          left,
+          effect: d.extraEffect ?? DEFAULT_CARD_EXTRA_EFFECT,
+        })
+      : null;
+    // Lo que ya entró a la tarjeta para este pago: el saldo ya lo descontó.
+    const entered = k === 0 && inst ? dec(d.alreadyPaid?.amount ?? 0) : ZERO;
+    /** Lo que no está diferido (compras de contado). */
+    const loose = inst ? maxDec(opening.plus(entered).minus(left), ZERO) : ZERO;
+    const interest = scaled
+      ? inst?.asked != null
+        ? (storedInterest ?? ZERO)
+        : cents(scaled.interest.plus(onContract ? ZERO : loose.times(i)))
+      : onContract && storedInterest !== null
         ? storedInterest
         : cents(opening.times(repriced ? rpRate : i));
     const charges =
@@ -662,7 +702,13 @@ function projectOne(
           : fee;
     const owed = opening.plus(interest).plus(charges);
     const lastDue = Boolean(d.duesCloseDebt && due && k === dues.length - 1);
-    const required =
+    /** Lo que pide esta fecha antes de descontar lo que ya entró a la tarjeta. */
+    const asked = scaled
+      ? inst?.asked != null
+        ? cents(inst.asked)
+        : scaled.principal.plus(scaled.interest).plus(charges)
+      : null;
+    let required =
       repriced && newTerm
         ? k - repriced.k0 >= (repriced.term as number) - 1
           ? owed
@@ -670,7 +716,7 @@ function projectOne(
         : due
           ? lastDue
             ? owed
-            : minDec(cents(due.amount), owed)
+            : minDec(cents(asked ?? due.amount), owed)
           : ZERO;
 
     // Lo que presupuesta el plan para esta fecha: lo que cae después del pago anterior y hasta este.
@@ -730,17 +776,27 @@ function projectOne(
         }
       }
     }
+    // Lo que ya entró a una tarjeta cubre primero lo que pide su cuota.
+    const enteredAll =
+      asked === null
+        ? ZERO
+        : entered.plus(
+            ownDay && k === 0 ? dec(d.alreadyPaid?.early ?? 0) : ZERO,
+          );
+    const full = required;
+    if (asked !== null && enteredAll.gt(0))
+      required = minDec(maxDec(asked.minus(enteredAll), ZERO), owed);
     let baseAdded = false;
     // Lo presupuestado de cada mes (pago planeado, pasos mensuales, lo que llega de otra deuda), sin abonos únicos.
     let budget = hasPlan ? recurringNow : ZERO;
     if (!hasPlan) {
-      planned = fallback ?? required;
+      planned = fallback ?? full;
       if (fallback !== null) budget = fallback;
     } else if (monthlyNow.lte(0) && (fallback !== null || d.duesCloseDebt)) {
       // Este mes el plan no dice cuánto pagar: va lo de siempre (el pago planeado o la cuota del crédito) y encima los
       // abonos y lo que llega de otra deuda. En un crédito el abono es plata aparte de la cuota. En una tarjeta sin pago
       // planeado no hay «lo de siempre»: lo que dice el plan es el pago del mes (cubre el mínimo, si alcanza).
-      planned = planned.plus(fallback ?? required);
+      planned = planned.plus(fallback ?? full);
       recurringNow = recurringNow.plus(
         fallback ??
           (newTerm && repriced?.installment
@@ -808,7 +864,7 @@ function projectOne(
     // Sin plan: se avisa una vez si tu pago planeado no alcanza para la cuota (el banco cobra la cuota completa). No en
     // una cuota pagada en parte ni en la última, que pide todo lo que falta.
     if (
-      !hasPlan &&
+      (!hasPlan || (baseAdded && !!inst && planned.lt(required))) &&
       fallback !== null &&
       fallback.gt(0) &&
       paidBefore.isZero() &&
@@ -852,6 +908,23 @@ function projectOne(
       ? maxDec(cents(planned.minus(payment)), ZERO)
       : ZERO;
     if (payment.gt(required)) onContract = false;
+    if (inst && scaled && asked !== null) {
+      // Lo que se paga de más baja primero lo de contado y después el capital diferido. Lo que ya se abonó de más antes de
+      // hoy viene descontado en la tabla.
+      const before = maxDec(
+        dec(inst.opening).minus(inst.principal).minus(inst.closing),
+        ZERO,
+      );
+      const over = maxDec(payment.minus(required), ZERO);
+      deferred = maxDec(
+        left
+          .minus(scaled.principal)
+          .minus(before)
+          .minus(maxDec(over.minus(loose), ZERO)),
+        ZERO,
+      );
+      if (before.gt(0)) onContract = false;
+    }
     if (payoff && closing.lte(HALF_CENT)) notes.push('Queda en cero');
 
     regulars.push({

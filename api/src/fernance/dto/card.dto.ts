@@ -105,6 +105,14 @@ export class CardProfileDto {
   @Max(120, INSTALLMENTS_MSG)
   defaultInstallments?: number | null;
 
+  /** Qué hace el banco con lo que pagas de más: menos cuotas o cuota más baja (null = no sé). */
+  @IsOptional()
+  @ValidateIf(notNull)
+  @IsIn(['REDUCE_TERM', 'REDUCE_INSTALLMENT'], {
+    message: 'Elige si el abono baja la cuota o el número de cuotas.',
+  })
+  extraEffect?: 'REDUCE_TERM' | 'REDUCE_INSTALLMENT' | null;
+
   @IsOptional()
   @ValidateIf(notNull)
   @IsString({ message: 'Elige la cuenta de donde pagas la tarjeta.' })

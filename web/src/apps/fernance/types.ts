@@ -1565,6 +1565,8 @@ export type CardProfile = {
   payFromAccountId: string | null;
   franchise: string | null;
   defaultInstallments: number | null;
+  /** Qué hace el banco con lo que pagas de más: menos cuotas o cuota más baja (null = no se sabe). */
+  extraEffect?: CardExtraEffect | null;
   rate: CardRateView | null;
   updatedAt: string;
 };
@@ -1585,7 +1587,9 @@ export type CardStatement = {
   status: StatementStatus;
 };
 
-export type CardPurchaseRow = { seq: number; cutoff: string; due: string; principal: number; interest: number; payment: number; closingBalance: number };
+export type CardExtraEffect = "REDUCE_TERM" | "REDUCE_INSTALLMENT";
+/** `extra`: lo que pagaste de más con esa cuota y bajó el capital. */
+export type CardPurchaseRow = { seq: number; cutoff: string; due: string; principal: number; interest: number; payment: number; closingBalance: number; extra?: number };
 export type CardPurchase = {
   id: string;
   kind: CardPurchaseKind;
@@ -1713,6 +1717,7 @@ export type CardProfilePayload = {
   handlingFee?: number | null;
   plannedPayment?: number | null;
   defaultInstallments?: number | null;
+  extraEffect?: CardExtraEffect | null;
   payFromAccountId?: string | null;
 };
 

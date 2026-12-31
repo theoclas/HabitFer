@@ -1817,6 +1817,8 @@ model CreditCardProfile {
   plannedPayment      Decimal?         @db.Decimal(14, 2)
   /// A cuántas cuotas difieres casi siempre.
   defaultInstallments Int?
+  /// Qué hace el banco con lo que pagas de más en lo diferido. null = no se sabe.
+  extraEffect         CreditExtraStrategy?
   /// De qué cuenta sale el pago (para el calendario).
   payFromAccountId    String?
   payFromAccount      FinanceAccount?  @relation("CardPayFrom", fields: [payFromAccountId], references: [id], onDelete: SetNull)

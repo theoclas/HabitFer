@@ -57,6 +57,8 @@ import {
   type CardDays,
   type CardProfileLike,
   type PurchaseLike,
+  purchasesWithPayments,
+  withCovered,
   type SerializedPurchase,
   type StatementLike,
 } from './fernance-cards.utils';
@@ -65,6 +67,7 @@ import { runEngine } from './fernance-credit-finance.utils';
 import {
   cardDebtSpec,
   paidTowardNext,
+  paysOnOwnDay,
   stepOut,
   stepSpec,
 } from './fernance-plan-steps.utils';
@@ -100,6 +103,7 @@ export function profileLike(
     rateSource: p.rateSource,
     handlingFee: num(p.handlingFee),
     plannedPayment: num(p.plannedPayment),
+    extraEffect: p.extraEffect,
     payFromAccountId: p.payFromAccountId,
   };
 }
@@ -173,6 +177,7 @@ const SHARED_FIELDS = [
   'statementDay',
   'dueDay',
   'handlingFee',
+  'extraEffect',
   'payFromAccountId',
   'franchise',
 ] as const;
@@ -240,6 +245,34 @@ export class FernanceCardsService {
     }));
   }
 
+  /** Las compras de contado de una tarjeta: gastos sin cuotas (los intereses anotados aparte no son una compra). */
+  private async spotExpenses(
+    userId: string,
+    accountId: string,
+    since: DateKey,
+  ) {
+    const rows = await this.prisma.financeTransaction.findMany({
+      where: {
+        userId,
+        accountId,
+        type: FinanceTxType.EXPENSE,
+        cardPurchase: null,
+        date: { gt: parseDateKey(since) },
+      },
+      select: {
+        date: true,
+        amount: true,
+        category: { select: { name: true } },
+      },
+    });
+    return rows
+      .filter((r) => !/inter[eé]s/i.test(r.category?.name ?? ''))
+      .map((r) => ({
+        date: toDateKey(r.date),
+        amount: decimalToNumber(r.amount),
+      }));
+  }
+
   private statementLike(s: {
     id: string;
     statementDate: Date;
@@ -293,12 +326,26 @@ export class FernanceCardsService {
         ? toDateKey(own[own.length - 1].statementDate)
         : today;
       // Con extractos, desde el más viejo; siempre, lo de los dos últimos meses (para saber qué ya pagaste).
-      const recent = addMonthsKey(today, -2);
-      const flows = await this.inflows(
-        userId,
-        account.id,
-        oldest < recent ? oldest : recent,
+      let since = addMonthsKey(today, -2);
+      if (oldest < since) since = oldest;
+      // Con compras a cuotas, desde la más vieja: lo pagado de más baja las cuotas que siguen.
+      const bought = purchases.filter(
+        (p) =>
+          p.accountId === account.id && p.status === CardPurchaseStatus.ACTIVE,
       );
+      const firstBuy = bought.reduce<DateKey | null>((m, p) => {
+        const d = toDateKey(
+          p.balanceDeclared ? (p.balanceDate ?? p.date) : p.date,
+        );
+        return m === null || d < m ? d : m;
+      }, null);
+      // Un mes antes: lo que se pagó del extracto que ya había cortado.
+      const from = firstBuy ? addMonthsKey(firstBuy, -1) : null;
+      if (from && from < since) since = from;
+      const [flows, spot] = await Promise.all([
+        this.inflows(userId, account.id, since),
+        from ? this.spotExpenses(userId, account.id, from) : [],
+      ]);
       const withStatus = statementsWithStatus(
         own.map((s) => this.statementLike(s)),
         flows,
@@ -306,19 +353,30 @@ export class FernanceCardsService {
         account.currency,
       );
       const days = daysOf(profile);
-      const list = purchases
-        .filter((p) => p.accountId === account.id)
-        .map((p) => serializePurchase(p as PurchaseLike, days, today));
       const like = profileLike(profile);
+      const plan = plans.find((p) => p.cardAccountId === account.id) ?? null;
+      const planSteps = (plan?.steps ?? []).map((s) => stepSpec(stepOut(s)));
+      const { list, open } = purchasesWithPayments({
+        purchases: purchases.filter((p) => p.accountId === account.id),
+        days,
+        payments: flows.filter((f) => f.payment),
+        spot,
+        statements: withStatus,
+        debt: Math.max(0, -(balances.get(account.id) ?? 0)),
+        fee: like?.handlingFee ?? null,
+        effect: like?.extraEffect ?? null,
+        ownDay: (due) => paysOnOwnDay(planSteps, due),
+        today,
+      });
       const state = cardState({
         balance: balances.get(account.id) ?? 0,
         currency: account.currency,
         profile: like,
         statements: withStatus,
         purchases: list,
+        openPaid: open,
         today,
       });
-      const plan = plans.find((p) => p.cardAccountId === account.id) ?? null;
       const dues = cardDues({
         state,
         purchases: list,
@@ -338,6 +396,17 @@ export class FernanceCardsService {
               today,
             })
           : null;
+      const next = this.nextWithPlan(
+        { ...state, id: account.id, name: account.name },
+        {
+          currency: account.currency,
+          profile: like,
+          dues,
+          alreadyPaid,
+          steps: plan?.steps ?? [],
+          today,
+        },
+      );
       out.push({
         id: account.id,
         name: account.name,
@@ -351,22 +420,16 @@ export class FernanceCardsService {
         balance: balances.get(account.id) ?? 0,
         profile: serializeProfile(profile),
         ...state,
-        next: this.nextWithPlan(
-          { ...state, id: account.id, name: account.name },
-          {
-            currency: account.currency,
-            profile: like,
-            dues,
-            alreadyPaid,
-            steps: plan?.steps ?? [],
-            today,
-          },
-        ),
+        next,
         alreadyPaid,
         statements: opts.allStatements
           ? withStatus.slice(0, STATEMENTS_SHOWN)
           : withStatus.slice(0, 1),
-        purchaseList: list,
+        // Si ya pagaste la cuota que viene, cada compra lo dice sin esperar a que pase la fecha.
+        purchaseList:
+          next?.source === 'ESTIMATE' && !next.total && next.paid
+            ? list.map((p) => withCovered(p, next.date))
+            : list,
         dues,
         plan: plan ? { id: plan.id, steps: plan.steps.length } : null,
         today,
@@ -390,7 +453,19 @@ export class FernanceCardsService {
       today: DateKey;
     },
   ) {
-    const next = state.next;
+    const paidNow = Number(o.alreadyPaid?.amount ?? 0);
+    // La cuota estimada, sin lo que ya entró.
+    const next =
+      state.next?.source === 'ESTIMATE' && paidNow > 0
+        ? {
+            ...state.next,
+            total: roundMoney(Math.max(0, (state.next.total ?? 0) - paidNow)),
+            minimum: roundMoney(
+              Math.max(0, (state.next.minimum ?? 0) - paidNow),
+            ),
+            paid: paidNow,
+          }
+        : state.next;
     if (!next || o.steps.some((s) => s.kind === 'ROLLOVER')) return next;
     const spec = cardDebtSpec(
       { ...state, ...o },
@@ -412,7 +487,7 @@ export class FernanceCardsService {
             ? null
             : Math.min(Number(row.payment), state.debt),
         payOn: first && first < next.date ? first : null,
-        paid: row.paidBefore ? Number(row.paidBefore) : 0,
+        paid: row.paidBefore ? Number(row.paidBefore) : (next.paid ?? 0),
       };
     } catch {
       // Un plan con datos raros no tumba la tarjeta: sus avisos salen en Planear.
@@ -684,6 +759,7 @@ export class FernanceCardsService {
       handlingFee: money(dto.handlingFee),
       plannedPayment: money(dto.plannedPayment),
       defaultInstallments: dto.defaultInstallments,
+      extraEffect: dto.extraEffect,
       payFromAccountId: dto.payFromAccountId,
     };
     await this.prisma.$transaction(async (tx) => {
@@ -704,6 +780,7 @@ export class FernanceCardsService {
         dueDay: saved.dueDay,
         franchise: saved.franchise,
         payFromAccountId: saved.payFromAccountId,
+        extraEffect: saved.extraEffect,
       };
       const parts = await tx.financeAccount.findMany({
         where: { userId, partOfId: accountId },

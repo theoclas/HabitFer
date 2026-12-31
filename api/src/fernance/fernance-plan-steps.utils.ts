@@ -1,12 +1,15 @@
 import type { Prisma } from '@prisma/client';
 import { toDateKey } from '../common/date.utils';
 import {
+  addDaysKey,
   addMonthsKey,
   dec,
   maxDec,
+  payDayFor,
   sumDec,
   ZERO,
   type AlreadyPaid,
+  type CardExtraEffect,
   type DateKey,
   type DebtSpec,
   type PlanStepSpec,
@@ -60,6 +63,22 @@ export function stepSpec(s: {
         : null,
     label: s.label,
   };
+}
+
+/** ¿El plan paga esa fecha límite un día propio? (un paso «cada mes» con su día) */
+export function paysOnOwnDay(steps: PlanStepSpec[], due: DateKey): boolean {
+  return steps.some((s) => {
+    if (s.kind !== 'RECURRING' || !s.dayOfMonth || !s.startDate) return false;
+    const on = payDayFor(due, s.dayOfMonth);
+    const byCount = s.repetitions
+      ? addDaysKey(addMonthsKey(s.startDate, s.repetitions), -1)
+      : null;
+    return (
+      s.startDate <= on &&
+      (!s.endDate || on <= s.endDate) &&
+      (!byCount || on <= byCount)
+    );
+  });
 }
 
 /**
@@ -121,6 +140,7 @@ export function cardDebtSpec(
       handlingFee?: number | null;
       dueDay?: number | null;
       plannedPayment?: number | null;
+      extraEffect?: CardExtraEffect | null;
     } | null;
   },
   o: { steps: PlanStepSpec[]; toBase: string | null; today: DateKey },
@@ -150,6 +170,7 @@ export function cardDebtSpec(
     paymentDay: profile?.dueDay ?? dayOf(first),
     defaultPayment: profile?.plannedPayment ?? null,
     revolving: true,
+    extraEffect: profile?.extraEffect ?? null,
     steps: o.steps,
     alreadyPaid: card.alreadyPaid,
     today: o.today,

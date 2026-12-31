@@ -123,6 +123,7 @@ export async function exportPlanning(prisma: PrismaService, userId: string) {
       handlingFee: num(p.handlingFee),
       plannedPayment: num(p.plannedPayment),
       defaultInstallments: p.defaultInstallments,
+      extraEffect: p.extraEffect,
       payFromAccountId: p.payFromAccountId,
     })),
     cardStatements: statements.map((s) => ({
@@ -395,6 +396,11 @@ async function importCards(
         handlingFee: money(r.handlingFee),
         plannedPayment: money(r.plannedPayment),
         defaultInstallments: intIn(r.defaultInstallments, 1, 120),
+        extraEffect:
+          r.extraEffect === 'REDUCE_TERM' ||
+          r.extraEffect === 'REDUCE_INSTALLMENT'
+            ? r.extraEffect
+            : null,
         payFromAccountId: cash(r.payFromAccountId),
       },
     });

@@ -2,20 +2,26 @@ import { BadRequestException } from '@nestjs/common';
 import type { RateDto } from './dto/credit-finance.dto';
 import {
   currentCycles,
+  cutoffOnOrBefore,
+  cyclesFrom,
   dec,
+  DEFAULT_CARD_EXTRA_EFFECT,
   EngineError,
   fmtMoney,
   info,
   normalizeRate,
+  plansWithPayments,
   purchaseSchedule,
   purchaseStateAt,
   rateOut,
   rateStr,
   warning,
+  type CardExtraEffect,
   type CardPurchasePlan,
   type CardPurchaseRow,
   type CardPurchaseSpec,
   type DateKey,
+  type DebtDue,
   type EngineMessage,
 } from './engine';
 import { runEngine } from './fernance-credit-finance.utils';
@@ -177,14 +183,20 @@ const rowOut = (r: CardPurchaseRow) => ({
   interest: Number(r.interest),
   payment: Number(r.payment),
   closingBalance: Number(r.closingBalance),
+  /** Lo que pagaste de más con esta cuota y bajó el capital. */
+  extra: r.extra ? Number(r.extra) : 0,
 });
 
 export function serializePurchase(
   p: PurchaseLike,
   card: CardDays,
   today: DateKey,
+  /** Sus cuotas con lo que ya abonaste de más (sin esto, las de la compra tal cual). */
+  paidPlan: CardPurchasePlan | null = null,
 ) {
-  const { plan, error } = purchasePlanOf(p, card);
+  const own = purchasePlanOf(p, card);
+  const plan = paidPlan ?? own.plan;
+  const error = own.error;
   const state = plan ? purchaseStateAt(plan, today) : null;
   const active = p.status === 'ACTIVE';
   return {
@@ -248,6 +260,114 @@ export function serializePurchase(
 }
 
 export type SerializedPurchase = ReturnType<typeof serializePurchase>;
+
+/** La compra como queda con la cuota de esa fecha ya pagada (antes de que pase la fecha). */
+export function withCovered(
+  p: SerializedPurchase,
+  due: DateKey,
+): SerializedPurchase {
+  const rows = p.schedule?.rows ?? [];
+  const at = rows.findIndex((r) => r.due === due);
+  if (p.status !== 'ACTIVE' || at < 0 || !p.state) return p;
+  const next = rows[at + 1] ?? null;
+  return {
+    ...p,
+    state: {
+      ...p.state,
+      paidCount: Math.max(p.state.paidCount, rows[at].seq),
+      outstanding: rows[at].closingBalance,
+      next,
+      remaining: roundMoney(
+        rows.slice(at + 1).reduce((s, r) => s + r.payment, 0),
+      ),
+      done: next === null,
+    },
+  };
+}
+
+/**
+ * Las compras a cuotas de una tarjeta con lo que ya pagaste: si pagaste más que la cuota, las que siguen bajan o se
+ * acaban antes. Sin los días de corte y de pago no se sabe de qué mes es cada pago: quedan las cuotas tal cual.
+ */
+export function purchasesWithPayments(o: {
+  purchases: PurchaseLike[];
+  days: CardDays;
+  payments: { date: DateKey; amount: number }[];
+  /** Compras de contado: gastos de la tarjeta sin cuotas. */
+  spot: { date: DateKey; amount: number }[];
+  statements: StatementLike[];
+  debt: number;
+  fee: number | null;
+  effect: CardExtraEffect | null;
+  ownDay: (due: DateKey) => boolean;
+  today: DateKey;
+}): { list: SerializedPurchase[]; extra: number; open: number } {
+  const plain = () => ({
+    list: o.purchases.map((p) => serializePurchase(p, o.days, o.today)),
+    extra: 0,
+    open: 0,
+  });
+  const { statementDay, dueDay } = o.days;
+  if (!statementDay || !dueDay) return plain();
+  const active = o.purchases.flatMap((p) => {
+    const { plan } = purchasePlanOf(p, o.days);
+    if (p.status !== 'ACTIVE' || !plan?.rows.length) return [];
+    return [
+      {
+        id: p.id,
+        since: (p.balanceDeclared
+          ? (keyOf(p.balanceDate) ?? keyOf(p.date))
+          : keyOf(p.date)) as DateKey,
+        level: p.system === 'FRENCH',
+        plan,
+      },
+    ];
+  });
+  if (!active.length) return plain();
+  const start = active.reduce(
+    (m, p) => (p.since < m ? p.since : m),
+    active[0].since,
+  );
+  if (start > o.today) return plain();
+  const result = runEngine(() => {
+    // Desde el corte anterior a la primera compra hasta el ciclo que viene.
+    const first = cutoffOnOrBefore(start, statementDay);
+    const cycles = cyclesFrom(first, statementDay, dueDay, 240);
+    const last = cycles.findIndex((c) => c.cutoff > o.today);
+    const scheduled = active.reduce(
+      (s, p) => s.plus(purchaseStateAt(p.plan, o.today).outstanding),
+      dec(0),
+    );
+    return plansWithPayments({
+      purchases: active,
+      payments: o.payments,
+      cycles: cycles.slice(0, last < 0 ? undefined : last + 1),
+      asked: new Map(
+        o.statements.map((s) => [s.statementDate, s.minimumDue ?? s.totalDue]),
+      ),
+      spot: o.spot,
+      fee: o.fee ?? 0,
+      today: o.today,
+      ownDay: o.ownDay,
+      // Lo abonado de más no puede bajar las cuotas más que el saldo de la tarjeta.
+      limit: scheduled
+        .minus(o.debt)
+        .plus(
+          o.spot
+            .filter((x) => x.date >= start)
+            .reduce((s, x) => s.plus(x.amount), dec(0)),
+        ),
+      effect: o.effect ?? DEFAULT_CARD_EXTRA_EFFECT,
+    });
+  });
+  return {
+    list: o.purchases.map((p) =>
+      serializePurchase(p, o.days, o.today, result.plans.get(p.id) ?? null),
+    ),
+    extra: result.extra.toNumber(),
+    open: result.open.toNumber(),
+  };
+}
 
 export type StatementStatus =
   'NOTHING_DUE' | 'PAID' | 'MINIMUM_PAID' | 'PENDING' | 'OVERDUE';
@@ -329,6 +449,7 @@ export interface CardProfileLike {
   rateSource: string;
   handlingFee: number | null;
   plannedPayment: number | null;
+  extraEffect?: CardExtraEffect | null;
   payFromAccountId: string | null;
 }
 
@@ -399,6 +520,8 @@ export function cardState(input: {
   profile: CardProfileLike | null;
   statements: StatementWithStatus[];
   purchases: SerializedPurchase[];
+  /** Lo que ya entró para la cuota que viene (el saldo ya bajó y la cuota todavía está en la tabla). */
+  openPaid?: number;
   today: DateKey;
 }) {
   const { balance, currency, profile, statements, purchases, today } = input;
@@ -426,8 +549,28 @@ export function cardState(input: {
   const outstanding = roundMoney(
     active.reduce((s, p) => s + (p.state?.outstanding ?? 0), 0),
   );
-  const undetailed = detailed ? roundMoney(debt - outstanding) : null;
   const tol = currency === 'COP' ? 1 : 0.01;
+  const gap = roundMoney(debt - (outstanding - (input.openPaid ?? 0)));
+  // Los intereses de las cuotas que ya pasaron los cobra el banco, pero no están en el saldo hasta que lo cuadras.
+  const charged = roundMoney(
+    active.reduce(
+      (s, p) =>
+        s +
+        (p.schedule?.rows ?? [])
+          .filter((r) => r.due < today)
+          .reduce((t, r) => t + r.interest, 0),
+      0,
+    ),
+  );
+  const pendingInterest = gap < -tol && -gap <= charged + tol;
+  const undetailed = detailed ? (pendingInterest ? 0 : gap) : null;
+  if (detailed && pendingInterest)
+    messages.push(
+      info(
+        'DERIVED_VALUE',
+        `A la tarjeta le faltan cerca de ${fmtMoney(-gap, currency)} de intereses de las cuotas que ya pasaron. Usa «Cuadrar con el banco» para que el saldo quede igual al de tu extracto.`,
+      ),
+    );
   if (detailed && undetailed !== null && undetailed < -tol)
     messages.push(
       warning(
@@ -472,14 +615,20 @@ export function cardState(input: {
     const lastHasStatement = statements.some(
       (s) => s.statementDate === cycles.last.cutoff,
     );
-    const cycle =
+    let cycle =
       !lastHasStatement && cycles.last.due >= today ? cycles.last : cycles.next;
     if (detailed) {
-      estimate = cycleEstimate(
-        purchases,
-        cycle.due,
-        profile?.handlingFee ?? null,
-      );
+      const at = (due: DateKey) =>
+        cycleEstimate(purchases, due, profile?.handlingFee ?? null);
+      estimate = at(cycle.due);
+      // Todo está a cuotas y ese corte todavía no cobra ninguna: lo que sigue es la primera cuota.
+      if (!estimate.lines.length && undetailed !== null && undetailed <= tol) {
+        const following = at(cycles.next.due);
+        if (following.lines.length) {
+          cycle = cycles.next;
+          estimate = following;
+        }
+      }
       assumptions.push(
         'El valor del extracto es estimado: las cuotas de tus compras detalladas más la cuota de manejo. No incluye intereses de lo que no difieres ni compras nuevas.',
       );
@@ -504,6 +653,15 @@ export function cardState(input: {
     };
     if (!detailed && next.planned === null) next = null;
   }
+
+  if (detailed && active.some((p) => !p.state?.done && p.installments > 1))
+    assumptions.push(
+      profile?.extraEffect === 'REDUCE_INSTALLMENT'
+        ? 'Si pagas más que la cuota, lo de más baja las cuotas que siguen y terminas en la misma fecha.'
+        : profile?.extraEffect === 'REDUCE_TERM'
+          ? 'Si pagas más que la cuota, lo de más baja la deuda y terminas antes.'
+          : 'Si pagas más que la cuota, contamos con que terminas antes y la cuota casi no baja. Pregúntale al banco y escógelo en «Compras».',
+    );
 
   if (profile?.rateSource === 'USER_ESTIMATE')
     assumptions.push(
@@ -587,6 +745,14 @@ export function sharedLimit(
   };
 }
 
+export interface CardDue {
+  date: DateKey;
+  amount: number;
+  interest: number;
+  charges: number;
+  installments?: DebtDue['installments'];
+}
+
 /** Lo que pide la tarjeta en sus próximas fechas límite (para proyectar un plan): estimado o del extracto. */
 export function cardDues(input: {
   state: ReturnType<typeof cardState>;
@@ -594,14 +760,46 @@ export function cardDues(input: {
   profile: CardProfileLike | null;
   today: DateKey;
   months?: number;
-}): { date: DateKey; amount: number; interest: number; charges: number }[] {
+}): CardDue[] {
   const { state, purchases, profile, today } = input;
-  const out: {
-    date: DateKey;
-    amount: number;
-    interest: number;
-    charges: number;
-  }[] = [];
+  const out: CardDue[] = [];
+  const plans = purchases.flatMap((p) =>
+    p.status === 'ACTIVE' && p.schedule
+      ? [
+          {
+            level: p.system === 'FRENCH',
+            start: p.schedule.startPrincipal,
+            rows: p.schedule.rows,
+          },
+        ]
+      : [],
+  );
+  /** El capital de todas las compras en una fecha límite. */
+  const installmentsAt = (due: DateKey, asked: number | null) => {
+    let opening = 0;
+    let closing = 0;
+    let principal = 0;
+    let interest = 0;
+    let levelInterest = 0;
+    for (const p of plans) {
+      const before = p.rows.filter((r) => r.due < due).at(-1);
+      const row = p.rows.find((r) => r.due === due);
+      const start = before ? before.closingBalance : p.start;
+      opening += start;
+      closing += row ? row.closingBalance : start;
+      principal += row?.principal ?? 0;
+      interest += row?.interest ?? 0;
+      if (p.level) levelInterest += row?.interest ?? 0;
+    }
+    return {
+      opening: roundMoney(opening),
+      closing: roundMoney(closing),
+      principal: roundMoney(principal),
+      interest: roundMoney(interest),
+      levelInterest: roundMoney(levelInterest),
+      asked,
+    };
+  };
   const fee = profile?.handlingFee ?? 0;
   if (state.next?.source === 'STATEMENT' && state.next.minimum !== null)
     out.push({
@@ -609,31 +807,30 @@ export function cardDues(input: {
       amount: state.next.minimum,
       interest: 0,
       charges: 0,
+      ...(state.detailed && plans.length
+        ? {
+            installments: installmentsAt(
+              state.next.date,
+              state.latestStatement?.minimumDue ?? state.next.minimum,
+            ),
+          }
+        : {}),
     });
   if (!state.detailed) return out;
   // Las fechas límite de las cuotas de las compras, después de lo que ya pidió el extracto.
   const after = out[0]?.date ?? null;
   const dates = new Set<DateKey>();
-  for (const p of purchases)
-    if (p.status === 'ACTIVE' && p.schedule)
-      for (const r of p.schedule.rows)
-        if (r.due >= today && (!after || r.due > after)) dates.add(r.due);
+  for (const p of plans)
+    for (const r of p.rows)
+      if (r.due >= today && (!after || r.due > after)) dates.add(r.due);
   for (const due of [...dates].sort().slice(0, input.months ?? 120)) {
-    let amount = 0;
-    let interest = 0;
-    for (const p of purchases) {
-      if (p.status !== 'ACTIVE' || !p.schedule) continue;
-      const row = p.schedule.rows.find((r) => r.due === due);
-      if (row) {
-        amount += row.payment;
-        interest += row.interest;
-      }
-    }
+    const at = installmentsAt(due, null);
     out.push({
       date: due,
-      amount: roundMoney(amount + fee),
-      interest: roundMoney(interest),
+      amount: roundMoney(at.principal + at.interest + fee),
+      interest: at.interest,
       charges: fee,
+      installments: at,
     });
   }
   return out;
