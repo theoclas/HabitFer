@@ -2587,7 +2587,16 @@ puede repetir «Cada cierto número de días» (de 1 a 365), contados desde la f
 **Base de datos:** un valor nuevo al final de una lista, [`ferfinance-esquema-cada-dias.md`](ferfinance-esquema-cada-dias.md).
 
 **Pruebas:** las fechas aunque cambien el mes y el año, el tope, el promedio, confirmar sin restar dos veces, el cambio de
-frecuencia y la cuenta de los días. En el navegador, con datos inventados, a 375 px en oscuro y a 1280 px en claro. Sin desplegar.
+frecuencia y la cuenta de los días. En el navegador, con datos inventados, a 375 px en oscuro y a 1280 px en claro.
+
+**Despliegue (31 dic 2026, 2753547):**
+
+- Diff en seco: un solo `MODIFY` que agrega `DAYS` al final de la lista. Conteos y huellas de las 26 tablas iguales antes y después.
+- Cifras, solo leyendo: 52.974 iguales y ninguna distinta.
+- La API arrancó sin errores ni reinicios, responde 401 sin sesión y la web publicada trae la opción nueva.
+- Respaldo: `~/backups/habitfer-antes-ff-dias-20261231-211858.sql`. Imágenes de antes: `habitfer-api:693b7bc` y
+  `habitfer-web:693b7bc`. Para volver atrás, primero pasar los fijos con `DAYS` a otra frecuencia.
+- No se revisó con la sesión de la persona.
 
 ## Cómo desplegar (cada fase, con el «sí» de la persona)
 
