@@ -275,7 +275,15 @@ export function debtObligation(d: StrategyDebt, start: DateKey): Dec {
   const row = d.rows.find((r) => r.date >= start) ?? d.rows[0];
   if (!row) return ZERO;
   const req = cents(row.required);
-  if (!req.gt(0)) return cents(row.payment);
+  if (!req.gt(0)) {
+    // Una tarjeta que ya pagaste este mes: lo de siempre es su siguiente pago.
+    if (cents(row.payment).lte(0) && dec(d.nextPaid ?? 0).gt(0))
+      return cents(
+        d.rows.find((r) => r.date > row.date && cents(r.payment).gt(0))
+          ?.payment ?? 0,
+      );
+    return cents(row.payment);
+  }
   const paid = row.date >= start && !d.oneTime ? cents(d.nextPaid ?? 0) : ZERO;
   return req.plus(paid);
 }

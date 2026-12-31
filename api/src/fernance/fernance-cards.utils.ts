@@ -382,6 +382,10 @@ export type NextPayment = {
   cutoff: DateKey | null;
   statementId: string | null;
   overdue: boolean;
+  /** Tu plan dice que lo pagas antes de la fecha límite: qué día sale la plata (null = en la fecha límite). */
+  payOn?: DateKey | null;
+  /** Lo que ya le pagaste a este pago (ya no está en `planned`). */
+  paid?: number;
 };
 
 /**

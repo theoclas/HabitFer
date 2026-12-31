@@ -6,6 +6,7 @@ import { apiErrorMessage } from "../../../habitfer/format";
 import { deletePlan, fetchPlans, previewPlan, saveCardPlan, saveCreditPlan } from "../../api";
 import { useFinanceContext } from "../../context/FinanceContext";
 import { currencyHasCents, formatMoneyIn, fullDate, monthYear } from "../../money";
+import { firstPayDay } from "../../planning";
 import { PLAN_STEP_LABELS, type PlanDebt, type PlanPreview, type PlansOverview, type PlanStepKind, type PlanStepPayload } from "../../types";
 import { FfHelp } from "../FfHelp";
 import { MoneyInput } from "../MoneyInput";
@@ -20,6 +21,7 @@ type DraftStep = {
   startDate: string | null;
   endDate: string | null;
   repetitions: number | null;
+  dayOfMonth: number | null;
   after: string | null;
   label: string;
 };
@@ -34,6 +36,7 @@ function toDraft(d: PlanDebt | null): DraftStep[] {
     startDate: s.startDate,
     endDate: s.endDate,
     repetitions: s.repetitions,
+    dayOfMonth: s.dayOfMonth ?? null,
     after: s.afterCreditId ? `credit:${s.afterCreditId}` : s.afterCardAccountId ? `card:${s.afterCardAccountId}` : null,
     label: s.label ?? "",
   }));
@@ -46,6 +49,7 @@ function toPayload(steps: DraftStep[]): PlanStepPayload[] {
     startDate: s.kind === "ROLLOVER" ? null : s.startDate,
     endDate: s.kind === "RECURRING" ? s.endDate : null,
     repetitions: s.kind === "RECURRING" ? s.repetitions : null,
+    dayOfMonth: s.kind === "RECURRING" ? s.dayOfMonth : null,
     afterCreditId: s.kind === "ROLLOVER" && s.after?.startsWith("credit:") ? s.after.slice(7) : null,
     afterCardAccountId: s.kind === "ROLLOVER" && s.after?.startsWith("card:") ? s.after.slice(5) : null,
     label: s.label.trim() || null,
@@ -168,6 +172,7 @@ export function PlanEditor({ creditId, cardAccountId, onChanged }: Target & { on
         startDate: kind === "ROLLOVER" ? null : firstDue,
         endDate: null,
         repetitions: null,
+        dayOfMonth: null,
         after: kind === "ROLLOVER" ? (others[0]?.key ?? null) : null,
         label: "",
       },
@@ -346,6 +351,20 @@ export function PlanEditor({ creditId, cardAccountId, onChanged }: Target & { on
                         style={{ width: "100%" }}
                       />
                     </label>
+                    {debt.kind === "card" && (
+                      <label className="ff-plan__field">
+                        <span>Día en que la pagas (opcional)</span>
+                        <InputNumber
+                          min={1}
+                          max={31}
+                          precision={0}
+                          value={s.dayOfMonth ?? undefined}
+                          onChange={(v) => change(s.uid, { dayOfMonth: v ?? null })}
+                          placeholder="La fecha límite"
+                          style={{ width: "100%" }}
+                        />
+                      </label>
+                    )}
                   </>
                 )}
                 {(s.kind === "ONE_TIME" || s.kind === "PAYOFF") && (
@@ -355,7 +374,10 @@ export function PlanEditor({ creditId, cardAccountId, onChanged }: Target & { on
                   </label>
                 )}
               </div>
-              <p className="ff-hint">{stepHint(s.kind)}</p>
+              <p className="ff-hint">
+                {stepHint(s.kind)}
+                {s.kind === "RECURRING" && s.dayOfMonth && s.startDate ? ` En el calendario sale ese día; el primero, el ${fullDate(firstPayDay(s.startDate, s.dayOfMonth))}.` : ""}
+              </p>
               {err && (
                 <p className="ff-field__error" role="alert">
                   {err}
@@ -470,6 +492,7 @@ export function PlanEditor({ creditId, cardAccountId, onChanged }: Target & { on
                 <tr key={r.date}>
                   <td>
                     {fullDate(r.date)}
+                    {r.cash && r.cash.length > 0 && <span className="ff-plan__rownote"> · sale el {r.cash.map((c) => fullDate(c.date)).join(" y el ")}</span>}
                     {r.notes.length > 0 && <span className="ff-plan__rownote"> · {r.notes.join(" · ")}</span>}
                   </td>
                   <td className="is-num">{fm(r.payment)}</td>

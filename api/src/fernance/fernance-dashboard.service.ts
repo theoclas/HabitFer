@@ -3,6 +3,7 @@ import type { EvolutionDto } from './dto/forecast.dto';
 import {
   addMonthsKey,
   dec,
+  paidTowardFirst,
   debtEvolution,
   monthRange,
   moneyStr,
@@ -66,6 +67,7 @@ export class FernanceDashboardService {
         today: ctx.today,
         debts: debts.map((d) => {
           const plan = planOf.get(d.key)!;
+          const spec = ctx.specByKey.get(d.key);
           return {
             plan,
             contract: contractOf.get(d.key) ?? plan,
@@ -73,9 +75,7 @@ export class FernanceDashboardService {
             monthlyRate: d.monthlyRate,
             foreign: d.foreign,
             card: d.card,
-            nextPaid:
-              ctx.specByKey.get(d.key)?.dues.find((x) => x.date >= ctx.today)
-                ?.paid ?? null,
+            nextPaid: spec ? paidTowardFirst(spec, ctx.today) : null,
           };
         }),
         extraMonthly,

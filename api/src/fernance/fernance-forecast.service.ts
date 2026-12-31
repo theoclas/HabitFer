@@ -36,7 +36,9 @@ import {
   compareStrategies,
   daysBetween,
   daysInMonth,
+  cashRows,
   dec,
+  paidTowardFirst,
   debtCapacity,
   debtObligation,
   DEFAULT_WEIGHTS,
@@ -535,7 +537,7 @@ export class FernanceForecastService {
         // Una tarjeta del módulo de tarjetas o una anotada como crédito: las dos cuentan para «sin tarjetas el…».
         card: m.kind === 'card' || Boolean(m.creditCard),
         // Lo ya abonado a su próxima cuota: lo que pide al mes es la cuota completa.
-        nextPaid: spec?.dues.find((x) => x.date >= ctx.today)?.paid ?? null,
+        nextPaid: spec ? paidTowardFirst(spec, ctx.today) : null,
       });
       debts.push(d);
       info.push({
@@ -877,6 +879,19 @@ export class FernanceForecastService {
         if (start !== null) {
           own.set(d.key, start);
           for (const r of d.rows) {
+            // Lo que se paga antes de la fecha límite baja lo que se debe ese día.
+            let left = dec(r.opening);
+            for (const c of r.cash ?? []) {
+              if (c.date >= r.date || c.date > to) continue;
+              left = left.minus(c.amount);
+              const v = base.convert(
+                Math.max(left.toNumber(), 0),
+                m.currency,
+                c.date,
+              );
+              if (v !== null)
+                points.push({ date: c.date, key: d.key, balance: v });
+            }
             if (r.date > to) break;
             const v = base.convert(Number(r.closing), m.currency, r.date);
             if (v !== null)
@@ -894,7 +909,7 @@ export class FernanceForecastService {
         continue;
       }
       if (m.kind === 'card' && paidByRecurring.has(m.id)) continue;
-      for (const r of d.rows) {
+      for (const r of cashRows(d.rows)) {
         const payment = Number(r.payment);
         if (payment <= 0 || r.date > to) continue;
         const date = r.date < today ? today : r.date;
@@ -902,7 +917,7 @@ export class FernanceForecastService {
         // Sin fecha fija: nada es obligatorio, todo es un abono que tú decides.
         const min = m.open
           ? 0
-          : required > 0
+          : Number(r.asks) > 0
             ? Math.min(required, payment)
             : payment;
         const extra = roundMoney(payment - min);

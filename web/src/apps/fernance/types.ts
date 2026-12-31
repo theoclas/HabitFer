@@ -1635,6 +1635,10 @@ export type CardNextPayment = {
   cutoff: string | null;
   statementId: string | null;
   overdue: boolean;
+  /** Tu plan dice que lo pagas antes: qué día (null = en la fecha límite). */
+  payOn?: string | null;
+  /** Lo que ya le pagaste a este pago (`planned` ya no lo cuenta). */
+  paid?: number;
 };
 
 export type CardSummary = {
@@ -1937,6 +1941,8 @@ export type PlanStep = {
   startDate: string | null;
   endDate: string | null;
   repetitions: number | null;
+  /** Tarjetas: el día del mes en que lo pagas (null = la fecha límite). */
+  dayOfMonth: number | null;
   afterCreditId: string | null;
   afterCardAccountId: string | null;
   label: string | null;
@@ -1956,6 +1962,8 @@ export type ProjectionRow = {
   principal: string;
   closing: string;
   leftover: string;
+  /** Cuándo sale la plata, si no es toda en `date`. */
+  cash?: { date: string; amount: string; oneTime: string }[];
   notes: string[];
 };
 export type DebtProjection = {
@@ -2069,6 +2077,65 @@ export type Cashflow = {
   currency: string;
   today: string;
   accounts: { id: string; name: string; currency: string }[];
+  notes: string[];
+  missingRates: string[];
+};
+
+/* El mes por quincenas: los eventos del calendario, en una hoja */
+export type FortnightGroup = "INCOME" | "DEBT" | "FIXED" | "OTHER";
+export type FortnightCellStatus = "PAID" | "PENDING" | "PARTIAL" | "UNCONFIRMED";
+export type FortnightEvent = {
+  date: string;
+  amount: string;
+  kind: CashEventKind;
+  label: string;
+  projected: boolean;
+  overdue: boolean;
+  estimated: boolean;
+  ref: string | null;
+  dueDate: string | null;
+  expected: string | null;
+};
+export type FortnightCell = {
+  amount: string;
+  done: string;
+  pending: string;
+  /** Un ingreso sin confirmar: no suma. */
+  expected: string;
+  status: FortnightCellStatus;
+  estimated: boolean;
+  overdue: boolean;
+  events: FortnightEvent[];
+};
+export type FortnightRow = { key: string; name: string; icon: string | null; group: FortnightGroup; cells: (FortnightCell | null)[]; total: string };
+export type FortnightColumn = {
+  key: string;
+  from: string;
+  to: string;
+  opening: string;
+  income: string;
+  incomeDone: string;
+  expense: string;
+  expenseDone: string;
+  expensePending: string;
+  net: string;
+  closing: string;
+  lowest: { date: string; balance: string };
+  past: boolean;
+  current: boolean;
+};
+export type Fortnights = {
+  month: string;
+  months: number;
+  today: string;
+  currency: string;
+  accounts: { id: string; name: string; currency: string }[];
+  opening: string;
+  income: string;
+  expense: string;
+  closing: string;
+  columns: FortnightColumn[];
+  rows: FortnightRow[];
   notes: string[];
   missingRates: string[];
 };

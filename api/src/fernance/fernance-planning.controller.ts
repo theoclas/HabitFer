@@ -29,6 +29,7 @@ import { FxScenariosDto, ListFxQuery, UpsertFxRateDto } from './dto/fx.dto';
 import {
   BudgetQuery,
   CalendarQuery,
+  FortnightsQuery,
   PreviewPlanDto,
   SavePlanDto,
 } from './dto/plan.dto';
@@ -361,5 +362,14 @@ export class FernancePlanningController {
   @Get('calendar')
   calendar(@CurrentUser() user: AuthUserPayload, @Query() q: CalendarQuery) {
     return this.planning.calendar(user.userId, q);
+  }
+
+  /** El mes por quincenas, como una hoja: cuánto entra, qué se paga y cuánto queda. */
+  @Get('fortnights')
+  fortnights(
+    @CurrentUser() user: AuthUserPayload,
+    @Query() q: FortnightsQuery,
+  ) {
+    return this.planning.fortnights(user.userId, q);
   }
 }

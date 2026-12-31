@@ -57,6 +57,7 @@ import type {
   CardStatementPayload,
   CardSummary,
   Cashflow,
+  Fortnights,
   ConfirmRecurringPayload,
   ConfirmRecurringResult,
   FxRate,
@@ -720,6 +721,12 @@ export async function fetchBudget(params: { month?: string; book?: FinanceAccoun
 
 export async function fetchCalendar(params: { from?: string; to?: string; book?: FinanceAccountType; accountId?: string } = {}) {
   const { data } = await api.get<Cashflow>("/fernance/calendar", { params });
+  return data;
+}
+
+/** El mes por quincenas, como una hoja: cuánto entra, qué se paga y cuánto queda. */
+export async function fetchFortnights(params: { month: string; months?: number; book?: FinanceAccountType; accountId?: string }) {
+  const { data } = await api.get<Fortnights>("/fernance/fortnights", { params });
   return data;
 }
 

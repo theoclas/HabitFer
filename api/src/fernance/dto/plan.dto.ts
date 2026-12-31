@@ -51,6 +51,14 @@ export class PlanStepDto {
   @Max(600, { message: 'Máximo 600 veces.' })
   repetitions?: number | null;
 
+  /** Pago mensual: el día en que lo pagas, si no es la fecha límite. */
+  @IsOptional()
+  @ValidateIf(notNull)
+  @IsInt({ message: 'El día en que pagas debe ser un número entero.' })
+  @Min(1, { message: 'El día en que pagas va de 1 a 31.' })
+  @Max(31, { message: 'El día en que pagas va de 1 a 31.' })
+  dayOfMonth?: number | null;
+
   /** Al terminar otra deuda: un crédito… */
   @IsOptional()
   @ValidateIf(notNull)
@@ -129,6 +137,20 @@ export class CalendarQuery {
   @IsOptional()
   @IsEnum(FinanceAccountType, BOOK_MSG)
   book?: FinanceAccountType;
+
+  @IsOptional()
+  @IsString()
+  accountId?: string;
+}
+
+/** El mes por quincenas: desde qué mes y cuántos (1 a 3). */
+export class FortnightsQuery extends BudgetQuery {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Los meses deben ser un número entero.' })
+  @Min(1, { message: 'Se ven de 1 a 3 meses.' })
+  @Max(3, { message: 'Se ven de 1 a 3 meses.' })
+  months?: number;
 
   @IsOptional()
   @IsString()

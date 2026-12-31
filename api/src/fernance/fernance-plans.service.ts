@@ -12,11 +12,12 @@ import {
   PaymentPlanStepKind,
   Prisma,
 } from '@prisma/client';
-import { localTodayKey, parseDateKey, toDateKey } from '../common/date.utils';
+import { localTodayKey, parseDateKey } from '../common/date.utils';
 import { PrismaService } from '../prisma/prisma.service';
 import { PlanStepDto, PreviewPlanDto, SavePlanDto } from './dto/plan.dto';
 import {
   addMonthsKey,
+  cashRows,
   dec,
   EngineError,
   fmtEM,
@@ -54,6 +55,7 @@ import {
 } from './fernance-credit-overview.utils';
 import { FernanceFxService } from './fernance-fx.service';
 import { openPlanDates, openReductions } from './fernance-open-credit.utils';
+import { cardDebtSpec, stepOut, stepSpec } from './fernance-plan-steps.utils';
 import { roundMoney } from './fernance.utils';
 
 export type DebtMeta = {
@@ -98,24 +100,6 @@ type ContractInfo = {
 type PlanRow = Prisma.FinancePaymentPlanGetPayload<{
   include: { steps: true };
 }>;
-type StepRow = PlanRow['steps'][number];
-
-const keyOrNull = (d: Date | null | undefined) => (d ? toDateKey(d) : null);
-
-function stepOut(s: StepRow) {
-  return {
-    id: s.id,
-    kind: s.kind,
-    amount: s.amount === null ? null : Number(s.amount.toString()),
-    startDate: keyOrNull(s.startDate),
-    endDate: keyOrNull(s.endDate),
-    repetitions: s.repetitions,
-    afterCreditId: s.afterCreditId,
-    afterCardAccountId: s.afterCardAccountId,
-    label: s.label,
-  };
-}
-
 /** El plan guardado de una deuda, como lo muestra la pantalla. */
 const planMeta = (plan: PlanRow | null): DebtMeta['plan'] =>
   plan && {
@@ -125,37 +109,13 @@ const planMeta = (plan: PlanRow | null): DebtMeta['plan'] =>
     steps: plan.steps.map(stepOut),
   };
 
-function stepSpec(s: {
-  kind: string;
-  amount: number | null;
-  startDate: string | null;
-  endDate: string | null;
-  repetitions: number | null;
-  afterCreditId: string | null;
-  afterCardAccountId: string | null;
-  label: string | null;
-}): PlanStepSpec {
-  return {
-    kind: s.kind as PlanStepSpec['kind'],
-    amount: s.amount,
-    startDate: s.startDate,
-    endDate: s.endDate,
-    repetitions: s.repetitions,
-    afterDebt: s.afterCreditId
-      ? `credit:${s.afterCreditId}`
-      : s.afterCardAccountId
-        ? `card:${s.afterCardAccountId}`
-        : null,
-    label: s.label,
-  };
-}
-
 const dtoStep = (s: PlanStepDto) => ({
   kind: s.kind,
   amount: s.amount ?? null,
   startDate: s.startDate ?? null,
   endDate: s.endDate ?? null,
   repetitions: s.repetitions ?? null,
+  dayOfMonth: s.kind === 'RECURRING' ? (s.dayOfMonth ?? null) : null,
   afterCreditId: s.afterCreditId ?? null,
   afterCardAccountId: s.afterCardAccountId ?? null,
   label: s.label?.trim() || null,
@@ -196,7 +156,7 @@ export function commitmentOf(
           }),
       singlePayment: !!s.singlePayment,
       installments: c?.installments ?? [],
-      rows: p.rows,
+      rows: cashRows(p.rows),
       payoffDate: p.payoffDate,
       budgeted:
         s.steps.length > 0 ||
@@ -553,39 +513,19 @@ export class FernancePlansService {
       const plan = planFor(key);
       if (card.debt <= 0 && !plan) continue;
       const steps = stepsFor(key, plan);
-      const first =
-        card.next?.date ??
-        card.cycles?.next.due ??
-        steps
-          .map((s) => s.startDate)
-          .filter((d): d is string => !!d)
-          .sort()[0] ??
-        null;
-      if (!first) {
+      const spec = cardDebtSpec(card, {
+        steps,
+        toBase: toBase(card.currency),
+        today,
+      });
+      if (!spec) {
         notes.push(
           `Escribe los días de corte y de pago de «${card.name}» para proyectar cómo la pagas.`,
         );
         continue;
       }
       const profile = card.profile;
-      specs.push({
-        key,
-        name: card.name,
-        currency: card.currency,
-        toBase: toBase(card.currency),
-        balance: card.debt,
-        monthlyRate: profile?.monthlyRate ?? null,
-        rateEstimated: profile?.rateSource === 'USER_ESTIMATE',
-        monthlyFee: profile?.handlingFee ?? null,
-        dues: card.dues,
-        duesCloseDebt: false,
-        firstPaymentDate: first,
-        paymentDay: profile?.dueDay ?? dayOf(first),
-        defaultPayment: profile?.plannedPayment ?? null,
-        revolving: true,
-        steps,
-        today,
-      });
+      specs.push(spec);
       meta.set(key, {
         key,
         kind: 'card',
@@ -772,6 +712,10 @@ export class FernancePlansService {
         throw new BadRequestException(`${n}: escribe el valor.`);
       if (s.kind !== 'ROLLOVER' && !s.startDate)
         throw new BadRequestException(`${n}: escribe la fecha.`);
+      if (s.dayOfMonth && s.kind === 'RECURRING' && !key.startsWith('card:'))
+        throw new BadRequestException(
+          `${n}: el día propio es para las tarjetas; una cuota se paga en su fecha.`,
+        );
       if (s.endDate && s.startDate && s.endDate < s.startDate)
         throw new BadRequestException(
           `${n}: la fecha final va después del inicio.`,
@@ -952,6 +896,7 @@ export class FernancePlansService {
             startDate: s.startDate ? parseDateKey(s.startDate) : null,
             endDate: s.endDate ? parseDateKey(s.endDate) : null,
             repetitions: s.repetitions,
+            dayOfMonth: s.dayOfMonth,
             afterCreditId: s.afterCreditId,
             afterCardAccountId: s.afterCardAccountId,
             label: s.label,

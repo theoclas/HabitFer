@@ -2478,6 +2478,44 @@ Base de datos: [`ferfinance-esquema-tarjeta-dos-monedas.md`](ferfinance-esquema-
   créditos que las representaban. Antes se ensayó en una copia temporal. Pagos y movimientos quedaron iguales.
 - No se revisó con la sesión de la persona.
 
+## Pagar la tarjeta el día que escojas y el mes por quincenas (31 dic 2026)
+
+**Lo que pidió la persona:** que el pago planeado de una tarjeta salga en el calendario el día en que lo va a hacer, no en la
+fecha límite, y ver el mes como en su hoja de cálculo: cuánto entra, cuánto paga y cuánto le queda en cada quincena.
+
+**El día de pago:**
+
+- Un paso «Cada mes» del plan de una tarjeta puede llevar su día (`dayOfMonth`, una columna que ya existía sin uso). Ese día es
+  el que cae antes de la fecha límite de cada mes, y es el que se compara con «Desde» y «Hasta».
+- Los intereses se siguen contando en la fecha límite: el día solo cambia cuándo sale la plata. Cada fila de la proyección trae
+  `cash`, con las partes del pago y su día. `cashRows` las reparte, con una sola regla, para el calendario, el presupuesto, la
+  proyección, las quincenas y el compromiso del mes.
+- Un abono único y un «pagar todo» también salen en su fecha. Un día que ya pasó sin pagar cuenta hoy.
+- En un crédito no se acepta: su cuota se paga en su fecha.
+
+**Error corregido:** lo pagado a una tarjeta después del corte bajaba el saldo, pero el próximo pago se seguía proyectando
+completo hasta la fecha límite, así que contaba dos veces. Ahora `alreadyPaid` lo descuenta:
+
+- Cuenta lo que entró después del corte, igual que en los extractos. Con un día propio también lo que entró entre la fecha
+  límite anterior y el corte, sin lo que aún pedía el extracto de antes.
+- Las devoluciones no son pagos. Un abono único ya hecho no se come el pago de siempre.
+- El próximo pago de la tarjeta sigue el plan: cuánto falta, qué día y cuánto ya se pagó.
+
+**Quincenas** (Planear › Quincenas, `GET /fernance/fortnights?month=AAAA-MM&months=1..3`):
+
+- `engine/fortnights.ts` no calcula plata nueva: reparte los eventos del calendario. Una prueba revisa que las filas sumen los
+  totales y que los totales sean los del calendario.
+- Una fila por cosa. Lo planeado y lo pagado van juntos: un fijo con su movimiento confirmado, una tarjeta con sus pagos y un
+  crédito con sus cuotas. Lo demás va por categoría.
+- Arriba, una tarjeta por quincena con lo que queda y dos barras con la misma escala. Lo pagado va lleno y lo que falta, claro.
+- Verde con un chulo: ya pasó. Borde punteado: falta. Cobre: le tocaba antes. Nunca solo por color.
+- Tocar un valor muestra sus días y deja confirmarlo o abrir la deuda.
+
+**Base de datos:** sin cambios. La copia de seguridad lleva el día.
+
+**Pruebas:** `engine-dia-de-pago.spec.ts`, `fernance-quincenas.spec.ts` y `planning.test.ts`. En el navegador, con datos
+inventados, a 375 y 1280 px, en claro y en oscuro. **Sin desplegar todavía.**
+
 ## Cómo desplegar (cada fase, con el «sí» de la persona)
 
 1. Revisar qué más trae `main` desde el último despliegue.

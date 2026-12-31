@@ -18,6 +18,8 @@ function nextText(c: CardSummary): string {
   const n = c.next;
   if (!n) return c.debt > 0 ? "Anota el extracto para saber cuánto pagar" : "Al día";
   const amount = n.source === "STATEMENT" ? (c.latestStatement?.remaining ?? n.total) : n.source === "ESTIMATE" ? n.total : n.planned;
+  if (n.source === "PLANNED" && (n.paid ?? 0) > 0 && amount !== null && amount <= 0) return `Ya pagaste lo del ${fullDate(n.date)}`;
+  if (n.source === "PLANNED" && n.payOn) return `Pagar ${amount !== null ? formatMoneyIn(amount, c.currency) : ""} el ${fullDate(n.payOn)} (${SOURCE_TEXT[n.source]})`;
   return `${n.overdue ? "Venció" : "Pagar"} ${amount !== null ? formatMoneyIn(amount, c.currency) : ""} el ${fullDate(n.date)} (${SOURCE_TEXT[n.source]})`;
 }
 

@@ -266,10 +266,10 @@ export function CardDetailPage() {
               return c.next ? (
                 <li key={c.id}>
                   <span>
-                    {c.next.overdue ? "Venció" : "Pagar"} en {currencyWord(c.currency)}, {c.next.overdue ? "el" : "hasta el"} {fullDate(c.next.date)}
+                    {c.next.overdue ? "Venció" : "Pagar"} en {currencyWord(c.currency)}, {c.next.overdue || c.next.payOn ? "el" : "hasta el"} {fullDate(c.next.payOn ?? c.next.date)}
                     <span className={c.next.estimated ? "ff-chip ff-chip--gold" : "ff-chip"}>{SOURCE_TEXT[c.next.source]}</span>
                   </span>
-                  <b className={c.next.overdue ? "ff-amount--out" : undefined}>{amount === null ? "Sin valor" : formatMoneyIn(amount, c.currency)}</b>
+                  <b className={c.next.overdue ? "ff-amount--out" : undefined}>{amount === null ? "Sin valor" : amount <= 0 && c.next.paid ? "Ya pagaste" : formatMoneyIn(amount, c.currency)}</b>
                 </li>
               ) : null;
             })}
@@ -397,7 +397,17 @@ export function CardDetailPage() {
                     </span>
                   ) : next.planned !== null ? (
                     <span>
-                      Planeas pagar <b>{fm(next.planned)}</b>
+                      {next.planned > 0 || !next.paid ? (
+                        <>
+                          Planeas pagar <b>{fm(next.planned)}</b>
+                          {next.payOn ? <> el <b>{fullDate(next.payOn)}</b></> : null}
+                          {next.paid ? ` (ya pagaste ${fm(next.paid)})` : ""}
+                        </>
+                      ) : (
+                        <>
+                          Ya pagaste <b>{fm(next.paid)}</b>: este pago está listo
+                        </>
+                      )}
                     </span>
                   ) : null}
                 </p>

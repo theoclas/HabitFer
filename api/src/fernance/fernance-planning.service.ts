@@ -6,14 +6,20 @@ import {
   FinanceTxType,
   type FinanceAccount,
   type FinanceAccountType,
+  type FinanceRecurring,
+  type FinanceTransaction,
 } from '@prisma/client';
 import { localTodayKey, parseDateKey, toDateKey } from '../common/date.utils';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   addDaysKey,
+  addMonthsKey,
   buildCashflow,
+  cashRows,
   cyclesFrom,
   daysBetween,
+  dec,
+  fortnightTable,
   MAX_CASHFLOW_DAYS,
   monthBudget,
   monthRange,
@@ -21,10 +27,11 @@ import {
   pickRate,
   type BudgetLine,
   type CashEvent,
+  type CashLine,
   type DateKey,
   type FxRateRow,
-  dec,
 } from './engine';
+import type { FortnightsQuery } from './dto/plan.dto';
 import { runEngine } from './fernance-credit-finance.utils';
 import { FernanceFxService } from './fernance-fx.service';
 import { isExtraRecurring } from './fernance-income.utils';
@@ -74,6 +81,27 @@ export function converter(
     return back === null ? null : roundMoney(cop.div(back).toNumber());
   };
   return { convert, missing };
+}
+
+/**
+ * La fila de un fijo en la vista por quincenas. Va por su nombre: si lo archivaste y lo creaste otra vez, sigue siendo la
+ * misma fila. Una transferencia que se repite a una tarjeta es el pago de esa tarjeta.
+ */
+function fixedLine(
+  r: Pick<FinanceRecurring, 'name' | 'type' | 'toAccountId'> & {
+    category?: { icon: string | null } | null;
+  },
+  byId: Map<string, FinanceAccount>,
+): CashLine {
+  const to = r.toAccountId ? byId.get(r.toAccountId) : undefined;
+  if (r.type === FinanceTxType.TRANSFER && to && isCardAccount(to))
+    return { key: `card:${to.id}`, name: to.name, group: 'DEBT' };
+  return {
+    key: `fixed:${r.type}:${r.name.trim().toLowerCase()}`,
+    name: r.name,
+    group: r.type === FinanceTxType.INCOME ? 'INCOME' : 'FIXED',
+    icon: r.category?.icon ?? null,
+  };
 }
 
 /** La moneda en que se muestran varias cuentas: la de todas si es una sola; si se mezclan, pesos. */
@@ -309,7 +337,7 @@ export class FernancePlanningService {
         if (v === null) ok = false;
         else dates.push({ date: p.date, amount: v });
       }
-      for (const r of d.rows) {
+      for (const r of cashRows(d.rows)) {
         // Lo pendiente del mes (también lo que venció este mes y no se ha pagado).
         if (r.date < from || r.date > to || Number(r.payment) <= 0) continue;
         const v = convert(Number(r.payment), m.currency, r.date);
@@ -435,6 +463,16 @@ export class FernancePlanningService {
       if (v !== null) opening += v;
     }
     const events: CashEvent[] = [];
+    // Los fijos ya confirmados: su movimiento va en la misma fila del fijo.
+    const confirmed = new Map(
+      (txRows.length
+        ? await this.prisma.financeRecurringOccurrence.findMany({
+            where: { userId, transactionId: { in: txRows.map((t) => t.id) } },
+            include: { recurring: { include: { category: true } } },
+          })
+        : []
+      ).map((o) => [o.transactionId as string, o.recurring]),
+    );
 
     // Lo real: movimientos, pagos a créditos y cuotas pagadas a la manera de antes.
     const lookups = await this.ledger.lookups(userId, scope.accounts);
@@ -461,6 +499,7 @@ export class FernancePlanningService {
             : item.title,
         projected: false,
         ref: `tx:${r.id}`,
+        line: this.lineOfTx(r, item, confirmed.get(r.id) ?? null, byId),
         ...(byId.get(r.accountId)?.currency !== currency
           ? {
               currency: byId.get(r.accountId)?.currency,
@@ -470,6 +509,23 @@ export class FernancePlanningService {
       });
     }
     const realDebt = await this.debtPayments(userId, [...ids], from, to);
+    // Un crédito que ya terminaste no se proyecta: su nombre se busca aparte.
+    const ended = [
+      ...new Set(
+        realDebt
+          .filter((p) => p.key.startsWith('credit:') && !all.meta.has(p.key))
+          .map((p) => p.key.slice(7)),
+      ),
+    ];
+    const endedName = new Map(
+      (ended.length
+        ? await this.prisma.credit.findMany({
+            where: { userId, id: { in: ended } },
+            select: { id: true, name: true },
+          })
+        : []
+      ).map((c) => [`credit:${c.id}`, c.name]),
+    );
     for (const p of realDebt) {
       if (p.key.startsWith('card:')) continue; // las transferencias a tarjetas ya están en los movimientos
       const v = convert(
@@ -478,14 +534,16 @@ export class FernancePlanningService {
         p.date,
       );
       if (v === null) continue;
-      const m = all.meta.get(p.key);
+      const name =
+        all.meta.get(p.key)?.name ?? endedName.get(p.key) ?? 'crédito';
       events.push({
         date: p.date,
         amount: -v,
         kind: 'INSTALLMENT',
-        label: `Pago: ${m?.name ?? 'crédito'}`,
+        label: `Pago: ${name}`,
         projected: false,
         ref: p.key,
+        line: { key: p.key, name, group: 'DEBT' },
       });
     }
 
@@ -513,7 +571,7 @@ export class FernancePlanningService {
         if (!payer || !ids.has(payer)) continue;
         if (m.kind === 'card' && cardsPaidByRecurring.has(m.id)) continue;
         const payerCur = byId.get(payer)?.currency ?? currency;
-        for (const r of d.rows) {
+        for (const r of cashRows(d.rows)) {
           const payment = Number(r.payment);
           if (payment <= 0 || r.date > end) continue;
           // Lo vencido sin pagar se cuenta hoy (solo en el tramo que empieza hoy).
@@ -540,6 +598,7 @@ export class FernancePlanningService {
             estimated:
               m.kind === 'card' || d.rateEstimated || payerCur !== m.currency,
             ref: d.key,
+            line: { key: d.key, name: m.name, group: 'DEBT' },
             ...(overdue ? { dueDate: r.date } : {}),
             ...(m.currency !== currency
               ? { currency: m.currency, originalAmount: payment.toFixed(2) }
@@ -612,7 +671,8 @@ export class FernancePlanningService {
     const unassigned = all.projection.debts.filter((d) => {
       const m = all.meta.get(d.key) as DebtMeta;
       return (
-        !m.fromAccountId && d.rows.some((r) => r.date >= start && r.date <= to)
+        !m.fromAccountId &&
+        cashRows(d.rows).some((r) => r.date >= start && r.date <= to)
       );
     });
     for (const d of unassigned)
@@ -637,6 +697,78 @@ export class FernancePlanningService {
       })),
       notes: [...new Set(notes)],
       missingRates: [...missing],
+    };
+  }
+
+  /**
+   * El mes por quincenas (del 1 al 15 y del 16 al final), hasta 3 meses: los mismos eventos del calendario puestos en una
+   * hoja. Los totales son los del calendario.
+   */
+  async fortnights(userId: string, q: FortnightsQuery) {
+    const month = q.month ?? localTodayKey().slice(0, 7);
+    const from = `${month}-01`;
+    const last = addMonthsKey(from, (q.months ?? 1) - 1).slice(0, 7);
+    const c = await this.calendar(userId, {
+      from,
+      to: runEngine(() => monthRange(last)).to,
+      book: q.book,
+      accountId: q.accountId,
+    });
+    const {
+      currency,
+      today,
+      accounts,
+      notes,
+      missingRates,
+      opening,
+      closing,
+      income,
+      expense,
+    } = c;
+    return {
+      month,
+      months: q.months ?? 1,
+      today,
+      currency,
+      accounts,
+      opening,
+      income,
+      expense,
+      closing,
+      ...runEngine(() => fortnightTable(c, today)),
+      notes,
+      missingRates,
+    };
+  }
+
+  /** La fila de un movimiento real: su fijo, su tarjeta o su categoría. */
+  private lineOfTx(
+    r: FinanceTransaction,
+    item: {
+      effect: number;
+      categoryName: string | null;
+      categoryIcon: string | null;
+    },
+    recurring:
+      (FinanceRecurring & { category?: { icon: string | null } | null }) | null,
+    byId: Map<string, FinanceAccount>,
+  ): CashLine {
+    if (recurring) return fixedLine(recurring, byId);
+    const to = r.toAccountId ? byId.get(r.toAccountId) : undefined;
+    if (r.type === FinanceTxType.TRANSFER && to && isCardAccount(to))
+      return { key: `card:${to.id}`, name: to.name, group: 'DEBT' };
+    const entra = item.effect > 0;
+    const name =
+      r.type === FinanceTxType.ADJUSTMENT
+        ? 'Cuadre de caja'
+        : r.type === FinanceTxType.TRANSFER
+          ? 'Transferencias'
+          : (item.categoryName ?? (entra ? 'Otros ingresos' : 'Otros gastos'));
+    return {
+      key: `${entra ? 'in' : 'out'}:${r.type}:${r.categoryId ?? ''}`,
+      name,
+      group: entra ? 'INCOME' : 'OTHER',
+      icon: item.categoryIcon,
     };
   }
 
@@ -665,6 +797,7 @@ export class FernancePlanningService {
     else if (r.type === FinanceTxType.TRANSFER)
       sign = fromIn && !toIn ? -1 : !fromIn && toIn ? 1 : 0;
     if (!sign) return;
+    const line = fixedLine(r, byId);
     const rule = ruleOf(r);
     const done = new Set(r.occurrences.map((o) => toDateKey(o.dueDate)));
     const amount = decimalToNumber(r.amount);
@@ -688,6 +821,7 @@ export class FernancePlanningService {
         projected: true,
         estimated: r.estimated,
         ref: `recurring:${r.id}`,
+        line,
         dueDate: o.dueDate,
       });
     }
@@ -706,6 +840,7 @@ export class FernancePlanningService {
           overdue: true,
           estimated: r.estimated,
           ref: `recurring:${r.id}`,
+          line,
           dueDate: o.dueDate,
         });
       }

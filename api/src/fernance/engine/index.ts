@@ -21,6 +21,7 @@ export * from './errors';
 export * from './existing-loan';
 export * from './extra-payment';
 export * from './format';
+export * from './fortnights';
 export * from './fx';
 export * from './goals';
 export * from './health';

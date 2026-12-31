@@ -34,6 +34,9 @@ import { MAX_PERIODS } from './types';
  * Mientras se paga justo lo del contrato, se usan los intereses y cargos de cada cuota guardada (así, sin plan, la
  * proyección es la tabla del crédito). Desde el primer pago de más, los intereses salen del saldo: saldo × tasa.
  *
+ * Los intereses se cuentan en la fecha límite de cada mes. La plata puede salir antes, el día que escojas (`cash`): eso
+ * decide en qué día y en qué quincena se ve el pago, no lo que cuesta la deuda.
+ *
  * Con varias deudas, una regla «al terminar X, pasar $300.000 a Y» se activa en el primer pago de Y después del día
  * en que la proyección termina X.
  */
@@ -56,6 +59,8 @@ export interface PlanStepSpec {
   endDate?: DateKey | null;
   /** O cuántas veces (RECURRING): un pago por mes desde `startDate`. */
   repetitions?: number | null;
+  /** El día del mes en que lo pagas (RECURRING). Sin él, el día límite de la deuda. */
+  dayOfMonth?: number | null;
   /** ROLLOVER: la otra deuda (su `key`). */
   afterDebt?: string | null;
   label?: string | null;
@@ -74,6 +79,16 @@ export interface DebtDue {
    * para no planear dos veces el mismo pago.
    */
   paid?: DecLike | null;
+}
+
+/** Lo que ya le abonaste al próximo pago de una tarjeta: cuenta dentro de lo que planeas para esa fecha. */
+export interface AlreadyPaid {
+  /** Lo pagado después del corte. */
+  amount: DecLike;
+  /** Lo pagado entre la fecha límite anterior y el corte: solo cuenta si planeas pagar un día propio. */
+  early?: DecLike | null;
+  /** Desde cuándo se cuenta `amount` (el corte, sin incluirlo). */
+  since: DateKey;
 }
 
 export interface DebtSpec {
@@ -114,6 +129,8 @@ export interface DebtSpec {
   /** La cuota de siempre del contrato (cuota fija): lo que se libera al terminar aunque la última cuota sea menor. */
   usualPayment?: DecLike | null;
   steps: PlanStepSpec[];
+  /** Una tarjeta: lo que ya le abonaste a su próximo pago (el saldo ya lo descontó). */
+  alreadyPaid?: AlreadyPaid | null;
   /** Hoy: los abonos y las liquidaciones con fecha anterior ya pasaron y no se cuentan. */
   today?: DateKey | null;
   /**
@@ -129,6 +146,13 @@ export interface Repricing {
   /** La tasa mensual nueva, en fracción. */
   monthlyRate: DecLike;
   termMonths?: number | null;
+}
+
+/** Una parte de un pago: el día en que sale y cuánto de ella es un abono único. */
+export interface CashPart {
+  date: DateKey;
+  amount: string;
+  oneTime: string;
 }
 
 export interface ProjectionRow {
@@ -148,6 +172,10 @@ export interface ProjectionRow {
   leftover: string;
   /** Lo de los abonos únicos del plan que entra en este pago (prima, cesantías…): no es un pago de cada mes. */
   oneTime: string;
+  /** Cuándo sale la plata, si no es toda en `date` (la fecha límite). Suma `payment`. */
+  cash?: CashPart[];
+  /** Lo que ya habías pagado de este pago. */
+  paidBefore?: string;
   /** «Abono de la prima», «Liquidar», «Llega lo de X»… */
   notes: string[];
 }
@@ -277,6 +305,16 @@ function checkStep(s: PlanStepSpec, i: number) {
       'Las veces van de 1 a 600.',
       `${field}.repetitions`,
     );
+  if (
+    s.dayOfMonth !== null &&
+    s.dayOfMonth !== undefined &&
+    (!Number.isInteger(s.dayOfMonth) || s.dayOfMonth < 1 || s.dayOfMonth > 31)
+  )
+    throw new EngineError(
+      'INVALID_INPUT',
+      'El día en que pagas va de 1 a 31.',
+      `${field}.dayOfMonth`,
+    );
 }
 
 function checkDebt(d: DebtSpec) {
@@ -357,6 +395,128 @@ function paymentDate(d: DebtSpec, dues: DebtDue[], k: number): DateKey {
     Number(shifted.slice(5, 7)),
     d.paymentDay,
   );
+}
+
+/** El último día `day` del mes que cae en la fecha límite o antes: cuándo se hace el pago de ese mes. */
+export function payDayFor(due: DateKey, day: number): DateKey {
+  const year = Number(due.slice(0, 4));
+  const month = Number(due.slice(5, 7));
+  const same = dayInMonth(year, month, day);
+  if (same <= due) return same;
+  return month === 1
+    ? dayInMonth(year - 1, 12, day)
+    : dayInMonth(year, month - 1, day);
+}
+
+interface DatedPayment {
+  date: DateKey;
+  amount: Dec;
+  once: boolean;
+}
+
+/**
+ * En qué días sale un pago: primero lo que tiene su propio día (sin lo que ya pagaste) y el resto en la fecha límite. Un
+ * día que ya pasó se cuenta hoy: todavía falta pagarlo. undefined = todo en la fecha límite.
+ */
+function cashParts(o: {
+  due: DateKey;
+  today: DateKey | null;
+  payment: Dec;
+  oneTime: Dec;
+  dated: DatedPayment[];
+  used: Dec;
+}): CashPart[] | undefined {
+  const { due, today } = o;
+  const on = (date: DateKey) => {
+    if (date >= due) return due;
+    if (!today || date >= today) return date;
+    return due < today ? due : today;
+  };
+  const parts = new Map<DateKey, { amount: Dec; once: Dec }>();
+  let left = o.payment;
+  let used = o.used;
+  let onceLeft = o.oneTime;
+  const add = (date: DateKey, amount: Dec, once: Dec) => {
+    if (amount.lte(0)) return;
+    const p = parts.get(date) ?? { amount: ZERO, once: ZERO };
+    parts.set(date, {
+      amount: p.amount.plus(amount),
+      once: p.once.plus(once),
+    });
+  };
+  for (const d of [...o.dated].sort((a, b) => a.date.localeCompare(b.date))) {
+    const net = minDec(used, d.amount);
+    used = used.minus(net);
+    const amount = minDec(d.amount.minus(net), left);
+    left = left.minus(amount);
+    const once = d.once ? minDec(amount, onceLeft) : ZERO;
+    onceLeft = onceLeft.minus(once);
+    add(on(d.date), amount, once);
+  }
+  add(due, left, minDec(left, onceLeft));
+  const out = [...parts]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([date, p]) => ({
+      date,
+      amount: moneyStr(p.amount),
+      oneTime: moneyStr(p.once),
+    }));
+  return out.some((p) => p.date !== due) ? out : undefined;
+}
+
+/** Lo que ya le pagaste al próximo pago de una deuda: una parte de su cuota o lo que ya entró a la tarjeta. */
+export function paidTowardFirst(d: DebtSpec, today: DateKey): DecLike | null {
+  return (
+    d.dues.find((x) => x.date >= today)?.paid ?? d.alreadyPaid?.amount ?? null
+  );
+}
+
+export type CashRow = Pick<
+  ProjectionRow,
+  'date' | 'required' | 'planned' | 'payment' | 'oneTime' | 'notes'
+> & {
+  /** Lo que pide el contrato en el mes completo (un pago puede salir en varias partes). */
+  asks: string;
+  /** La fecha límite. */
+  due: DateKey;
+};
+
+/**
+ * Los pagos de una proyección en el día en que sale la plata. Una sola regla para el calendario, el presupuesto, la
+ * proyección y el compromiso del mes. Lo que pide el contrato lo cubre primero la parte que sale antes.
+ */
+export function cashRows(rows: ProjectionRow[]): CashRow[] {
+  return rows.flatMap((r): CashRow[] => {
+    const base = { notes: r.notes, asks: r.required, due: r.date };
+    if (!r.cash?.length)
+      return [
+        {
+          ...base,
+          date: r.date,
+          required: r.required,
+          planned: r.planned,
+          payment: r.payment,
+          oneTime: r.oneTime,
+        },
+      ];
+    let required = dec(r.required);
+    let planned = dec(r.planned);
+    return r.cash.map((c, i, all) => {
+      const last = i === all.length - 1;
+      const req = last ? required : minDec(required, dec(c.amount));
+      const plan = last ? planned : minDec(planned, dec(c.amount));
+      required = required.minus(req);
+      planned = planned.minus(plan);
+      return {
+        ...base,
+        date: c.date,
+        required: moneyStr(req),
+        planned: moneyStr(plan),
+        payment: c.amount,
+        oneTime: c.oneTime,
+      };
+    });
+  });
 }
 
 function emptyProjection(d: DebtSpec, rateUnknown: boolean): DebtProjection {
@@ -522,10 +682,20 @@ function projectOne(
     let monthlyNow = ZERO;
     let oneTimeNow = ZERO;
     let rolledNow = false;
+    let ownDay = false;
+    const dated: DatedPayment[] = [];
+    let payoffOn: DateKey | null = null;
     for (const { s, idx, end } of active) {
       if (s.kind === 'RECURRING') {
-        if (!s.startDate || s.startDate > date || (end && date > end)) continue;
+        // Con un día propio, cuenta ese día (el que cae antes de la fecha límite); sin él, la fecha límite.
+        const own = s.dayOfMonth ? payDayFor(date, s.dayOfMonth) : null;
+        const on = own && (prevDate === null || own > prevDate) ? own : date;
+        if (!s.startDate || s.startDate > on || (end && on > end)) continue;
         const a = dec(s.amount as DecLike);
+        if (s.dayOfMonth) {
+          ownDay = true;
+          dated.push({ date: on, amount: a, once: false });
+        }
         planned = planned.plus(a);
         recurringNow = recurringNow.plus(a);
         monthlyNow = monthlyNow.plus(a);
@@ -536,6 +706,7 @@ function projectOne(
           const a = dec(s.amount as DecLike);
           planned = planned.plus(a);
           oneTimeNow = oneTimeNow.plus(a);
+          dated.push({ date: s.startDate as DateKey, amount: a, once: true });
           notes.push(s.label?.trim() || `Abono de ${fmtMoney(a)}`);
         }
       } else if (s.kind === 'PAYOFF') {
@@ -543,6 +714,7 @@ function projectOne(
           k === 0 ? !!s.startDate && s.startDate <= date : inWindow(s.startDate)
         ) {
           payoff = true;
+          payoffOn = s.startDate as DateKey;
           notes.push(s.label?.trim() || 'Liquidar');
         }
       } else {
@@ -581,9 +753,28 @@ function projectOne(
       budget = fallback !== null ? budget.plus(fallback) : budget;
     }
     // Lo que ya pagaste de esta cuota sale de lo presupuestado para esta fecha: no se paga dos veces.
-    const paidBefore = due?.paid ? maxDec(cents(due.paid), ZERO) : ZERO;
-    if (paidBefore.gt(0) && budget.gt(0)) {
-      const used = minDec(paidBefore, budget);
+    let paidBefore = due?.paid ? maxDec(cents(due.paid), ZERO) : ZERO;
+    let used = ZERO;
+    let cap = budget;
+    const ap = k === 0 && planned.gt(0) ? d.alreadyPaid : null;
+    if (ap) {
+      // Una tarjeta: también cubre los abonos únicos. Los que ya pasaron salen primero (son plata aparte del mes).
+      const past = steps
+        .filter(
+          ({ s }) =>
+            s.kind === 'ONE_TIME' &&
+            !!today &&
+            !!s.startDate &&
+            s.startDate < today &&
+            s.startDate > ap.since,
+        )
+        .reduce((sum, { s }) => sum.plus(dec(s.amount as DecLike)), ZERO);
+      const all = dec(ap.amount).plus(ownDay ? dec(ap.early ?? 0) : ZERO);
+      paidBefore = maxDec(cents(all.minus(past)), ZERO);
+      cap = planned;
+    }
+    if (paidBefore.gt(0) && cap.gt(0)) {
+      used = minDec(paidBefore, cap);
       planned = maxDec(planned.minus(used), ZERO);
       notes.push(
         dec(due?.amount ?? 0).gt(0)
@@ -669,6 +860,17 @@ function projectOne(
         ? monthlyNow.gt(0) || rolledNow || (baseAdded && fallback !== null)
         : fallback !== null && fallback.gte(required),
     });
+    const cash = cashParts({
+      due: date,
+      today,
+      payment,
+      oneTime: minDec(oneTimeNow, payment),
+      dated:
+        payoff && payoffOn
+          ? [{ date: payoffOn, amount: payment, once: false }]
+          : dated,
+      used: payoff ? ZERO : used,
+    });
     rows.push({
       date,
       opening: moneyStr(opening),
@@ -681,6 +883,8 @@ function projectOne(
       closing: moneyStr(maxDec(closing, ZERO)),
       leftover: moneyStr(leftover),
       oneTime: moneyStr(minDec(oneTimeNow, payment)),
+      ...(cash ? { cash } : {}),
+      ...(used.gt(0) ? { paidBefore: moneyStr(paidBefore) } : {}),
       notes,
     });
     totalInterest = totalInterest.plus(interest);

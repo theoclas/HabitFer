@@ -15,6 +15,7 @@ import { StrategiesCard } from "../components/forecast/StrategiesCard";
 import { BudgetCard } from "../components/plan/BudgetCard";
 import { CashCalendar } from "../components/plan/CashCalendar";
 import { ConfirmOccurrenceModal, type ConfirmTarget } from "../components/plan/ConfirmOccurrenceModal";
+import { FortnightView } from "../components/plan/FortnightView";
 import { PlansList } from "../components/plan/PlansList";
 import { RecurringFormModal } from "../components/plan/RecurringFormModal";
 import { RecurringList } from "../components/plan/RecurringList";
@@ -22,9 +23,10 @@ import { ScopeSelector } from "../components/ScopeSelector";
 import { useFinanceContext } from "../context/FinanceContext";
 import type { Recurring } from "../types";
 
-type Tab = "calendario" | "proyeccion" | "fijos" | "planes" | "simular" | "comprar" | "salud" | "metas";
+type Tab = "calendario" | "quincenas" | "proyeccion" | "fijos" | "planes" | "simular" | "comprar" | "salud" | "metas";
 const TABS: { value: Tab; label: string }[] = [
   { value: "calendario", label: "Calendario" },
+  { value: "quincenas", label: "Quincenas" },
   { value: "proyeccion", label: "Proyección" },
   { value: "fijos", label: "Fijos y tu mes" },
   { value: "planes", label: "Deudas" },
@@ -36,7 +38,7 @@ const TABS: { value: Tab; label: string }[] = [
 const isTab = (v: string | null): v is Tab => TABS.some((t) => t.value === v);
 
 /**
- * Planear: el calendario de la plata (lo real y lo proyectado), la proyección a meses, tus fijos con lo que te queda cada
+ * Planear: el calendario de la plata (lo real y lo proyectado), el mes por quincenas, la proyección a meses, tus fijos con lo que te queda cada
  * mes, tus deudas (planes y estrategias), escenarios para simular, tu salud financiera y tus metas. Nada de esto mueve
  * plata: lo proyectado se vuelve real solo cuando lo confirmas.
  */
@@ -123,6 +125,8 @@ export function PlanPage() {
       </div>
 
       {tab === "calendario" && <CashCalendar recurrings={items} onConfirm={setConfirm} />}
+
+      {tab === "quincenas" && <FortnightView recurrings={items} onConfirm={setConfirm} />}
 
       {tab === "proyeccion" && <ProjectionView scenarioId={scenarioId} onScenario={(id) => setTab("proyeccion", id)} />}
 

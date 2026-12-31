@@ -22,6 +22,13 @@ export const CASH_EVENT_KINDS = [
 ] as const;
 export type CashEventKind = (typeof CASH_EVENT_KINDS)[number];
 
+export interface CashLine {
+  key: string;
+  name: string;
+  group: 'INCOME' | 'DEBT' | 'FIXED' | 'OTHER';
+  icon?: string | null;
+}
+
 export interface CashEvent {
   date: DateKey;
   /** Con signo: positivo entra, negativo sale. Cero = solo un aviso (el corte de una tarjeta, la fecha de una meta). */
@@ -43,6 +50,8 @@ export interface CashEvent {
   originalAmount?: string;
   /** Un ingreso que le tocaba antes y no se ha confirmado no suma: lo que se esperaba. */
   expected?: string;
+  /** Su fila en la vista por quincenas: lo planeado y lo pagado de una misma cosa van juntos. */
+  line?: CashLine;
 }
 
 export interface CashEventOut extends Omit<CashEvent, 'amount'> {

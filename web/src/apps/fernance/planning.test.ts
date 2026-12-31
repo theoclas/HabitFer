@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { confirmableEvent, monthBounds, monthGrid, monthTitle, recurrenceText, refOf, shiftMonth } from "./planning.ts";
+import { barPercent, confirmableEvent, firstPayDay, fortnightDays, fortnightTitle, monthBounds, monthGrid, monthTitle, recurrenceText, refOf, shiftMonth } from "./planning.ts";
 
 describe("meses del calendario", () => {
   it("corre los meses, también entre años", () => {
@@ -46,5 +46,27 @@ describe("eventos del calendario", () => {
     assert.equal(confirmableEvent(e, "2027-01-10"), false);
     assert.equal(confirmableEvent({ ...e, projected: false }, "2027-01-20"), false);
     assert.equal(confirmableEvent({ ...e, ref: "credit:x" }, "2027-01-20"), false);
+  });
+});
+
+describe("el mes por quincenas", () => {
+  const q = { key: "2027-02-Q2", from: "2027-02-16", to: "2027-02-28" };
+  it("nombra cada quincena", () => {
+    assert.equal(fortnightDays(q), "16 al 28");
+    assert.equal(fortnightTitle(q, false), "Segunda quincena");
+    assert.equal(fortnightTitle(q, true), "Del 16 al 28 de febrero");
+    assert.equal(fortnightTitle({ ...q, key: "2027-02-Q1" }, false), "Primera quincena");
+  });
+  it("las barras van de 0 a 100, también sin plata", () => {
+    assert.equal(barPercent(50, 200), 25);
+    assert.equal(barPercent(300, 200), 100);
+    assert.equal(barPercent(-5, 200), 0);
+    assert.equal(barPercent(5, 0), 0);
+  });
+  it("dice cuándo sale el primer pago", () => {
+    assert.equal(firstPayDay("2027-03-17", 17), "2027-03-17");
+    assert.equal(firstPayDay("2027-04-04", 17), "2027-04-17");
+    assert.equal(firstPayDay("2027-12-20", 17), "2028-01-17");
+    assert.equal(firstPayDay("2027-02-01", 31), "2027-02-28");
   });
 });

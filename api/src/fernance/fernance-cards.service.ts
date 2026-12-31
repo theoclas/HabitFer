@@ -35,11 +35,14 @@ import {
 } from './dto/card.dto';
 import {
   addDaysKey,
+  addMonthsKey,
   fmtMoney,
   longDateEs,
   pickRate,
   plural,
+  projectDebt,
   purchaseSchedule,
+  type AlreadyPaid,
   type CardPurchasePlan,
   type DateKey,
 } from './engine';
@@ -59,6 +62,12 @@ import {
 } from './fernance-cards.utils';
 import { fxRateRows } from './fernance-credit-currency.utils';
 import { runEngine } from './fernance-credit-finance.utils';
+import {
+  cardDebtSpec,
+  paidTowardNext,
+  stepOut,
+  stepSpec,
+} from './fernance-plan-steps.utils';
 import { decimalToNumber, roundIn, roundMoney } from './fernance.utils';
 import { FernanceAccountsService } from './fernance-accounts.service';
 import { FernanceRequestKeysService } from './fernance-request-keys.service';
@@ -223,6 +232,7 @@ export class FernanceCardsService {
     });
     return rows.map((r) => ({
       date: toDateKey(r.date),
+      payment: r.type === FinanceTxType.TRANSFER,
       amount:
         r.type === FinanceTxType.TRANSFER && r.toAmount !== null
           ? decimalToNumber(r.toAmount)
@@ -273,11 +283,7 @@ export class FernanceCardsService {
       }),
       this.prisma.financePaymentPlan.findMany({
         where: { userId, cardAccountId: { in: ids } },
-        select: {
-          id: true,
-          cardAccountId: true,
-          _count: { select: { steps: true } },
-        },
+        include: { steps: { orderBy: { sort: 'asc' } } },
       }),
     ]);
     const out = [];
@@ -286,9 +292,13 @@ export class FernanceCardsService {
       const oldest = own.length
         ? toDateKey(own[own.length - 1].statementDate)
         : today;
-      const flows = own.length
-        ? await this.inflows(userId, account.id, oldest)
-        : [];
+      // Con extractos, desde el más viejo; siempre, lo de los dos últimos meses (para saber qué ya pagaste).
+      const recent = addMonthsKey(today, -2);
+      const flows = await this.inflows(
+        userId,
+        account.id,
+        oldest < recent ? oldest : recent,
+      );
       const withStatus = statementsWithStatus(
         own.map((s) => this.statementLike(s)),
         flows,
@@ -309,6 +319,25 @@ export class FernanceCardsService {
         today,
       });
       const plan = plans.find((p) => p.cardAccountId === account.id) ?? null;
+      const dues = cardDues({
+        state,
+        purchases: list,
+        profile: like,
+        today,
+        months: 24,
+      });
+      const due = state.next?.date ?? state.cycles?.next.due ?? null;
+      const cutoff = state.next?.cutoff ?? state.cycles?.next.cutoff ?? null;
+      const alreadyPaid =
+        due && cutoff
+          ? paidTowardNext({
+              due,
+              cutoff,
+              payments: flows.filter((f) => f.payment),
+              statements: withStatus,
+              today,
+            })
+          : null;
       out.push({
         id: account.id,
         name: account.name,
@@ -322,22 +351,73 @@ export class FernanceCardsService {
         balance: balances.get(account.id) ?? 0,
         profile: serializeProfile(profile),
         ...state,
+        next: this.nextWithPlan(
+          { ...state, id: account.id, name: account.name },
+          {
+            currency: account.currency,
+            profile: like,
+            dues,
+            alreadyPaid,
+            steps: plan?.steps ?? [],
+            today,
+          },
+        ),
+        alreadyPaid,
         statements: opts.allStatements
           ? withStatus.slice(0, STATEMENTS_SHOWN)
           : withStatus.slice(0, 1),
         purchaseList: list,
-        dues: cardDues({
-          state,
-          purchases: list,
-          profile: like,
-          today,
-          months: 24,
-        }),
-        plan: plan ? { id: plan.id, steps: plan._count.steps } : null,
+        dues,
+        plan: plan ? { id: plan.id, steps: plan.steps.length } : null,
         today,
       });
     }
     return out;
+  }
+
+  /**
+   * El próximo pago como lo dice tu plan: cuánto falta (sin lo que ya pagaste) y qué día. Lo calcula el mismo motor del
+   * calendario. Si un paso espera la plata de otra deuda, eso solo se sabe en Planear: aquí queda lo de siempre.
+   */
+  private nextWithPlan(
+    state: ReturnType<typeof cardState> & { id: string; name: string },
+    o: {
+      currency: string;
+      profile: CardProfileLike | null;
+      dues: ReturnType<typeof cardDues>;
+      alreadyPaid: AlreadyPaid | null;
+      steps: Parameters<typeof stepOut>[0][];
+      today: DateKey;
+    },
+  ) {
+    const next = state.next;
+    if (!next || o.steps.some((s) => s.kind === 'ROLLOVER')) return next;
+    const spec = cardDebtSpec(
+      { ...state, ...o },
+      {
+        steps: o.steps.map((s) => stepSpec(stepOut(s))),
+        toBase: null,
+        today: o.today,
+      },
+    );
+    if (!spec) return next;
+    try {
+      const row = projectDebt(spec).rows[0];
+      if (!row || row.date !== next.date) return next;
+      const first = row.cash?.[0]?.date ?? null;
+      return {
+        ...next,
+        planned:
+          next.planned === null && !o.steps.length
+            ? null
+            : Math.min(Number(row.payment), state.debt),
+        payOn: first && first < next.date ? first : null,
+        paid: row.paidBefore ? Number(row.paidBefore) : 0,
+      };
+    } catch {
+      // Un plan con datos raros no tumba la tarjeta: sus avisos salen en Planear.
+      return next;
+    }
   }
 
   /** La tarjeta con sus saldos en otras monedas: un solo cupo para todos. */

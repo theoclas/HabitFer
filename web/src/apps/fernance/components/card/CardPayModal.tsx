@@ -16,7 +16,7 @@ type Line = { on: boolean; amount: number | null; charged: number | null };
 
 /** Lo más probable para pagar: lo que falta del extracto, lo que planeas o, si no, todo lo que debes. */
 function suggested(c: CardDetail): number | null {
-  const v = (c.next?.source === "STATEMENT" ? c.next.total : (c.next?.planned ?? c.next?.total)) ?? c.debt;
+  const v = (c.next?.source === "STATEMENT" ? c.next.total : (c.next?.planned || c.next?.total)) ?? c.debt;
   return v > 0 ? v : null;
 }
 
