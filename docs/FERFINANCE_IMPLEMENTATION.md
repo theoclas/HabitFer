@@ -2432,6 +2432,41 @@ Base de datos: [`ferfinance-esquema-sin-fecha-fija.md`](ferfinance-esquema-sin-f
   `habitfer-web:7f592c3`, mientras no haya deudas `OPEN`.
 - No se revisó con la sesión de la persona.
 
+## Tarjeta en pesos y en dólares (31 dic 2026)
+
+Pedido de la persona: una tarjeta de verdad tiene un solo cupo y puede deber pesos y dólares a la vez. En la rama
+`ferfinance`; **espera su «sí» para desplegar.**
+
+- **Cómo se guarda:** la tarjeta es una cuenta y el saldo en dólares es otra que apunta a ella (`FinanceAccount.partOfId`).
+  Así cada moneda conserva sus movimientos, extractos y plan, y nunca se suman pesos con dólares.
+- **De toda la tarjeta:** nombre, banco, color, cupo, corte, día de pago, franquicia y cuenta de pago. Se cambian en la
+  tarjeta y pasan a los dólares.
+- **De cada moneda:** lo que se debe, la tasa, lo que se piensa pagar, los extractos y las compras a cuotas.
+- **Cupo** (`sharedLimit`): cupo − lo que se debe en las dos monedas, con los dólares pasados a pesos con la tasa más reciente.
+  Se marca «estimado». Si falta la tasa, lo dice y no inventa cuánto queda.
+- **Pagar la tarjeta:** pesos, dólares o los dos. Son transferencias. Los dólares pagados desde una cuenta en pesos guardan
+  los pesos que cobró el banco. Si una parte falla, la otra queda anotada y no se repite al reintentar.
+- **Comprar o sacar un avance:** se escoge la moneda. Al escribir «20 dólares» en Anotar, va al saldo en dólares.
+- **Crear, agregar o quitar los dólares:** en el formulario de la cuenta. Quitarlos los manda a la papelera, no los borra.
+- **Pantallas:** es una sola tarjeta en Créditos, Cuentas, Resumen y Planear › Salud. En el calendario, los avisos y los
+  planes cada moneda sigue aparte, porque son dos pagos. La segunda se llama «Nombre (dólares)».
+- **Mirando una sola cuenta,** Créditos ahora muestra esa tarjeta, o las que se pagan desde esa cuenta. Antes las escondía.
+- **Respaldo:** versión 13. Los respaldos de antes se siguen importando.
+
+**Ajustes de paso:**
+
+- Lo que se planea pagar nunca pasa de lo que se debe.
+- Una tarjeta que se paga completa de una vez sale como pago único: ya no dice que deja plata libre cada mes.
+- El total de Cuentas escribe «$ 100.000 − USD 10,00» y no «+ −USD 10,00».
+
+**API:** `foreign` al crear la cuenta y `POST /fernance/accounts/:id/currencies`. `GET /fernance/cards` trae `parts` y `shared`.
+
+**Pruebas:** `fernance-tarjeta-dos-monedas.spec.ts`, `fernance-forecast.spec.ts`, `fernance-planning.spec.ts`,
+`engine-monthly-commitment.spec.ts` y `card-currencies.test.ts`. En el navegador, con datos inventados: crear, pagar las dos
+partes, comprar en dólares, agregar y quitar los dólares, a 375 y 1280 px, en claro y en oscuro.
+
+Base de datos: [`ferfinance-esquema-tarjeta-dos-monedas.md`](ferfinance-esquema-tarjeta-dos-monedas.md).
+
 ## Cómo desplegar (cada fase, con el «sí» de la persona)
 
 1. Revisar qué más trae `main` desde el último despliegue.
