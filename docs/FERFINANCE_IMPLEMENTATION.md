@@ -2640,5 +2640,14 @@ no tener la plata guardada sin necesidad. Antes solo se podía en las tarjetas.
   que sale la plata; ya pagada, el compromiso del mes la cuenta en el mes de la cuota.
 
 Pruebas: `engine-dia-de-la-cuota.spec.ts` y `fernance-dia-de-la-cuota.spec.ts`. API 840 de FerFinance y 360 del resto, web 225,
-tipos y construcción sin errores. Revisado en el navegador con datos genéricos a 375 px en oscuro y a 1280 px en claro. Sin
-desplegar.
+tipos y construcción sin errores. Revisado en el navegador con datos genéricos a 375 px en oscuro y a 1280 px en claro.
+
+**Despliegue (31 dic 2026, 28de4f7):**
+
+- Diff en seco vacío. Conteos y huellas de las 26 tablas iguales antes y después.
+- Cifras, solo leyendo: 52.787 comparadas; cambian 2 textos esperados (una cuota con plan que pasa de «Plan» a «Cuota»).
+- La API arrancó sin errores ni reinicios, responde 401 sin sesión y la web publicada trae la opción nueva.
+- Respaldo: `~/backups/habitfer-antes-ff-cuotadia-20261231-220504.sql`. Imágenes de antes: `habitfer-api:2753547` y
+  `habitfer-web:2753547`. Para volver atrás, primero quitar los pasos sin valor (`amount` null) de los planes de créditos: la
+  versión anterior no los acepta.
+- No se revisó con la sesión de la persona.
