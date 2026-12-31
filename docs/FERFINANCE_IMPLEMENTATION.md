@@ -2396,7 +2396,7 @@ Pedido de la persona. El botón ya existía («Traer la TRM»), pero solo al fin
 
 ## Deudas sin fecha fija y cuenta por defecto (31 dic 2026)
 
-Pedidos de la persona. Todavía no están en producción.
+Pedidos de la persona. **En producción desde el 31 dic 2026,** con su «sí»: de 7f592c3 a 2deb772.
 
 **Deudas sin fecha fija** (`CreditMode.OPEN`): deudas personales que se pagan como se pueda.
 
@@ -2421,6 +2421,16 @@ Pedidos de la persona. Todavía no están en producción.
 **Tarjetas:** «Crear tarjeta» sale en Créditos y en Planear › Salud cuando no hay ninguna.
 
 Base de datos: [`ferfinance-esquema-sin-fecha-fija.md`](ferfinance-esquema-sin-fecha-fija.md).
+
+**Despliegue:**
+
+- Diff en seco: cinco columnas nuevas y el valor `OPEN` al final del enum. Nada más.
+- Conteos y huellas de las 26 tablas iguales antes y después.
+- Cifras, solo leyendo: 38.601 iguales. Lo único distinto es el campo nuevo `isDefault`.
+- La API arrancó sin errores ni reinicios, las rutas nuevas responden 401 sin sesión y la web publicada trae los textos nuevos.
+- Respaldo: `~/backups/habitfer-antes-ff-sinfecha-20261231-155739.sql`. Para volver atrás: `habitfer-api:7f592c3` y
+  `habitfer-web:7f592c3`, mientras no haya deudas `OPEN`.
+- No se revisó con la sesión de la persona.
 
 ## Cómo desplegar (cada fase, con el «sí» de la persona)
 
