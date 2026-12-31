@@ -2434,8 +2434,8 @@ Base de datos: [`ferfinance-esquema-sin-fecha-fija.md`](ferfinance-esquema-sin-f
 
 ## Tarjeta en pesos y en dólares (31 dic 2026)
 
-Pedido de la persona: una tarjeta de verdad tiene un solo cupo y puede deber pesos y dólares a la vez. En la rama
-`ferfinance`; **espera su «sí» para desplegar.**
+Pedido de la persona: una tarjeta de verdad tiene un solo cupo y puede deber pesos y dólares a la vez. **En producción desde
+el 31 dic 2026,** con su «sí»: de 2deb772 a 57a764c.
 
 - **Cómo se guarda:** la tarjeta es una cuenta y el saldo en dólares es otra que apunta a ella (`FinanceAccount.partOfId`).
   Así cada moneda conserva sus movimientos, extractos y plan, y nunca se suman pesos con dólares.
@@ -2466,6 +2466,17 @@ Pedido de la persona: una tarjeta de verdad tiene un solo cupo y puede deber pes
 partes, comprar en dólares, agregar y quitar los dólares, a 375 y 1280 px, en claro y en oscuro.
 
 Base de datos: [`ferfinance-esquema-tarjeta-dos-monedas.md`](ferfinance-esquema-tarjeta-dos-monedas.md).
+
+**Despliegue:**
+
+- Diff en seco: una columna, su índice y su llave. Conteos y huellas de las 26 tablas iguales antes y después.
+- Cifras, solo leyendo: 38.604 iguales. Lo único distinto es el campo nuevo `partOfId`.
+- La API arrancó sin errores ni reinicios, la ruta nueva responde 401 sin sesión y la web publicada trae los textos nuevos.
+- Respaldo: `~/backups/habitfer-antes-ff-dosmonedas-20261231-165214.sql`. Para volver atrás: `habitfer-api:2deb772` y
+  `habitfer-web:2deb772`.
+- Después, con el mismo «sí», se crearon las tarjetas de la persona con los servicios de la app y se cancelaron, sin borrar, los
+  créditos que las representaban. Antes se ensayó en una copia temporal. Pagos y movimientos quedaron iguales.
+- No se revisó con la sesión de la persona.
 
 ## Cómo desplegar (cada fase, con el «sí» de la persona)
 
