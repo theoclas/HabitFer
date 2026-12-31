@@ -549,6 +549,139 @@ describe('buildBalance: el mes en curso', () => {
   });
 });
 
+describe('buildBalance: día a día y la hoja', () => {
+  const b = buildBalance(input());
+  const day = (date: string) => b.days.find((d) => d.date === date);
+
+  it('cuenta cada día: con cuánto empezaste, qué entró, qué salió y con cuánto quedaste', () => {
+    expect(day('2026-12-05')).toMatchObject({
+      opening: 720_000,
+      income: 0,
+      outflow: 1_100_000,
+      closing: -380_000,
+      projectedClosing: null,
+      out: [{ section: 'fixed', amount: 1_100_000, projected: 0, pct: 100 }],
+    });
+    // Solo salen los días con movimientos.
+    expect(day('2026-12-06')).toBeUndefined();
+  });
+
+  it('los días encadenan: cada uno empieza con lo que dejó el anterior', () => {
+    let last = b.totals.opening;
+    for (const d of b.days) {
+      expect(d.opening).toBe(last);
+      const moved =
+        d.income + d.projectedIncome - d.outflow - d.projectedOutflow + d.other;
+      last = d.projectedClosing ?? d.closing ?? NaN;
+      expect(last).toBe(d.opening + moved);
+    }
+    expect(last).toBe(b.totals.projected?.closing);
+  });
+
+  it('lo proyectado de hoy va aparte de lo que ya pasó', () => {
+    expect(day(TODAY)).toMatchObject({
+      outflow: 0,
+      projectedOutflow: 505_000,
+      closing: b.totals.today,
+      projectedClosing: (b.totals.today ?? 0) - 505_000,
+      out: [
+        { section: 'fixed', amount: 0, projected: 120_000, pct: 23.8 },
+        { section: 'debts', amount: 0, projected: 385_000, pct: 76.2 },
+      ],
+    });
+  });
+
+  it('cada movimiento trae su nombre corto, su categoría y cuánto pesó ese día', () => {
+    expect(b.movements.find((m) => m.id === 'p1')).toMatchObject({
+      title: 'Pago: Moto',
+      name: 'Moto',
+      dayPct: 100,
+    });
+    expect(b.movements.find((m) => m.id === 't4')).toMatchObject({
+      name: 'Supermercado',
+      category: 'Supermercado',
+      detail: null,
+    });
+    const late = b.movements.find((m) => m.title === 'Pendiente: Internet');
+    expect(late).toMatchObject({ name: 'Internet', dayPct: 23.8 });
+    // Pasar plata entre tus cuentas no es parte de lo que salió.
+    expect(b.movements.find((m) => m.id === 't7')?.dayPct).toBeNull();
+  });
+
+  it('la hoja suma lo mismo que el balance, por sección y por fecha', () => {
+    const of = (key: string) => b.sheet.sections.find((s) => s.key === key);
+    expect(of('income')?.total).toBe(b.totals.income);
+    expect(of('income')?.projected).toBe(b.totals.projected?.income);
+    expect(of('fixed')?.total).toBe(b.outflows.fixed.total);
+    expect(of('debts')?.total).toBe(b.outflows.debts.total);
+    expect(of('debts')?.projected).toBe(b.outflows.debts.projected);
+    expect(of('daily')?.total).toBe(b.outflows.daily.total);
+    expect(of('other')?.total).toBe(b.totals.adjustments);
+    b.sheet.columns.forEach((key, i) => {
+      const bucket = b.buckets.find((x) => x.key === key);
+      const cell = (k: string) =>
+        of(k)?.cells[i] ?? { amount: 0, projected: 0 };
+      expect(cell('income')).toEqual({
+        amount: bucket?.income,
+        projected: bucket?.projectedIncome,
+      });
+      const out = ['fixed', 'debts', 'daily'].map(cell);
+      expect(out.reduce((s, c) => s + c.amount, 0)).toBe(bucket?.outflow);
+      expect(out.reduce((s, c) => s + c.projected, 0)).toBe(
+        bucket?.projectedOutflow,
+      );
+    });
+    // El pago de la tarjeta (entre tus cuentas) no abre fila ni columna de más.
+    expect(of('other')?.rows.map((r) => r.label)).toEqual([
+      'Cuadre con el banco',
+    ]);
+  });
+
+  it('junta en una fila el mismo concepto, aunque esté escrito distinto', () => {
+    const sheet = buildBalance(
+      input({
+        transactions: [
+          tx('a', 'EXPENSE', '2026-12-02', 10_000, 'nequi', { note: 'Café' }),
+          tx('b', 'EXPENSE', '2026-12-04', 15_000, 'nequi', { note: 'cafe ' }),
+          tx('c', 'INCOME', '2026-12-04', 90_000, 'nequi', { note: 'Rifa' }),
+          tx('d', 'INCOME', '2026-12-05', 80_000, 'nequi', { note: 'Venta' }),
+        ],
+        debtPayments: [],
+        pendingInstallments: [],
+        recurrings: [],
+      }),
+    ).sheet;
+    expect(sheet.columns).toEqual(['2026-12-02', '2026-12-04', '2026-12-05']);
+    expect(sheet.sections.map((s) => s.key)).toEqual(['income', 'daily']);
+    // Sin categoría, cada ingreso va con su nombre.
+    expect(sheet.sections[0].rows.map((r) => r.label)).toEqual([
+      'Rifa',
+      'Venta',
+    ]);
+    expect(sheet.sections[1].rows).toMatchObject([
+      {
+        label: 'Café',
+        total: 25_000,
+        cells: [{ amount: 10_000 }, { amount: 15_000 }, { amount: 0 }],
+      },
+    ]);
+  });
+
+  it('en periodos largos la hoja va por semanas o meses y el día a día por categoría', () => {
+    const long = buildBalance(
+      input({ range: { from: '2026-10-01', to: '2026-12-31' } }),
+    );
+    expect(long.granularity).toBe('week');
+    expect(long.days).toEqual([]);
+    const daily = long.sheet.sections.find((s) => s.key === 'daily');
+    expect(daily?.rows.map((r) => r.label)).toEqual([
+      'Mercado',
+      'Comida afuera',
+    ]);
+    expect(daily?.total).toBe(long.outflows.daily.total);
+  });
+});
+
 describe('buildBalance: un libro o una cuenta', () => {
   it('una transferencia que sale de lo que se mira va aparte (no es un gasto)', () => {
     const b = buildBalance(

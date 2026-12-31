@@ -15,6 +15,12 @@ import {
   type Dec,
   type RecurrenceRule,
 } from './engine';
+import {
+  daysOf,
+  daySharesOf,
+  sheetOf,
+  type DayFlow,
+} from './fernance-balance-days.utils';
 import { TYPE_LABELS } from './fernance-movements.utils';
 import { pendingOccurrences } from './fernance-recurring.service';
 
@@ -219,6 +225,11 @@ type Flow = {
   /** Lo que cambió el saldo de cada cuenta, en su moneda. */
   deltas: { accountId: string; amount: number }[];
   title: string;
+  /** El nombre corto, sin «Pago:» ni «Cuota:» (para «Día a día»). */
+  name?: string;
+  /** Su categoría, y el comercio si el título ya es la nota (el porqué del movimiento). */
+  category?: string | null;
+  detail?: string | null;
   icon: string | null;
   accountId: string;
   creditId: string | null;
@@ -676,6 +687,9 @@ export function buildBalance(input: BalanceInput) {
       'Movimiento';
     const f = base({ ...common, section: 'daily', title });
     f.icon = cat?.icon ?? null;
+    f.category = cat?.name ?? null;
+    if (tx.note && tx.merchant && tx.note !== tx.merchant)
+      f.detail = tx.merchant;
     f.deltas.push({
       accountId: tx.accountId,
       amount: tx.type === 'EXPENSE' ? -tx.amount : tx.amount,
@@ -746,6 +760,7 @@ export function buildBalance(input: BalanceInput) {
       accountId: p.accountId,
       order: p.createdAt ?? '',
     });
+    f.name = p.creditName;
     f.creditId = p.creditId;
     f.row = creditRow(p.creditId, p.creditName);
     f.deltas.push({ accountId: p.accountId, amount: -p.amount });
@@ -810,10 +825,12 @@ export function buildBalance(input: BalanceInput) {
           accountId: account,
           order: o.dueDate,
         });
+        f.name = r.name;
         f.projected = true;
         f.late = o.late;
         f.estimated = r.estimated;
         f.icon = catOf(r.categoryId)?.icon ?? null;
+        f.category = catOf(r.categoryId)?.name ?? null;
         f.deltas.push({
           accountId: account,
           amount: out ? -r.amount : r.amount,
@@ -851,6 +868,7 @@ export function buildBalance(input: BalanceInput) {
         accountId: i.accountId,
         order: i.dueKey,
       });
+      f.name = i.creditName;
       f.projected = true;
       f.late = late;
       f.creditId = i.creditId;
@@ -1316,47 +1334,75 @@ export function buildBalance(input: BalanceInput) {
   }
 
   // ---------------------------------------------------------------- los movimientos de cada día
+  const ordered = [...inRange].sort(
+    (a, b) =>
+      a.date.localeCompare(b.date) ||
+      Number(a.projected) - Number(b.projected) ||
+      a.order.localeCompare(b.order) ||
+      a.id.localeCompare(b.id),
+  );
+  const dayFlows = ordered.map((f): DayFlow => ({
+    date: f.date,
+    projected: f.projected,
+    section: f.section,
+    income: f.income,
+    out: sumGroups(f.out),
+    other: f.transfer.plus(f.adjustment),
+    label: f.name ?? f.title,
+    row: f.row,
+    extra: !!f.row?.extra,
+    icon: f.icon,
+  }));
+  const shares = granularity === 'day' ? daySharesOf(dayFlows) : [];
   const movements =
     granularity === 'day'
-      ? [...inRange]
-          .sort(
-            (a, b) =>
-              a.date.localeCompare(b.date) ||
-              Number(a.projected) - Number(b.projected) ||
-              a.order.localeCompare(b.order) ||
-              a.id.localeCompare(b.id),
-          )
-          .map((f) => {
-            const outTotal = sumGroups(f.out);
-            const amount = !f.income.isZero()
-              ? f.income
-              : !outTotal.isZero()
-                ? outTotal
-                : f.section === 'transfer'
-                  ? (f.shown ?? f.transfer.abs())
-                  : f.adjustment.abs();
-            return {
-              id: f.id,
-              source: f.source,
-              date: f.date,
-              section: f.section,
-              title: f.title,
-              icon: f.icon,
-              accountName: nameOf(f.accountId),
-              /** + entró, − salió, 0 se movió entre tus cuentas. */
-              effect: money(
-                f.income.minus(outTotal).plus(f.transfer).plus(f.adjustment),
-              ),
-              amount: money(amount),
-              groups: moneyGroups(f.out),
-              projected: f.projected,
-              late: f.late,
-              estimated: f.estimated,
-              creditId: f.creditId,
-              recurringId: f.row?.recurringId ?? null,
-            };
-          })
+      ? ordered.map((f, index) => {
+          const outTotal = sumGroups(f.out);
+          const amount = !f.income.isZero()
+            ? f.income
+            : !outTotal.isZero()
+              ? outTotal
+              : f.section === 'transfer'
+                ? (f.shown ?? f.transfer.abs())
+                : f.adjustment.abs();
+          return {
+            id: f.id,
+            source: f.source,
+            date: f.date,
+            section: f.section,
+            title: f.title,
+            icon: f.icon,
+            accountName: nameOf(f.accountId),
+            /** + entró, − salió, 0 se movió entre tus cuentas. */
+            effect: money(
+              f.income.minus(outTotal).plus(f.transfer).plus(f.adjustment),
+            ),
+            amount: money(amount),
+            groups: moneyGroups(f.out),
+            projected: f.projected,
+            late: f.late,
+            estimated: f.estimated,
+            creditId: f.creditId,
+            recurringId: f.row?.recurringId ?? null,
+            /** El nombre corto y el porqué: su categoría, el comercio y cuánto pesó ese día. */
+            name: f.name ?? f.title,
+            category: f.category ?? null,
+            detail: f.detail ?? null,
+            dayPct: shares[index] ?? null,
+          };
+        })
       : [];
+  const days =
+    granularity === 'day'
+      ? daysOf(dayFlows, {
+          today,
+          opening,
+          before: (d) => addDaysKey(d, -1),
+          realAt,
+          projAt,
+        })
+      : [];
+  const sheet = sheetOf(dayFlows, buckets, granularity === 'day');
 
   const notes: string[] = [];
   if (hasFuture)
@@ -1472,6 +1518,9 @@ export function buildBalance(input: BalanceInput) {
     months,
     ...(cashflow ? { cashflow } : {}),
     movements,
+    /** «Día a día»: solo cuando se mira por días. La hoja va en cualquier periodo. */
+    days,
+    sheet,
     insights: insights.slice(0, MAX_INSIGHTS),
     notes,
   };

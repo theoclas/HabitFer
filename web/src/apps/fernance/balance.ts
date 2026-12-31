@@ -3,7 +3,7 @@
  * lo proyectado); aquí solo hay textos, escalas de los ejes y la geometría del mapa.
  */
 import { formatCop, formatMoneyIn, formatMoneyShort } from "./money.ts";
-import type { BalanceBucket, BalanceGranularity, BalanceGroup } from "./types";
+import type { BalanceBucket, BalanceDay, BalanceGranularity, BalanceGroup, BalanceMovement } from "./types";
 
 /** El orden de los grupos en las barras apiladas, en la leyenda y en las tablas. */
 export const GROUP_ORDER: BalanceGroup[] = ["fixed", "capital", "costs", "unsplit", "daily"];
@@ -240,4 +240,123 @@ export function ribbonPath(x0: number, a0: number, a1: number, x1: number, b0: n
   const xm = (x0 + x1) / 2;
   const r = (n: number) => Math.round(n * 10) / 10;
   return `M${r(x0)} ${r(a0)} C${r(xm)} ${r(a0)} ${r(xm)} ${r(b0)} ${r(x1)} ${r(b0)} L${r(x1)} ${r(b1)} C${r(xm)} ${r(b1)} ${r(xm)} ${r(a1)} ${r(x0)} ${r(a1)} Z`;
+}
+
+/* ---------------------------------------------------------------- «Día a día» y «Hoja» */
+
+export type BalanceView = "graficas" | "dias" | "hoja";
+export const BALANCE_VIEWS: { value: BalanceView; label: string }[] = [
+  { value: "graficas", label: "Gráficas" },
+  { value: "dias", label: "Día a día" },
+  { value: "hoja", label: "Hoja" },
+];
+export const readView = (raw: string | null): BalanceView => BALANCE_VIEWS.find((v) => v.value === raw)?.value ?? "graficas";
+
+export const SECTION_LABELS: Record<string, string> = { income: "Entró", fixed: "Fijo", debts: "Deuda", daily: "Día a día" };
+const OUT_LABELS: Record<BalanceDay["out"][number]["section"], string> = { fixed: "Fijos", debts: "Deudas", daily: "Día a día" };
+const TILE_ORDER: BalanceMovement["section"][] = ["income", "fixed", "debts", "daily", "transfer", "adjustment"];
+
+/** El color de un movimiento: una deuda con capital e intereses lleva los dos. */
+export function moveColor(m: BalanceMovement): BalanceColor | "debt" | "move" {
+  if (m.section === "income") return "in";
+  if (m.section === "fixed") return "fixed";
+  if (m.section === "daily") return "daily";
+  if (m.section === "debts") {
+    if (m.groups.capital > 0 && m.groups.costs > 0) return "debt";
+    if (m.groups.capital > 0) return "capital";
+    if (m.groups.costs > 0) return "costs";
+    return "unsplit";
+  }
+  return "move";
+}
+
+/** De dónde salió y qué fue: «Ahorros · Mercado · Supermercado La 10», «Ahorros · capital $ 530.000 · intereses…». */
+export function moveSub(m: BalanceMovement, currency: string): string {
+  const fm = (v: number) => moneyText(v, currency);
+  const bits: string[] = [];
+  if (m.accountName) bits.push(m.accountName);
+  if (m.category && m.category !== m.title && m.category !== m.name) bits.push(m.category);
+  if (!m.category && m.section === "daily") bits.push("sin categoría");
+  if (m.detail) bits.push(m.detail);
+  if (m.section === "debts") {
+    if (m.groups.capital > 0 && m.groups.costs > 0) bits.push(`capital ${fm(m.groups.capital)} · intereses y seguros ${fm(m.groups.costs)}`);
+    else if (m.groups.capital > 0) bits.push("todo bajó la deuda");
+    else if (m.groups.costs > 0) bits.push("intereses y seguros");
+    else bits.push("sin desglose de intereses");
+  } else if (m.section === "transfer") bits.push(m.effect === 0 ? "entre tus cuentas" : m.effect > 0 ? "llegó de otro libro u otra cuenta" : "salió a otro libro u otra cuenta");
+  else if (m.section === "adjustment") bits.push(m.effect < 0 ? "cuadre con el banco: bajó tu saldo" : "cuadre con el banco: subió tu saldo");
+  if (m.projected) bits.push(m.late ? "ya pasó su fecha y no se ha pagado" : "proyectado");
+  if (m.estimated) bits.push("valor aproximado");
+  return bits.join(" · ");
+}
+
+/** «16 % de lo que salió ese día» (con lo que falta, si es de hoy en adelante). */
+export function movePctText(m: BalanceMovement): string {
+  if (m.dayPct === null) return "";
+  if (m.dayPct === 100) return m.section === "income" ? "lo único que entra ese día" : "lo único que sale ese día";
+  return `${pctText(m.dayPct)} de lo que ${m.section === "income" ? (m.projected ? "entra" : "entró") : m.projected ? "sale" : "salió"} ese día`;
+}
+
+/** En qué se fue el día: «Deudas 92,5 % · Día a día 7,5 %» o «todo en deudas». */
+export function daySharesText(day: BalanceDay): string {
+  if (!day.out.length) return "";
+  if (day.out.length === 1) return `todo en ${OUT_LABELS[day.out[0].section].toLowerCase()}`;
+  return [...day.out]
+    .sort((a, b) => (b.pct ?? 0) - (a.pct ?? 0))
+    .map((s) => `${OUT_LABELS[s.section]} ${pctText(s.pct ?? 0)}`)
+    .join(" · ");
+}
+
+/** Los movimientos de un día, juntos por lo que son y del más grande al más pequeño (primero lo que ya pasó). */
+export function sortTiles(moves: BalanceMovement[]): BalanceMovement[] {
+  return [...moves].sort(
+    (a, b) => Number(a.projected) - Number(b.projected) || TILE_ORDER.indexOf(a.section) - TILE_ORDER.indexOf(b.section) || b.amount - a.amount || a.name.localeCompare(b.name, "es"),
+  );
+}
+
+const nextDay = (key: string, n: number) => {
+  const [y, m, d] = partsOf(key);
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+};
+
+export type TimelineItem = { kind: "day"; day: BalanceDay } | { kind: "quiet"; from: string; to: string; future: boolean };
+
+/** Los días en orden; los que no tienen nada van juntos en un renglón (aparte los que pasaron y los que vienen). */
+export function dayTimeline(days: BalanceDay[], from: string, to: string, today: string): TimelineItem[] {
+  const out: TimelineItem[] = [];
+  const quiet = (a: string, b: string) => {
+    if (a > b) return;
+    // Hoy sin movimientos cuenta con lo que ya pasó.
+    if (a <= today && b > today) {
+      out.push({ kind: "quiet", from: a, to: today, future: false }, { kind: "quiet", from: nextDay(today, 1), to: b, future: true });
+      return;
+    }
+    out.push({ kind: "quiet", from: a, to: b, future: a > today });
+  };
+  let cursor = from;
+  for (const day of days) {
+    quiet(cursor, nextDay(day.date, -1));
+    out.push({ kind: "day", day });
+    cursor = nextDay(day.date, 1);
+  }
+  quiet(cursor, to);
+  return out;
+}
+
+/** Un valor de la hoja, sin el signo de la moneda: «1.250.000» o «−5.000» (en otras monedas, con centavos). */
+export function cellText(value: number, currency: string): string {
+  return moneyText(value, currency).replace(/(\$|\b[A-Z]{3})\u00a0/, "");
+}
+
+/** El encabezado de una columna: «20» y «dom», «14 dic» y «a 20 dic», o «dic» y «2026». */
+export function sheetColumnLabel(b: BalanceBucket, granularity: BalanceGranularity): { top: string; sub: string } {
+  if (granularity === "day") return { top: dayShort(b.from), sub: weekdayOf(b.from).slice(0, 3) };
+  if (granularity === "week") return { top: dayShort(b.from), sub: b.from === b.to ? "" : `al ${dayShort(b.to)}` };
+  return { top: monthShort(b.key), sub: b.key.slice(0, 4) };
+}
+
+/** Lo más grande de un día (para el globito de la gráfica): los nombres y cuántos quedaron por fuera. */
+export function topMoves(moves: BalanceMovement[], income: boolean, max = 4): { shown: BalanceMovement[]; more: number } {
+  const mine = moves.filter((m) => (income ? m.section === "income" : m.section === "fixed" || m.section === "debts" || m.section === "daily")).sort((a, b) => b.amount - a.amount);
+  return { shown: mine.slice(0, max), more: Math.max(0, mine.length - max) };
 }

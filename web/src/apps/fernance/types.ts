@@ -2812,6 +2812,39 @@ export type BalanceMovement = {
   estimated: boolean;
   creditId: string | null;
   recurringId: string | null;
+  /** El nombre corto y el porqué: su categoría, el comercio y qué parte fue de lo que entró o salió ese día. */
+  name: string;
+  category: string | null;
+  detail: string | null;
+  dayPct: number | null;
+};
+
+/** «Día a día»: un día con movimientos. */
+export type BalanceDay = {
+  date: string;
+  opening: number;
+  income: number;
+  outflow: number;
+  projectedIncome: number;
+  projectedOutflow: number;
+  /** Con otro libro u otra cuenta, y los cuadres con el banco. */
+  other: number;
+  closing: number | null;
+  projectedClosing: number | null;
+  /** En qué salió; `pct` es sobre todo lo de ese día (con lo que falta). */
+  out: { section: "fixed" | "debts" | "daily"; amount: number; projected: number; pct: number | null }[];
+};
+
+/** «Hoja»: concepto por fecha. */
+export type BalanceSheetCell = { amount: number; projected: number };
+export type BalanceSheetLine = { label: string; cells: BalanceSheetCell[]; total: number; projected: number };
+export type BalanceSheetData = {
+  /** Las llaves de los tramos (`buckets`) con movimientos. */
+  columns: string[];
+  sections: (BalanceSheetLine & {
+    key: "income" | "fixed" | "debts" | "daily" | "other";
+    rows: (BalanceSheetLine & { key: string; icon: string | null; extra: boolean })[];
+  })[];
 };
 
 export type BalanceInsight = {
@@ -2915,6 +2948,9 @@ export type FinanceBalance = {
   months: BalanceMonth[];
   /** Solo cuando se mira por días. */
   movements: BalanceMovement[];
+  /** Solo cuando se mira por días. */
+  days: BalanceDay[];
+  sheet: BalanceSheetData;
   insights: BalanceInsight[];
   notes: string[];
 };

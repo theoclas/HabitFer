@@ -3,6 +3,7 @@ import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from
 import {
   axisLabel,
   bucketTitle,
+  capitalize,
   dayShort,
   flowScale,
   GROUP_LABELS,
@@ -10,9 +11,12 @@ import {
   labelEvery,
   lineScale,
   moneyText,
+  moveColor,
+  moveSub,
   shortMoneyText,
   showsLabel,
   signedMoneyText,
+  topMoves,
   type BalanceColor,
 } from "../../balance";
 import type { BalanceBucket, BalanceGroup, BalanceMovement, FinanceBalance } from "../../types";
@@ -29,7 +33,7 @@ const UNIT: Record<FinanceBalance["granularity"], { the: string; one: string; of
  * grupos, con lo proyectado rayado; debajo, la plata en tus cuentas al final de cada día. Tocar un día (o moverse con las
  * flechas) muestra qué pasó y con cuánto quedaste.
  */
-export function BalanceFlows({ data, compact }: { data: FinanceBalance; compact: boolean }) {
+export function BalanceFlows({ data, compact, onDay }: { data: FinanceBalance; compact: boolean; onDay: (date: string) => void }) {
   const { buckets, granularity } = data;
   const cur = data.currency;
   const fm = (v: number) => moneyText(v, cur);
@@ -186,7 +190,7 @@ export function BalanceFlows({ data, compact }: { data: FinanceBalance; compact:
                 return compact ? (
                   col
                 ) : (
-                  <Tooltip key={b.key} title={<BucketTip b={b} title={bucketTitle(b, granularity, year)} fm={fm} />} mouseEnterDelay={0.15} placement="top">
+                  <Tooltip key={b.key} title={<BucketTip b={b} title={bucketTitle(b, granularity, year)} fm={fm} moves={granularity === "day" ? data.movements.filter((m) => m.date === b.from) : []} />} mouseEnterDelay={0.15} placement="top">
                     {col}
                   </Tooltip>
                 );
@@ -198,7 +202,7 @@ export function BalanceFlows({ data, compact }: { data: FinanceBalance; compact:
 
       <BalanceLine data={data} compact={compact} sel={selIdx} onSelect={setSel} />
 
-      <Detail data={data} b={buckets[selIdx]} />
+      <Detail data={data} b={buckets[selIdx]} onDay={onDay} />
 
       <TableToggle label="Ver tabla">
         <table className="ff-mini__table">
@@ -253,14 +257,31 @@ function stackOf(b: BalanceBucket): { group: BalanceGroup; value: number; projec
   ];
 }
 
-function BucketTip({ b, title, fm }: { b: BalanceBucket; title: string; fm: (v: number) => string }) {
+function BucketTip({ b, title, fm, moves }: { b: BalanceBucket; title: string; fm: (v: number) => string; moves: BalanceMovement[] }) {
+  const names = (income: boolean) => {
+    const { shown, more } = topMoves(moves, income);
+    return shown.length === 0 ? null : (
+      <ul className="ff-bal-tipmoves">
+        {shown.map((m) => (
+          <li key={`${m.source}-${m.id}`}>
+            <Swatch color={moveColor(m)} projected={m.projected} />
+            <span>{capitalize(m.name)}</span>
+            <span>{fm(m.amount)}</span>
+          </li>
+        ))}
+        {more > 0 && <li className="is-more">y {more} más</li>}
+      </ul>
+    );
+  };
   return (
     <div className="ff-bal-tipbox">
       <b>{title}</b>
       <span>Entró: {fm(b.income)}</span>
       {b.projectedIncome > 0 && <span>Entra (proyectado): {fm(b.projectedIncome)}</span>}
+      {names(true)}
       <span>Salió: {fm(b.outflow)}</span>
       {b.projectedOutflow > 0 && <span>Sale (proyectado): {fm(b.projectedOutflow)}</span>}
+      {names(false)}
       {b.balance !== null ? <span>Al final: {fm(b.balance)}</span> : b.projectedBalance !== null ? <span>Al final (proyectado): {fm(b.projectedBalance)}</span> : null}
     </div>
   );
@@ -422,20 +443,7 @@ function BalanceLine({ data, compact, sel, onSelect }: { data: FinanceBalance; c
 
 /* ---------------------------------------------------------------- qué pasó en el día elegido */
 
-function colorOfMove(m: BalanceMovement): BalanceColor | "debt" | "move" {
-  if (m.section === "income") return "in";
-  if (m.section === "fixed") return "fixed";
-  if (m.section === "daily") return "daily";
-  if (m.section === "debts") {
-    if (m.groups.capital > 0 && m.groups.costs > 0) return "debt";
-    if (m.groups.capital > 0) return "capital";
-    if (m.groups.costs > 0) return "costs";
-    return "unsplit";
-  }
-  return "move";
-}
-
-function Detail({ data, b }: { data: FinanceBalance; b: BalanceBucket }) {
+function Detail({ data, b, onDay }: { data: FinanceBalance; b: BalanceBucket; onDay: (date: string) => void }) {
   const cur = data.currency;
   const fm = (v: number) => moneyText(v, cur);
   const g = data.granularity;
@@ -444,23 +452,6 @@ function Detail({ data, b }: { data: FinanceBalance; b: BalanceBucket }) {
   const isFuture = b.from > data.today;
   const isToday = b.from <= data.today && data.today <= b.to;
   const moves = g === "day" ? data.movements.filter((m) => m.date === b.from) : [];
-
-  const subOf = (m: BalanceMovement) => {
-    const bits: string[] = [];
-    if (m.accountName) bits.push(m.accountName);
-    if (m.section === "fixed") bits.push("fijo");
-    else if (m.section === "daily") bits.push("día a día");
-    else if (m.section === "debts") {
-      if (m.groups.capital > 0 && m.groups.costs > 0) bits.push(`capital ${fm(m.groups.capital)} · intereses y seguros ${fm(m.groups.costs)}`);
-      else if (m.groups.capital > 0) bits.push("capital");
-      else if (m.groups.costs > 0) bits.push("intereses y seguros");
-      else bits.push("sin desglose de intereses");
-    } else if (m.section === "transfer") bits.push(m.effect === 0 ? "entre tus cuentas" : m.effect > 0 ? "llegó de otro libro u otra cuenta" : "salió a otro libro u otra cuenta");
-    else if (m.section === "adjustment") bits.push("cuadre con el banco");
-    if (m.projected) bits.push(m.late ? "ya pasó su fecha y no se ha pagado" : "proyectado");
-    if (m.estimated) bits.push("valor aproximado");
-    return bits.join(" · ");
-  };
 
   // Por semanas o meses: lo del tramo por grupos.
   const groupRows: { key: string; color: BalanceColor | "move"; label: string; value: number; projected: number; sign: 1 | -1 }[] =
@@ -489,13 +480,13 @@ function Detail({ data, b }: { data: FinanceBalance; b: BalanceBucket }) {
           <ul className="ff-bal-moves">
             {moves.map((m) => (
               <li key={`${m.source}-${m.id}-${m.date}`} className="ff-bal-move">
-                <Swatch color={colorOfMove(m)} projected={m.projected} />
+                <Swatch color={moveColor(m)} projected={m.projected} />
                 <span className="ff-bal-move__main">
                   <span className="ff-bal-move__title">
                     {m.icon ? `${m.icon} ` : ""}
                     {m.title}
                   </span>
-                  <span className="ff-bal-move__sub">{subOf(m)}</span>
+                  <span className="ff-bal-move__sub">{moveSub(m, cur)}</span>
                 </span>
                 <span className={`ff-bal-move__amt${m.effect > 0 ? " is-in" : m.effect === 0 ? " is-neutral" : ""}`}>
                   {m.effect === 0 ? fm(m.amount) : signedMoneyText(m.effect, cur)}
@@ -527,6 +518,11 @@ function Detail({ data, b }: { data: FinanceBalance; b: BalanceBucket }) {
               );
             })}
           </ul>
+        )}
+        {moves.length > 0 && (
+          <button type="button" className="ff-linkbtn ff-bal-more" onClick={() => onDay(b.from)}>
+            Ver este día en «Día a día» ›
+          </button>
         )}
       </div>
       <div className="ff-bal-detail__bal">

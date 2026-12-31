@@ -3,6 +3,9 @@ import { test } from "node:test";
 import {
   axisLabel,
   bucketTitle,
+  cellText,
+  daySharesText,
+  dayTimeline,
   datesText,
   flowScale,
   isWholeMonth,
@@ -10,20 +13,26 @@ import {
   lineScale,
   glueMoney,
   moneyText,
+  movePctText,
+  moveSub,
   niceStep,
   pctText,
   per100Text,
+  readView,
   ribbonPath,
+  sheetColumnLabel,
   shortMoneyText,
   showsLabel,
   signedMoneyText,
   signedShortMoneyText,
+  sortTiles,
   splitShortUnit,
   spanLabel,
   spreadLabels,
   stackNodes,
+  topMoves,
 } from "./balance.ts";
-import type { BalanceBucket } from "./types";
+import type { BalanceBucket, BalanceDay, BalanceMovement } from "./types";
 
 const bucket = (key: string, from: string, to: string): BalanceBucket => ({
   key,
@@ -154,4 +163,100 @@ test("el mapa: nodos apilados, etiquetas separadas y cintas", () => {
   assert.deepEqual(spreadLabels([10, 12, 40], 20, 0, 100), [10, 30, 50]);
   assert.deepEqual(spreadLabels([80, 90, 95], 20, 0, 100), [60, 80, 100]);
   assert.equal(ribbonPath(0, 0, 10, 100, 20, 30), "M0 0 C50 0 50 20 100 20 L100 30 C50 30 50 10 0 10 Z");
+});
+
+/* ---------- «Día a día» y «Hoja» ---------- */
+
+const move = (extra: Partial<BalanceMovement>): BalanceMovement => ({
+  id: "m",
+  source: "tx",
+  date: "2026-12-20",
+  section: "daily",
+  title: "Mercado",
+  icon: null,
+  accountName: "Ahorros",
+  effect: -10_000,
+  amount: 10_000,
+  groups: { fixed: 0, capital: 0, costs: 0, unsplit: 0, daily: 10_000 },
+  projected: false,
+  late: false,
+  estimated: false,
+  creditId: null,
+  recurringId: null,
+  name: "Mercado",
+  category: null,
+  detail: null,
+  dayPct: null,
+  ...extra,
+});
+const day = (date: string, extra: Partial<BalanceDay> = {}): BalanceDay => ({
+  date,
+  opening: 0,
+  income: 0,
+  outflow: 0,
+  projectedIncome: 0,
+  projectedOutflow: 0,
+  other: 0,
+  closing: 0,
+  projectedClosing: null,
+  out: [],
+  ...extra,
+});
+
+test("dayTimeline: junta los días quietos y separa los que pasaron de los que vienen", () => {
+  const items = dayTimeline([day("2026-12-03"), day("2026-12-04"), day("2026-12-24")], "2026-12-01", "2026-12-31", "2026-12-20");
+  assert.deepEqual(
+    items.map((i) => (i.kind === "day" ? i.day.date : `${i.from}..${i.to}${i.future ? " viene" : ""}`)),
+    ["2026-12-01..2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05..2026-12-20", "2026-12-21..2026-12-23 viene", "2026-12-24", "2026-12-25..2026-12-31 viene"],
+  );
+  // Sin huecos: un día sigue al otro, también al cambiar de mes.
+  assert.equal(dayTimeline([day("2026-11-30"), day("2026-12-01")], "2026-11-30", "2026-12-01", "2026-12-20").length, 2);
+});
+
+test("sortTiles y topMoves: juntos por lo que son y de mayor a menor; lo proyectado, al final", () => {
+  const moves = [
+    move({ id: "a", section: "daily", amount: 5 }),
+    move({ id: "b", section: "debts", amount: 7 }),
+    move({ id: "c", section: "debts", amount: 9 }),
+    move({ id: "d", section: "income", amount: 1 }),
+    move({ id: "e", section: "fixed", amount: 99, projected: true }),
+  ];
+  assert.deepEqual(sortTiles(moves).map((m) => m.id), ["d", "c", "b", "a", "e"]);
+  const top = topMoves(moves, false, 2);
+  assert.deepEqual([top.shown.map((m) => m.id), top.more], [["e", "c"], 2]);
+  assert.deepEqual(topMoves(moves, true).shown.map((m) => m.id), ["d"]);
+});
+
+test("el porqué de un movimiento, en palabras", () => {
+  assert.equal(moveSub(move({ category: "Comida", detail: "La 10" }), "COP"), "Ahorros · Comida · La 10");
+  assert.equal(moveSub(move({}), "COP"), "Ahorros · sin categoría");
+  // La categoría no se repite si ya es el nombre.
+  assert.equal(moveSub(move({ category: "Mercado" }), "COP"), "Ahorros");
+  assert.equal(
+    moveSub(move({ section: "debts", groups: { fixed: 0, capital: 30_000, costs: 2_000, unsplit: 0, daily: 0 } }), "COP"),
+    "Ahorros · capital $\u00a030.000 · intereses y seguros $\u00a02.000",
+  );
+  assert.equal(movePctText(move({ dayPct: 16.4 })), "16,4\u00a0% de lo que salió ese día");
+  assert.equal(movePctText(move({ dayPct: 40, section: "income", projected: true })), "40\u00a0% de lo que entra ese día");
+  assert.equal(movePctText(move({ dayPct: 100 })), "lo único que sale ese día");
+  assert.equal(movePctText(move({ dayPct: null })), "");
+});
+
+test("en qué se fue el día", () => {
+  const out = (section: "fixed" | "debts" | "daily", pct: number) => ({ section, amount: 1, projected: 0, pct });
+  assert.equal(daySharesText(day("2026-12-20", { out: [out("daily", 7.5), out("debts", 92.5)] })), "Deudas 92,5\u00a0% · Día a día 7,5\u00a0%");
+  assert.equal(daySharesText(day("2026-12-20", { out: [out("debts", 100)] })), "todo en deudas");
+  assert.equal(daySharesText(day("2026-12-20")), "");
+});
+
+test("la hoja: valores sin signo de moneda y encabezados de cada columna", () => {
+  assert.equal(cellText(1_250_000.4, "COP"), "1.250.000");
+  assert.equal(cellText(-5_000, "COP"), "−5.000");
+  assert.equal(cellText(74, "USD"), "74,00");
+  assert.deepEqual(sheetColumnLabel(bucket("2026-12-20", "2026-12-20", "2026-12-20"), "day"), { top: "20 dic", sub: "dom" });
+  assert.deepEqual(sheetColumnLabel(bucket("2026-12-14", "2026-12-14", "2026-12-20"), "week"), { top: "14 dic", sub: "al 20 dic" });
+  assert.deepEqual(sheetColumnLabel(bucket("2026-12", "2026-12-01", "2026-12-31"), "month"), { top: "dic", sub: "2026" });
+  assert.equal(readView("hoja"), "hoja");
+  assert.equal(readView("otra"), "graficas");
+  assert.equal(readView(null), "graficas");
 });

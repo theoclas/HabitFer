@@ -1081,6 +1081,18 @@ los pagos a créditos, las responsabilidades y los ingresos fijos que ya existen
 - **El periodo**: el mismo selector de Movimientos, por mes o por rango, y el selector de cuentas. Un periodo llega
   hasta un año (366 días). Por día hasta dos meses, por semana hasta medio año y si no por mes. Un periodo que todavía
   no empieza muestra un aviso con «Ver Planear», porque lo que viene está en Planear.
+- **Tres formas de verlo**, con los botones «Gráficas | Día a día | Hoja» (la dirección guarda cuál: `?vista=dias` o
+  `?vista=hoja`). Las tres muestran los mismos números. Las dos nuevas empiezan con un renglón de totales: entró, salió,
+  te quedó y cuánto tienes, y aparte lo que falta.
+  - **Día a día**: cada día con sus movimientos en cuadritos, cada uno con su nombre, su valor y el color de lo que es
+    (entró, fijos, deudas, día a día). Al lado, con cuánto quedaste, y arriba en qué se fue («Deudas 80 % · Fijos 20 %»).
+    Tocar un cuadrito dice el porqué: la cuenta, la categoría, el comercio, el capital y los intereses, y qué parte fue
+    de lo que salió ese día. Lo proyectado va con borde punteado, y los días sin nada van juntos en un renglón. Llega
+    hasta dos meses.
+  - **Hoja**: cada concepto en su fila y cada fecha con movimientos en su columna, con el total de cada concepto, de cada
+    grupo y de cada fecha, y con cuánto quedaste. Dos nombres iguales con otra mayúscula o tilde van en la misma fila. En
+    periodos largos las columnas son semanas o meses, y el día a día va por categoría. Tocar un día lo abre en «Día a
+    día». Pasar plata entre cuentas propias no sale en la hoja, porque no cambia el total.
 - **Así va el mes** (o «Así fue», si ya terminó):
   - tres cifras: «Entró», «Salió» y «Te quedó» (verde si quedó, cobre si salió más de lo que entró). Debajo de cada
     una, lo que falta por entrar o salir (proyectado) o la comparación con el periodo anterior a la misma altura;
@@ -1093,7 +1105,8 @@ los pagos a créditos, las responsabilidades y los ingresos fijos que ya existen
 - **Cuándo entra y cuándo sale**: barras por día, semana o mes. Lo que entró va hacia arriba y lo que salió hacia
   abajo, por grupos; lo proyectado va rayado y la zona de lo que viene, sombreada, con la línea «Hoy». Tocar una barra
   muestra el detalle de ese día (cada movimiento con su cuenta y, en las cuotas, capital e intereses) o de esa semana
-  o mes (por grupos), con el saldo al final. Se puede recorrer con las flechas del teclado. «Ver tabla» trae todo en
+  o mes (por grupos), con el saldo al final. Al pasar el mouse por un día salen los nombres de lo más grande, y desde el
+  detalle se abre ese día en «Día a día». Se puede recorrer con las flechas del teclado. «Ver tabla» trae todo en
   una tabla.
 - **La plata en tus cuentas, día a día** (o semana a semana, o mes a mes): una línea del saldo real y, punteada, la
   proyectada. Marca el punto más bajo, el de hoy, el más bajo que se espera y el del final.
@@ -1401,6 +1414,8 @@ compras admiten 300, como las del motor.
 - `fernance-balance.utils.ts` (nuevo, puro y con sus pruebas): todo el cálculo. Los grupos, los tramos por día, semana
   o mes, los saldos día a día (reales y proyectados), de dónde entra, en qué se va, mes a mes, la comparación con el
   periodo anterior, el reparto de cada $ 100, las frases y las notas.
+- `fernance-balance-days.utils.ts` (nuevo, puro): `days` («Día a día»), `sheet` («Hoja») y qué parte del día fue cada
+  movimiento (`dayPct`). Agrupa lo que el balance ya contó, sin reglas nuevas.
 - `fernance-balance.service.ts` y `fernance-balance.controller.ts` (nuevos): `GET /api/fernance/balance` con `from`,
   `to` y el selector de cuentas (`accountId` o `book`), con sesión y siempre filtrado por el usuario. Responde 400 si
   el periodo pasa de un año o si todavía no empieza.
@@ -1410,6 +1425,7 @@ compras admiten 300, como las del motor.
 
 - `pages/BalancePage.tsx` (nuevo): la pantalla, con su carga, sus errores y sus estados vacíos.
 - `components/balance/*` (nuevos): `BalanceHero` (las cifras, lo proyectado, el cuadre y cada $ 100),
+  `BalanceDays` («Día a día»), `BalanceSheet` («Hoja»), `BalanceStrip` (los totales de esas dos vistas),
   `BalanceFlows` (las barras, la línea del saldo y el detalle del día), `BalanceSources`, `BalanceSpending`,
   `BalanceMap`, `BalanceMonths`, `BalanceInsights`, `BalanceTabs` y `parts.tsx` (muestras de color, barras, «Ver
   tabla»).
@@ -1971,6 +1987,18 @@ compras admiten 300, como las del motor.
   - a 375 px, 768 px, 1100 px, 1280 px, 1300 px y 1360 px, en claro y oscuro: nada se desborda, el menú de arriba cabe y
     la barra de abajo se ve;
   - la consola, en una carga limpia, solo muestra el aviso de antd que ya estaba (`destroyOnClose`).
+
+**Balance, «Día a día» y «Hoja»** (31 dic 2026; lista en `ferfinance`, sin desplegar):
+
+- **API**: 1.089 pruebas bien (4 se saltan sin el archivo privado de casos reales). Las 7 nuevas revisan que:
+  - cada día empieza con lo que dejó el anterior y termina en el saldo del balance; lo proyectado de hoy va aparte;
+  - cada movimiento trae su nombre corto, su categoría y su parte del día;
+  - la hoja suma lo mismo que el balance por grupo y por fecha; junta un concepto escrito distinto, y va por semanas y
+    por categoría en periodos largos.
+- **Web**: 208 pruebas bien, 5 de ellas nuevas (los días quietos, el orden de los cuadritos, el porqué en palabras y los
+  textos de la hoja). `tsc` y `vite build`, sin errores. No cambia el esquema ni se escribe nada en la base.
+- **Navegador, en local**, con datos de prueba, a 375 px y 1280 px, en claro y oscuro: un mes, un rango que llega hasta
+  enero (proyectado) y tres meses; el detalle de un cuadrito; ir de la hoja y de la gráfica a un día.
 
 **Calendario del rango:**
 

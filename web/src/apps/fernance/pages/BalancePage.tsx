@@ -1,18 +1,21 @@
-import { Button, Skeleton } from "antd";
+import { Button, Segmented, Skeleton } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useIsMobile } from "../../../hooks/useIsMobile";
 import { todayKey } from "../../../utils/dates";
 import { apiErrorMessage } from "../../habitfer/format";
 import { fetchFinanceBalance } from "../api";
-import { glueMoney } from "../balance";
+import { BALANCE_VIEWS, glueMoney, readView, type BalanceView } from "../balance";
+import { BalanceDays } from "../components/balance/BalanceDays";
 import { BalanceFlows } from "../components/balance/BalanceFlows";
 import { BalanceHero } from "../components/balance/BalanceHero";
 import { BalanceInsights } from "../components/balance/BalanceInsights";
 import { BalanceMap } from "../components/balance/BalanceMap";
 import { BalanceMonths } from "../components/balance/BalanceMonths";
+import { BalanceSheet } from "../components/balance/BalanceSheet";
 import { BalanceSources } from "../components/balance/BalanceSources";
 import { BalanceSpending } from "../components/balance/BalanceSpending";
+import { BalanceStrip } from "../components/balance/BalanceStrip";
 import { BalanceTabs } from "../components/balance/BalanceTabs";
 import { EmptyState } from "../components/bits";
 import { PeriodPicker } from "../components/PeriodPicker";
@@ -24,12 +27,17 @@ const BASE = "/app/fernance";
 
 /**
  * Balance: qué entró, qué salió, cuándo y en qué, con lo que se espera hasta el final del periodo. Todo lo calcula la
- * API (la pantalla solo dibuja); lo proyectado va rayado y nunca se suma al saldo real.
+ * API (la pantalla solo dibuja); lo proyectado va rayado y nunca se suma al saldo real. Tres formas de verlo: gráficas,
+ * «Día a día» (cada movimiento con su nombre) y «Hoja» (concepto por fecha, como una hoja de cálculo).
  */
 export function BalancePage() {
   const navigate = useNavigate();
   const isMobile = useIsMobile();
   const { scopeParams, accountId, bounds, accounts, accountsLoaded, openQuickAdd, dataVersion } = useFinanceContext();
+  const [params, setParams] = useSearchParams();
+  const view = readView(params.get("vista"));
+  // El día al que se llegó desde la gráfica o la hoja.
+  const [focusDay, setFocusDay] = useState<string | null>(null);
   const [data, setData] = useState<FinanceBalance | null>(null);
   const [error, setError] = useState<{ text: string; retry: boolean } | null>(null);
   // Si cambias de mes rápido, solo cuenta la última respuesta.
@@ -60,6 +68,19 @@ export function BalancePage() {
     setError(null);
   }, [scopeParams, bounds.from, bounds.to]);
 
+  const setView = (next: BalanceView, day: string | null = null) => {
+    setFocusDay(day);
+    setParams(
+      (prev) => {
+        const p = new URLSearchParams(prev);
+        if (next === "graficas") p.delete("vista");
+        else p.set("vista", next);
+        return p;
+      },
+      { replace: true },
+    );
+  };
+  const openDay = (day: string) => setView("dias", day);
   const go = (path: string) => navigate(path);
   const addExpense = () => openQuickAdd({ type: "EXPENSE", ...(accountId ? { accountId } : {}) });
   const addIncome = () => openQuickAdd({ type: "INCOME", ...(accountId ? { accountId } : {}) });
@@ -101,6 +122,14 @@ export function BalancePage() {
         <ScopeSelector />
         <PeriodPicker />
       </div>
+      <Segmented
+        className="ff-tabs ff-bal-views"
+        aria-label="Cómo ver el balance"
+        value={view}
+        onChange={(v) => setView(v as BalanceView)}
+        options={BALANCE_VIEWS}
+        block={isMobile}
+      />
 
       {future ? (
         <EmptyState
@@ -129,15 +158,39 @@ export function BalancePage() {
               Falta la tasa de cambio de {data.missingRates.join(" y ")}: esas cuentas no se suman en pesos. Escríbela en Cuentas › Dólares y euros.
             </p>
           )}
-          <BalanceHero data={data} />
-          <BalanceFlows data={data} compact={isMobile} />
-          <div className="ff-bal-cols2">
-            <BalanceSources data={data} onAddIncome={addIncome} />
-            <BalanceSpending data={data} go={go} onAddExpense={addExpense} />
-          </div>
-          <BalanceMap data={data} />
-          <BalanceMonths data={data} compact={isMobile} />
-          <BalanceInsights data={data} go={go} onAddExpense={addExpense} />
+          {view === "graficas" ? (
+            <>
+              <BalanceHero data={data} />
+              <BalanceFlows data={data} compact={isMobile} onDay={openDay} />
+              <div className="ff-bal-cols2">
+                <BalanceSources data={data} onAddIncome={addIncome} />
+                <BalanceSpending data={data} go={go} onAddExpense={addExpense} />
+              </div>
+              <BalanceMap data={data} />
+              <BalanceMonths data={data} compact={isMobile} />
+              <BalanceInsights data={data} go={go} onAddExpense={addExpense} />
+            </>
+          ) : (
+            <>
+              <BalanceStrip data={data} />
+              {view === "hoja" ? (
+                <BalanceSheet data={data} onDay={openDay} />
+              ) : data.granularity === "day" ? (
+                <BalanceDays data={data} focusDay={focusDay} go={go} />
+              ) : (
+                <EmptyState
+                  title="«Día a día» llega hasta dos meses"
+                  action={
+                    <Button type="primary" onClick={() => setView("hoja")}>
+                      Ver la hoja
+                    </Button>
+                  }
+                >
+                  Escoge un mes o un rango más corto. La hoja sí muestra periodos largos, por semanas o por meses.
+                </EmptyState>
+              )}
+            </>
+          )}
           {data.notes.length > 0 && (
             <ul className="ff-bal-notes" aria-label="Cómo se cuenta">
               {data.notes.map((n) => (
