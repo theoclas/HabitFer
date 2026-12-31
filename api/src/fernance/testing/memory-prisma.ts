@@ -269,6 +269,22 @@ export function memoryPrisma() {
             null,
           ),
         },
+        _sum: Object.fromEntries(
+          Object.keys(a._sum ?? {}).map((k) => {
+            const values = find(a).flatMap((r) =>
+              r[k] === null ? [] : [r[k]],
+            );
+            return [
+              k,
+              values.length
+                ? values.reduce<Prisma.Decimal>(
+                    (s, v) => s.plus(v as Prisma.Decimal),
+                    new Prisma.Decimal(0),
+                  )
+                : null,
+            ];
+          }),
+        ),
       })),
       create: wrap((a) => read(model, insert(model, a.data as Row), a)),
       createMany: wrap((a) => {

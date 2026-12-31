@@ -16,6 +16,7 @@ import {
   RATE_TYPE_LABELS,
   SYSTEM_LABELS,
 } from "../../credit-form";
+import { openFacts } from "../../open-credit";
 import { useMoneyFormat, useWholeFormat } from "../../context/CurrencyContext";
 import { formatMoneyIn, formatRateInput, fullDate, unitWord } from "../../money";
 import { CURRENCY_LABELS, TERMS_REASON_LABELS, type Currency, type Credit, type CreditCharge, type CreditTerms } from "../../types";
@@ -66,7 +67,26 @@ export function CreditConditions({ credit: c, onFinancial, onEdit, onCurrency, o
   const t = c.terms;
   return (
     <div className="ff-conditions">
-      {c.mode === "SIMPLE" ? (
+      {c.open ? (
+        <section className="ff-card" aria-labelledby="cond-open-title">
+          <h3 id="cond-open-title" className="ff-section-title">
+            Sin fecha fija
+          </h3>
+          <dl className="ff-deflist">
+            {openFacts({ ...c, open: c.open }).map((f) => (
+              <Item key={f.label} label={f.label}>
+                {f.value}
+              </Item>
+            ))}
+          </dl>
+          {c.open.converted && (
+            <p className="ff-hint">
+              Antes tenía cuotas: están guardadas.{" "}
+              {c.open.canUndo ? "Puedes volver a ellas con «Volver a las cuotas»." : "Ya no se puede volver a ellas porque hiciste abonos o cambiaste lo que debes."}
+            </p>
+          )}
+        </section>
+      ) : c.mode === "SIMPLE" ? (
         <section className="ff-card ff-card--note" aria-labelledby="cond-simple-title">
           <h3 id="cond-simple-title" className="ff-section-title">
             Sin información financiera
@@ -193,7 +213,7 @@ export function CreditConditions({ credit: c, onFinancial, onEdit, onCurrency, o
           {c.reference && <Item label="Número de la obligación">{c.reference}</Item>}
           {c.paymentDay !== null && <Item label="Día de pago">{c.paymentDay}</Item>}
           {c.minimumPayment !== null && <Item label="Pago mínimo">{formatMoney(c.minimumPayment)}</Item>}
-          {c.plannedPayment !== null && <Item label="Lo que planeas pagar">{formatMoney(c.plannedPayment)} al mes</Item>}
+          {c.plannedPayment !== null && !c.open && <Item label="Lo que planeas pagar">{formatMoney(c.plannedPayment)} al mes</Item>}
           {c.originalPrincipal !== null && <Item label="Lo que te prestaron">{formatMoney(c.originalPrincipal)}</Item>}
           {c.disbursementDate && <Item label="Desembolso">{fullDate(c.disbursementDate)}</Item>}
           {c.originalTermPeriods !== null && <Item label="Plazo original">{c.originalTermPeriods} cuotas</Item>}

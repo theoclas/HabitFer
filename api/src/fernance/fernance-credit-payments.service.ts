@@ -72,6 +72,13 @@ import {
   type PaymentExchange,
 } from './fernance-credit-currency.utils';
 import { paidWithPagar } from './fernance-credit-outflows';
+import {
+  isOpenCredit,
+  isOpenPayment,
+  openOwed,
+  openSinceKey,
+  planOpenPayment,
+} from './fernance-open-credit.utils';
 import { FernanceAccountsService } from './fernance-accounts.service';
 import {
   currentMonthRange,
@@ -177,6 +184,41 @@ export class FernanceCreditPaymentsService {
       );
   }
 
+  /**
+   * Un abono a una deuda «sin fecha fija»: todo va a lo que se debe. No hay cuotas que cubrir ni tabla que rehacer, y no
+   * puede pasar de lo que falta.
+   */
+  private openPlan(
+    credit: CreditRow,
+    dto: CreditPaymentPreviewDto,
+    today: string,
+  ) {
+    if (credit.status === CreditStatus.CANCELLED)
+      throw new BadRequestException(
+        'Esta deuda está cancelada: reactívala para anotar abonos.',
+      );
+    if (daysBetween(today, dto.date) > 1)
+      throw new BadRequestException('La fecha del pago no puede ser futura.');
+    const since = openSinceKey(credit);
+    if (since && dto.date < since)
+      throw new BadRequestException(
+        `Ese día es de antes de anotar cuánto debes (cuenta desde el ${longDateEs(since)}). Si el pago es de antes, lo que debes ya cuenta con él.`,
+      );
+    const currency = creditCurrencyOf(credit);
+    assertMinimum(dto.amount, currency);
+    return runEngine(
+      () =>
+        planOpenPayment({
+          kind: dto.kind,
+          date: dto.date,
+          amount: dto.amount,
+          owed: openOwed(credit),
+          currency,
+        }),
+      currency,
+    );
+  }
+
   private plan(
     ctx: ReturnType<FernanceCreditPaymentsService['context']>,
     dto: CreditPaymentPreviewDto,
@@ -208,12 +250,14 @@ export class FernanceCreditPaymentsService {
 
   private describe(
     credit: CreditRow,
-    ctx: ReturnType<FernanceCreditPaymentsService['context']>,
+    /** null = una deuda sin fecha fija: no hay tabla. */
+    ctx: ReturnType<FernanceCreditPaymentsService['context']> | null,
     plan: PaymentPlan,
     accountId: string,
     today: string,
     exchange: PaymentExchange,
   ) {
+    const currency = ctx?.currency ?? creditCurrencyOf(credit);
     const totals = paymentTotals(plan.allocations);
     const fx = outflowFx(
       {
@@ -226,12 +270,12 @@ export class FernanceCreditPaymentsService {
         rateDate: null,
         principal: roundMoney(totals.principal + totals.extraPrincipal),
       },
-      { ...credit, currency: ctx.currency, currencySet: true },
+      { ...credit, currency, currencySet: true },
       exchange.accountCurrency,
     );
     const labels = this.labels(credit);
     let comparison: ExtraComparison | null = null;
-    if (plan.extra)
+    if (ctx && plan.extra)
       try {
         comparison = compareExtraPayment(
           ctx.spec,
@@ -246,10 +290,10 @@ export class FernanceCreditPaymentsService {
       date: plan.date,
       amount: decimalToNumber(plan.amount),
       accountId,
-      currency: ctx.currency,
+      currency,
       /** Cómo sale de la cuenta si el crédito o la cuenta no están en pesos (null = todo en pesos). */
       exchange:
-        ctx.currency === 'COP' && exchange.accountCurrency === 'COP'
+        currency === 'COP' && exchange.accountCurrency === 'COP'
           ? null
           : {
               creditCurrency: exchange.creditCurrency,
@@ -294,12 +338,32 @@ export class FernanceCreditPaymentsService {
       waived: plan.waived,
       charged: plan.charged,
       comparison,
-      supportsReduceInstallment: supportsReduceInstallment(ctx.spec),
-      overdueCount: ctx.open.filter((i) => i.dueDate < today).length,
+      supportsReduceInstallment: !!ctx && supportsReduceInstallment(ctx.spec),
+      overdueCount: ctx?.open.filter((i) => i.dueDate < today).length ?? 0,
+      /** Sin fecha fija: lo que quedarías debiendo (null en los demás). */
+      owedAfter: ctx
+        ? null
+        : roundMoney(
+            openOwed(credit).minus(plan.amount).toDecimalPlaces(2).toNumber(),
+          ),
       messages: plan.messages,
       assumptions: plan.assumptions,
       stateToken: stateTokenOf(credit),
     };
+  }
+
+  /** Revisa el pago y lo reparte: en las cuotas y la tabla, o en lo que se debe si no tiene fecha fija. */
+  private planFor(
+    credit: CreditRow,
+    dto: CreditPaymentPreviewDto,
+    today: string,
+  ) {
+    if (isOpenCredit(credit))
+      return { ctx: null, plan: this.openPlan(credit, dto, today) };
+    const ctx = this.context(credit);
+    this.assertDate(dto.date, ctx, today);
+    assertMinimum(dto.amount, ctx.currency);
+    return { ctx, plan: this.plan(ctx, dto) };
   }
 
   // ——— Vista previa y registrar ———
@@ -311,15 +375,12 @@ export class FernanceCreditPaymentsService {
     dto: CreditPaymentPreviewDto,
   ) {
     const credit = await this.load(this.prisma, userId, creditId);
-    const ctx = this.context(credit);
     const today = localTodayKey();
-    this.assertDate(dto.date, ctx, today);
-    assertMinimum(dto.amount, ctx.currency);
+    const { ctx, plan } = this.planFor(credit, dto, today);
     const accountId = dto.accountId ?? credit.accountId;
     const account = await this.accounts.assertActiveAccount(userId, accountId);
-    const plan = this.plan(ctx, dto);
     const exchange = await paymentExchange(this.prisma, userId, {
-      creditCurrency: ctx.currency,
+      creditCurrency: creditCurrencyOf(credit),
       accountCurrency: account.currency,
       amount: plan.amount,
       accountAmount: dto.accountAmount,
@@ -345,19 +406,16 @@ export class FernanceCreditPaymentsService {
         const raced = await this.byKey(tx, userId, dto.idempotencyKey);
         if (raced) return { id: raced.id, duplicate: true };
         const credit = await this.load(tx, userId, creditId);
-        const ctx = this.context(credit);
-        this.assertDate(dto.date, ctx, today);
         if (dto.stateToken && dto.stateToken !== stateTokenOf(credit))
           throw new ConflictException(STATE_CHANGED);
-        assertMinimum(dto.amount, ctx.currency);
+        const { ctx, plan } = this.planFor(credit, dto, today);
         const accountId = dto.accountId ?? credit.accountId;
         const account = await this.accounts.assertActiveAccount(
           userId,
           accountId,
         );
-        const plan = this.plan(ctx, dto);
         const exchange = await paymentExchange(tx, userId, {
-          creditCurrency: ctx.currency,
+          creditCurrency: creditCurrencyOf(credit),
           accountCurrency: account.currency,
           amount: plan.amount,
           accountAmount: dto.accountAmount,
@@ -371,7 +429,7 @@ export class FernanceCreditPaymentsService {
             userId,
             creditId,
             accountId,
-            termsId: ctx.termsId,
+            termsId: ctx?.termsId ?? null,
             kind: dto.kind,
             date: parseDateKey(dto.date),
             amount: plan.amount,
@@ -398,7 +456,7 @@ export class FernanceCreditPaymentsService {
           now,
         );
         let rebuilt = { superseded: 0, created: 0 };
-        if (plan.extra)
+        if (ctx && plan.extra)
           rebuilt = await this.rebuild(
             tx,
             creditId,
@@ -724,12 +782,18 @@ export class FernanceCreditPaymentsService {
         canReverse:
           isActivePayment(p) &&
           p.id === lastActive?.id &&
-          p.termsId === currentTermsId,
+          (isOpenCredit(credit)
+            ? isOpenPayment(p)
+            : p.termsId === currentTermsId),
         canEditDate:
           isActivePayment(p) &&
           !(p.extraDate && dec(p.extraAmount.toString()).gt(0)),
         /** Desde qué día puede ir su fecha: el de las condiciones con que se repartió. */
-        dateFrom: p.terms ? paymentsFromOf(p.terms) : null,
+        dateFrom: p.terms
+          ? paymentsFromOf(p.terms)
+          : isOpenCredit(credit)
+            ? openSinceKey(credit)
+            : null,
       })),
       legacy: legacy.map(({ i, paid }) => ({
         installmentId: i.id,
@@ -758,7 +822,9 @@ export class FernanceCreditPaymentsService {
             ? null
             : decimalToNumber(credit.plannedPayment),
         paidThisMonth,
-        extraPrincipalTotal: stats.extraPrincipalTotal,
+        extraPrincipalTotal: isOpenCredit(credit)
+          ? 0
+          : stats.extraPrincipalTotal,
         paymentsTotal: stats.paymentsTotal,
         paymentsCount: stats.paymentsCount,
         lastPaymentDate: stats.lastPaymentDate,
@@ -789,7 +855,11 @@ export class FernanceCreditPaymentsService {
       await lockCredit(tx, userId, head.creditId);
       const payment = await tx.creditPayment.findFirstOrThrow({
         where: { id: paymentId, userId },
-        include: { allocations: true, terms: true },
+        include: {
+          allocations: true,
+          terms: true,
+          credit: { select: { mode: true, openSince: true } },
+        },
       });
       if (payment.status !== CreditPaymentStatus.ACTIVE)
         throw new BadRequestException(
@@ -806,6 +876,14 @@ export class FernanceCreditPaymentsService {
         if (daysBetween(today, newDate) > 1)
           throw new BadRequestException(
             'La fecha del pago no puede ser futura.',
+          );
+        const since =
+          isOpenCredit(payment.credit) && isOpenPayment(payment)
+            ? openSinceKey(payment.credit)
+            : null;
+        if (since && newDate < since)
+          throw new BadRequestException(
+            `Ese día es de antes de anotar cuánto debes (cuenta desde el ${longDateEs(since)}).`,
           );
         if (payment.terms && newDate < paymentsFromOf(payment.terms))
           throw new BadRequestException(
@@ -954,7 +1032,12 @@ export class FernanceCreditPaymentsService {
         throw new BadRequestException('Ese pago ya está reversado.');
       const credit = await this.load(tx, userId, creditId);
       const current = credit.terms[0];
-      if (!current || payment.termsId !== current.id)
+      const open = isOpenCredit(credit);
+      if (open && !isOpenPayment(payment))
+        throw new BadRequestException(
+          'Este pago es de cuando la deuda tenía cuotas, y lo que debes ya cuenta con él. Para reversarlo, primero vuelve a ponerle sus cuotas.',
+        );
+      if (!open && (!current || payment.termsId !== current.id))
         throw new BadRequestException(
           current?.balanceDate
             ? `Este pago es de antes de corregir el crédito con el extracto del ${longDateEs(toDateKey(current.balanceDate))}, y ese saldo ya cuenta con él. Para reversarlo, primero deshaz la corrección en «Condiciones».`
@@ -984,7 +1067,11 @@ export class FernanceCreditPaymentsService {
         now,
       );
       let rebuilt = { superseded: 0, created: 0 };
-      if (payment.extraDate && dec(payment.extraAmount.toString()).gt(0)) {
+      if (
+        !open &&
+        payment.extraDate &&
+        dec(payment.extraAmount.toString()).gt(0)
+      ) {
         // La tabla sin este abono: las cuotas después de su fecha vuelven a ser las de antes.
         const { spec } = creditSpec(credit, payment.id);
         const schedule = runEngine(() => buildSchedule(spec));

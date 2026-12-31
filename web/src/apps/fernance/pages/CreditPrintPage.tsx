@@ -4,12 +4,12 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { todayKey } from "../../../utils/dates";
 import { apiErrorMessage } from "../../habitfer/format";
-import { fetchCredit, fetchCreditCharts, fetchCredits, fetchCreditsOverview } from "../api";
+import { fetchCredit, fetchCreditCharts, fetchCreditPayments, fetchCredits, fetchCreditsOverview } from "../api";
 import { EmptyState } from "../components/bits";
 import { BalanceChart, PaidVsExpectedChart, YearsChart } from "../components/credit/CreditCharts";
 import { creditEndDate, creditFacts, creditStateText, kindText, rateText, requiredPayment } from "../credit-facts";
 import { formatMoney, formatMoneyIn, fullDate, shortDate, keepMoneyTogether } from "../money";
-import type { Credit, CreditCharts, CreditsOverview } from "../types";
+import type { Credit, CreditCharts, CreditPaymentHistory, CreditsOverview } from "../types";
 
 const BASE = "/app/fernance";
 
@@ -48,10 +48,42 @@ function PrintHead({ title, subtitle, today }: { title: string; subtitle?: strin
 const installmentState = (i: Credit["installments"][number], today: string) =>
   i.status === "PAID" ? `Pagada${i.paidDate ? ` el ${shortDate(i.paidDate)}` : ""}` : i.dueDate < today ? "Vencida" : "Por pagar";
 
+function OpenPayments({ payments, currency }: { payments: CreditPaymentHistory["payments"]; currency: string }) {
+  return (
+    <section className="ff-print__section ff-print__tablewrap" aria-labelledby="pr-open">
+      <h2 id="pr-open">Tus abonos</h2>
+      {payments.length === 0 ? (
+        <p className="ff-hint">Todavía no has abonado.</p>
+      ) : (
+        <table className="ff-mini__table ff-print__table">
+          <thead>
+            <tr>
+              <th scope="col">Día</th>
+              <th scope="col" className="is-num">
+                Abono
+              </th>
+              <th scope="col">Nota</th>
+            </tr>
+          </thead>
+          <tbody>
+            {payments.map((p) => (
+              <tr key={p.id}>
+                <td className="ff-nowrap">{shortDate(p.date)}</td>
+                <td className="is-num">{formatMoneyIn(p.amount, currency)}</td>
+                <td>{p.note ?? ""}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
 /** Un crédito: sus datos, tres gráficas y la tabla de cuotas completa. */
 export function CreditPrintPage() {
   const { id } = useParams<{ id: string }>();
-  const [data, setData] = useState<{ credit: Credit; charts: CreditCharts | null } | null>(null);
+  const [data, setData] = useState<{ credit: Credit; charts: CreditCharts | null; payments: CreditPaymentHistory["payments"] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const today = todayKey();
 
@@ -60,7 +92,11 @@ export function CreditPrintPage() {
     let alive = true;
     setError(null);
     Promise.all([fetchCredit(id), fetchCreditCharts(id).catch(() => null)])
-      .then(([credit, charts]) => alive && setData({ credit, charts }))
+      .then(async ([credit, charts]) => {
+        // Sin cuotas, lo que se imprime es la lista de abonos.
+        const payments = credit.open ? (await fetchCreditPayments(id)).payments.filter((p) => p.status === "ACTIVE") : [];
+        if (alive) setData({ credit, charts, payments });
+      })
       .catch((err: unknown) => alive && setError(apiErrorMessage(err, "No encontré ese crédito.")));
     return () => {
       alive = false;
@@ -84,7 +120,7 @@ export function CreditPrintPage() {
     );
   if (!data) return <Skeleton active paragraph={{ rows: 10 }} />;
 
-  const { credit, charts } = data;
+  const { credit, charts, payments } = data;
   const financial = credit.mode === "FINANCIAL";
   const fm = (v: number | null | undefined) => (v === null || v === undefined ? "—" : formatMoneyIn(v, credit.currency));
   const facts = creditFacts(credit);
@@ -115,14 +151,16 @@ export function CreditPrintPage() {
         <section className="ff-print__section ff-print__charts" aria-label="Gráficas">
           <BalanceChart data={charts} />
           {financial && <YearsChart data={charts} />}
-          <PaidVsExpectedChart data={charts} />
+          {!credit.open && <PaidVsExpectedChart data={charts} />}
         </section>
       ) : (
         <p className="ff-hint">No se pudieron armar las gráficas; la tabla de abajo tiene todos los valores.</p>
       )}
 
-      <section className="ff-print__section ff-print__tablewrap" aria-labelledby="pr-table">
-        <h2 id="pr-table">{financial ? "Tabla de amortización" : "Cuotas"}</h2>
+      {credit.open && <OpenPayments payments={payments} currency={credit.currency} />}
+
+      {(!credit.open || rows.length > 0) && <section className="ff-print__section ff-print__tablewrap" aria-labelledby="pr-table">
+        <h2 id="pr-table">{financial ? "Tabla de amortización" : credit.open ? "Cuotas que pagaste antes" : "Cuotas"}</h2>
         <table className="ff-mini__table ff-print__table">
           <thead>
             <tr>
@@ -192,7 +230,7 @@ export function CreditPrintPage() {
             se pagan y no salen en la tabla.
           </p>
         )}
-      </section>
+      </section>}
 
       {charts && charts.assumptions.length > 0 && (
         <section className="ff-print__section" aria-labelledby="pr-notes">
@@ -318,7 +356,7 @@ export function CreditsPrintPage() {
                   <td>{rateText(c)}</td>
                   <td className="ff-nowrap">{c.status === "ACTIVE" && c.nextDue ? shortDate(c.nextDue.dueDate) : "—"}</td>
                   <td className="is-num">
-                    {c.paidCount}/{total}
+                    {c.open ? "—" : `${c.paidCount}/${total}`}
                   </td>
                   <td className="ff-nowrap">{end ? shortDate(end) : c.status === "PAID_OFF" ? "Pagado" : "—"}</td>
                 </tr>

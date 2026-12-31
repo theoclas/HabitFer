@@ -404,7 +404,12 @@ export function HealthView() {
           Uso de tus tarjetas
         </h3>
         {data.cards.cards.length === 0 ? (
-          <p className="ff-hint">No tienes tarjetas de crédito anotadas.</p>
+          <div className="ff-actions">
+            <p className="ff-hint">No tienes tarjetas de crédito anotadas.</p>
+            <Link to="/app/fernance/accounts?nueva=tarjeta">
+              <Button>Crear tarjeta</Button>
+            </Link>
+          </div>
         ) : (
           <>
             <ul className="ff-cardsuse">

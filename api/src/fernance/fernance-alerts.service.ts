@@ -113,6 +113,18 @@ export class FernanceAlertsService {
         });
       }
     }
+    const reminders: NonNullable<AlertFacts['reminders']> = [];
+    for (const m of ctx.meta.values())
+      if (m.open?.reminderDue)
+        reminders.push({
+          ref: m.key,
+          id: m.id,
+          name: m.name,
+          date: m.open.reminderDue,
+          owed: m.balance,
+          suggested: m.plannedPayment,
+          currency: m.currency,
+        });
     for (const c of ctx.cards) {
       const n = c.next;
       if (!n || n.amount === null || n.amount <= 0 || n.date > limit) continue;
@@ -189,6 +201,7 @@ export class FernanceAlertsService {
       today,
       daysBefore,
       dues,
+      reminders,
       fortnight: fortnight
         ? {
             from: q.from,

@@ -45,6 +45,7 @@ import {
 } from './fernance-credit-finance.service';
 import { installmentDrafts, runEngine } from './fernance-credit-finance.utils';
 import { stateTokenOf } from './fernance-credit-payments.utils';
+import { isOpenCredit } from './fernance-open-credit.utils';
 import {
   CREDIT_INCLUDE,
   FernanceCreditsService,
@@ -180,6 +181,10 @@ export class FernanceReconcileService {
   // ——— Comparar ———
 
   private compare(credit: CreditRow, dto: BankStatementDto) {
+    if (isOpenCredit(credit))
+      throw new BadRequestException(
+        'Esta deuda no tiene fecha fija ni extracto: si el valor no cuadra, usa «Cambiar lo que debo».',
+      );
     if (credit.mode !== CreditMode.FINANCIAL || !credit.terms[0])
       throw new BadRequestException(
         'Este crédito no tiene tasa ni tabla: completa su información financiera para compararlo con el banco.',

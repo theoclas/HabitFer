@@ -141,7 +141,9 @@ export function PlanEditor({ creditId, cardAccountId, onChanged }: Target & { on
   const kindLabel = (k: PlanStepKind) => (k === "ONE_TIME" && !extraOnTop ? "Un pago" : PLAN_STEP_LABELS[k]);
   const stepHint = (k: PlanStepKind) =>
     k === "RECURRING"
-      ? "Lo que pagas en total cada mes desde esa fecha. Si es menos de lo que pide el banco, se cuenta lo del banco."
+      ? debt?.open
+        ? "Lo que abonas en total cada mes desde esa fecha."
+        : "Lo que pagas en total cada mes desde esa fecha. Si es menos de lo que pide el banco, se cuenta lo del banco."
       : k === "ONE_TIME"
         ? extraOnTop
           ? "Plata aparte de lo de ese mes: se suma a la cuota (o a tu pago de cada mes)."
@@ -184,7 +186,7 @@ export function PlanEditor({ creditId, cardAccountId, onChanged }: Target & { on
       const body = { steps: toPayload(steps), fromAccountId };
       const o = creditId ? await saveCreditPlan(creditId, body) : await saveCardPlan(cardAccountId as string, body);
       reset(o);
-      message.success(steps.length ? "Plan guardado" : "Plan guardado sin pasos: se proyecta con la cuota");
+      message.success(steps.length ? "Plan guardado" : debt?.open ? "Plan guardado sin pasos" : "Plan guardado sin pasos: se proyecta con la cuota");
       bumpData();
       onChanged?.();
     } catch (err) {
@@ -248,18 +250,22 @@ export function PlanEditor({ creditId, cardAccountId, onChanged }: Target & { on
         <h2 id={`ff-plan-${key}`} className="ff-section-title">
           Plan de pago
         </h2>
-        {debt.plan ? <span className="ff-chip ff-chip--gold">Con plan</span> : <span className="ff-chip">{debt.kind === "card" ? "Sin plan: va con tu pago" : "Sin plan: va con la cuota"}</span>}
+        {debt.plan ? <span className="ff-chip ff-chip--gold">Con plan</span> : <span className="ff-chip">{debt.open ? "Opcional" : debt.kind === "card" ? "Sin plan: va con tu pago" : "Sin plan: va con la cuota"}</span>}
       </div>
       <p className="ff-hint">
-        Cuánto piensas pagar y cuándo. Es solo una proyección <FfHelp term="proyectado" />: no mueve plata ni cambia lo que te cobra el banco. Si un mes
-        pagas menos de lo planeado, nada queda vencido mientras cubras lo mínimo.
+        Cuánto piensas pagar y cuándo. Es solo una proyección <FfHelp term="proyectado" />: no mueve plata
+        {debt.open
+          ? ". Esta deuda no tiene fecha fija: si un mes no abonas, nada queda vencido."
+          : " ni cambia lo que te cobra el banco. Si un mes pagas menos de lo planeado, nada queda vencido mientras cubras lo mínimo."}
       </p>
 
       {steps.length === 0 && (
         <p className="ff-note">
           {debt.kind === "card"
             ? "Sin pasos, la tarjeta se proyecta con el pago que anotaste en sus datos (si no anotaste uno, con lo mínimo que toca pagar cada mes)."
-            : "Sin pasos, el crédito se proyecta con sus cuotas."}
+            : debt.open
+              ? "Sin pasos, se proyecta con el pago sugerido. Si no tiene, no te digo una fecha de fin."
+              : "Sin pasos, el crédito se proyecta con sus cuotas."}
         </p>
       )}
 
@@ -392,12 +398,14 @@ export function PlanEditor({ creditId, cardAccountId, onChanged }: Target & { on
       <dl className="ff-sums ff-sums--row" aria-live="polite">
         <div className="ff-sums__total">
           <dt>Terminas</dt>
-          <dd>{shown.payoffDate ? fullDate(shown.payoffDate) : "Más de 50 años"}</dd>
+          <dd>{shown.payoffDate ? fullDate(shown.payoffDate) : debt.open ? "Sin fecha: abonas cuando puedas" : "Más de 50 años"}</dd>
         </div>
-        <div>
-          <dt>Intereses que faltan</dt>
-          <dd>{fm(shown.totalInterest)}</dd>
-        </div>
+        {!debt.open && (
+          <div>
+            <dt>Intereses que faltan</dt>
+            <dd>{fm(shown.totalInterest)}</dd>
+          </div>
+        )}
         <div>
           <dt>Pagas en total</dt>
           <dd>{fm(shown.totalPaid)}</dd>

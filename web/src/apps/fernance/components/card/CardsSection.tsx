@@ -5,6 +5,7 @@ import { apiErrorMessage } from "../../../habitfer/format";
 import { fetchCards } from "../../api";
 import { useFinanceContext } from "../../context/FinanceContext";
 import { formatMoneyIn, fullDate } from "../../money";
+import { EmptyState } from "../bits";
 import { InPesos } from "../InPesos";
 import { STATEMENT_STATUS_LABELS, type CardSummary } from "../../types";
 
@@ -84,7 +85,17 @@ export function CardsSection() {
   }, [load, dataVersion]);
 
   const shown = (cards ?? []).filter((c) => !c.archived);
-  if (cards && shown.length === 0) return null;
+  if (cards && shown.length === 0)
+    return (
+      <section className="ff-cards-section" aria-labelledby="ff-cards-title">
+        <h2 id="ff-cards-title" className="ff-section-title">
+          Tarjetas de crédito
+        </h2>
+        <EmptyState title="Lleva aquí tus tarjetas" action={<Button onClick={() => navigate(`${BASE}/accounts?nueva=tarjeta`)}>Crear tarjeta</Button>}>
+          Con lo que debes, el día de corte y el de pago. Luego anotas compras, avances y pagos. Puede ser en pesos o en dólares.
+        </EmptyState>
+      </section>
+    );
 
   return (
     <section className="ff-cards-section" aria-labelledby="ff-cards-title">

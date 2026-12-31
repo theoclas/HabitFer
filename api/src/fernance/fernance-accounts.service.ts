@@ -55,6 +55,8 @@ export function serializeAccount(
     reconciledMoment: a.reconciledMoment?.toISOString() ?? null,
     /** Algo de lo ya cuadrado cambió: ya no cuadra. */
     reconcileStale: extra.reconcileStale ?? false,
+    /** Es la cuenta con que abre FerFinance. */
+    isDefault: Boolean(a.defaultSince) && !a.archivedAt,
     /** Saldo de hoy. */
     balance: extra.balance ?? null,
     createdAt: a.createdAt.toISOString(),
@@ -427,9 +429,26 @@ export class FernanceAccountsService {
     if (account.archivedAt) return serializeAccount(account);
     const row = await this.prisma.financeAccount.update({
       where: { id },
-      data: { archivedAt: new Date() },
+      data: { archivedAt: new Date(), defaultSince: null },
     });
     return serializeAccount(row);
+  }
+
+  /** Con qué cuenta abre FerFinance: una sola, o ninguna (abre con todas). No toca saldos ni movimientos. */
+  async setDefault(userId: string, accountId: string | null) {
+    if (accountId) await this.assertActiveAccount(userId, accountId);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.financeAccount.updateMany({
+        where: { userId, defaultSince: { not: null } },
+        data: { defaultSince: null },
+      });
+      if (accountId)
+        await tx.financeAccount.updateMany({
+          where: { id: accountId, userId, archivedAt: null },
+          data: { defaultSince: new Date() },
+        });
+    });
+    return this.list(userId);
   }
 
   async restore(userId: string, id: string) {

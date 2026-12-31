@@ -583,12 +583,16 @@ function projectOne(
     if (paidBefore.gt(0) && budget.gt(0)) {
       const used = minDec(paidBefore, budget);
       planned = maxDec(planned.minus(used), ZERO);
-      notes.push(`Ya pagaste ${fmtMoney(paidBefore)} de esta cuota`);
+      notes.push(
+        dec(due?.amount ?? 0).gt(0)
+          ? `Ya pagaste ${fmtMoney(paidBefore)} de esta cuota`
+          : `Ya abonaste ${fmtMoney(paidBefore)} este mes`,
+      );
     }
 
     let payment = payoff ? owed : maxDec(planned, required);
     payment = minDec(cents(payment), owed);
-    if (payment.lte(0) && k >= dues.length - 1) {
+    if (payment.lte(0) && k >= dues.length - 1 && paidBefore.isZero()) {
       // Nada paga este mes: ¿viene algo después (un paso que empieza más tarde o la plata de otra deuda)?
       const comesLater = active.some(
         ({ s, idx, end }) =>

@@ -16,6 +16,7 @@ import {
   CreditPaymentStatus,
   CreditRateTiming,
   CreditRateType,
+  CreditReminderEvery,
   CreditTermsReason,
   InstallmentStatus,
   InstallmentSupersededCause,
@@ -540,16 +541,53 @@ export interface ImportedFinancial {
   payments: PaymentImport[];
   /** Las conciliaciones con el banco (v8). */
   reconciliations: ReconciliationImport[];
+  /** Una deuda sin fecha fija (v12): lo que se debía y su recordatorio. Null en las demás. */
+  open: ImportedOpen | null;
 }
+
+export interface ImportedOpen {
+  base: number;
+  since: Date;
+  reminderEvery: CreditReminderEvery | null;
+  reminderFrom: Date | null;
+}
+
+/** Lo de una deuda sin fecha fija; null si no lo es o si no dice cuánto se debía. */
+function openFrom(r: Obj): ImportedOpen | null {
+  const base = r.mode === 'OPEN' ? positive(r.openBase) : null;
+  if (base === null) return null;
+  const every = pick(r.reminderEvery, CreditReminderEvery);
+  const from = dateOrNull(r.reminderFrom);
+  return {
+    base,
+    since: instant(r.openSince) ?? new Date(),
+    reminderEvery: every && from ? every : null,
+    reminderFrom: every && from ? from : null,
+  };
+}
+
+/** Lo que se debe de una deuda sin fecha fija con los abonos que sí entraron. */
+export const importedOpenOwed = (f: ImportedFinancial, base: number) =>
+  (cents(base) -
+    f.payments
+      .filter(
+        (p) =>
+          p.status === CreditPaymentStatus.ACTIVE &&
+          p.backupTermsId === null &&
+          p.allocations.every((a) => a.backupInstallmentId === null),
+      )
+      .reduce((s, p) => s + cents(p.amount), 0)) /
+  100;
 
 /** Lo financiero de un crédito del respaldo, o null si no tiene (o si sus condiciones no sirven). */
 export function importedFinancial(
   r: Obj,
   accountMap: Map<string, string>,
 ): ImportedFinancial | null {
-  if (r.mode !== 'FINANCIAL' || !Array.isArray(r.terms)) return null;
+  const open = openFrom(r);
+  if (!open && (r.mode !== 'FINANCIAL' || !Array.isArray(r.terms))) return null;
   const seen = new Set<number>();
-  const terms = r.terms
+  const terms = (Array.isArray(r.terms) ? r.terms : [])
     .filter(isObj)
     .map(termsFrom)
     .filter((t): t is TermsImport => {
@@ -558,23 +596,28 @@ export function importedFinancial(
       return true;
     })
     .sort((a, b) => a.version - b.version);
-  if (!terms.length) return null;
+  if (!terms.length && !open) return null;
   // Solo una queda vigente: la última, salvo que una corrección con el banco se haya deshecho (vuelve la de antes).
   const now = new Date();
   const kept = terms.filter((t) => !t.undoneAt);
-  const current =
+  const current: TermsImport | undefined =
     kept.filter((t) => !t.supersededAt).at(-1) ??
     kept.at(-1) ??
     terms[terms.length - 1];
   for (const t of terms) if (t !== current) t.supersededAt ??= now;
-  current.supersededAt = null;
-  current.undoneAt = null;
+  if (current) {
+    current.supersededAt = null;
+    current.undoneAt = null;
+  }
   const installments = (Array.isArray(r.installments) ? r.installments : [])
     .filter(isObj)
     .map((i) => installmentFrom(i, accountMap))
     .filter((i): i is InstallmentImport => i !== null)
     .slice(0, 5_000);
-  if (!installments.some((i) => i.status !== InstallmentStatus.SKIPPED))
+  if (
+    !open &&
+    !installments.some((i) => i.status !== InstallmentStatus.SKIPPED)
+  )
     return null;
   const charges = (Array.isArray(r.charges) ? r.charges : [])
     .filter(isObj)
@@ -600,5 +643,6 @@ export function importedFinancial(
     installments,
     payments,
     reconciliations: reconciliationsFrom(r.reconciliations),
+    open,
   };
 }

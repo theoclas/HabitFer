@@ -21,7 +21,7 @@ function DebtRow({ d, open, onOpen }: { d: PlanDebt; open: boolean; onOpen: () =
         <span className="ff-fijo__name">
           <span aria-hidden="true">{d.kind === "card" ? "💳 " : "🏦 "}</span>
           {d.name}
-          {d.plan ? <span className="ff-chip ff-chip--gold">Con plan</span> : <span className="ff-chip">Va con la cuota</span>}
+          {d.plan ? <span className="ff-chip ff-chip--gold">Con plan</span> : <span className="ff-chip">{d.open ? (d.plannedPayment ? "Pago sugerido" : "Sin fecha fija") : "Va con la cuota"}</span>}
           {p.rateEstimated && <span className="ff-chip ff-chip--gold">Tasa estimada</span>}
           {p.rateUnknown && <span className="ff-chip ff-chip--late">Sin tasa</span>}
         </span>
@@ -31,7 +31,8 @@ function DebtRow({ d, open, onOpen }: { d: PlanDebt; open: boolean; onOpen: () =
           {d.ownership && d.ownership !== "OWN" ? " · no es solo tuya" : ""}
         </span>
         <span className="ff-row__meta">
-          {p.payoffDate ? `Terminas en ${monthYear(p.payoffDate)}` : "Con lo planeado no termina"} · intereses que faltan: {fm(p.totalInterest)}
+          {p.payoffDate ? `Terminas en ${monthYear(p.payoffDate)}` : d.open ? "Sin fecha de fin: abonas cuando puedas" : "Con lo planeado no termina"}
+          {!d.open && <> · intereses que faltan: {fm(p.totalInterest)}</>}
         </span>
       </div>
       <div className="ff-fijo__end">

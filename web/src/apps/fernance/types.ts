@@ -30,6 +30,8 @@ export type FinanceAccount = {
   reconciledMoment: string | null;
   /** Algo de lo ya cuadrado cambió: ya no cuadra. */
   reconcileStale: boolean;
+  /** Es la cuenta con que abre FerFinance (una sola). */
+  isDefault?: boolean;
   /** Saldo de hoy (en una tarjeta, negativo = lo que debes). */
   balance: number | null;
   createdAt: string;
@@ -231,7 +233,26 @@ export type CreditInstallment = {
 
 /* ---------- Créditos con tasa (fase 1) ---------- */
 
-export type CreditMode = "SIMPLE" | "FINANCIAL";
+/** SIMPLE = cuotas sin tasa · FINANCIAL = con tabla · OPEN = sin fecha fija (se debe y se abona cuando se puede). */
+export type CreditMode = "SIMPLE" | "FINANCIAL" | "OPEN";
+
+/** Cada cuánto recordar el abono de una deuda sin fecha fija. */
+export type ReminderEvery = "WEEKLY" | "SEMIMONTHLY" | "MONTHLY" | "BIMONTHLY" | "QUARTERLY";
+
+/** Una deuda sin fecha fija: lo que se debe, lo abonado y su recordatorio. Todo lo calcula la API. */
+export type OpenCredit = {
+  owed: number;
+  /** Lo que se debía al anotarla, con lo que se le haya sumado después. */
+  base: number;
+  paid: number;
+  since: string | null;
+  lastPaymentDate: string | null;
+  /** `due`: ya toca abonar (desde ese día); `next`: la próxima vez. */
+  reminder: { every: ReminderEvery; from: string; due: string | null; next: string | null } | null;
+  /** Tenía cuotas y se le quitaron. */
+  converted: boolean;
+  canUndo: boolean;
+};
 export type CreditKind =
   | "PERSONAL_LOAN"
   | "CONSUMER"
@@ -372,6 +393,10 @@ export type Credit = {
   minimumPayment: number | null;
   plannedPayment: number | null;
   paymentDay: number | null;
+  /** Sin fecha fija (null en los demás). */
+  open?: OpenCredit | null;
+  /** Se le pueden quitar las cuotas y dejarla sin fecha fija. */
+  canBeOpen?: boolean;
   legacyTotalMeaning: LegacyTotalMeaning | null;
   financialSince: string | null;
   terms: CreditTerms | null;
@@ -715,7 +740,7 @@ export type FreedKind = "CONTRACT" | "BUDGET" | "ONE_TIME";
 
 /** Lo que se debe hoy de un crédito, en su moneda (lo que pide «Cancelar todo»), y lo que falta según el contrato. */
 export type CreditPosition = {
-  kind: "FINANCIAL" | "SIMPLE";
+  kind: "FINANCIAL" | "SIMPLE" | "OPEN";
   payoffDate: string | null;
   principal: number | null;
   /** Intereses corrientes causados hasta hoy (estimado). */
@@ -769,7 +794,7 @@ export type CommitmentSummary = {
   shortfalls: { key: string; name: string; currency: string; amount: number }[];
 };
 
-export type CommitmentFrequency = "MONTHLY" | "VARIABLE" | "ONE_TIME" | "LAST";
+export type CommitmentFrequency = "MONTHLY" | "VARIABLE" | "ONE_TIME" | "LAST" | "OPTIONAL";
 
 /** Una deuda en el compromiso del mes, en su moneda y completa (sin tu parte), con de dónde sale cada valor. */
 export type CommitmentLine = {
@@ -966,6 +991,11 @@ export type GeneralInfoPayload = {
 
 export type CreateFinancialPayload = GeneralInfoPayload & CreditCurrencyPayload & { mode: "FINANCIAL"; accountId: string; name: string; terms: LoanTermsPayload };
 
+/** `reminderEvery: null` quita el recordatorio. */
+export type ReminderPayload = { reminderEvery?: ReminderEvery | null; reminderFrom?: string | null };
+/** Una deuda sin fecha fija: a quién y cuánto. */
+export type CreateOpenPayload = GeneralInfoPayload & Omit<CreditCurrencyPayload, "replacesCreditId"> & ReminderPayload & { mode: "OPEN"; accountId: string; name: string; owed: number };
+
 export type CompleteFinancialPayload = GeneralInfoPayload & {
   /** La versión de condiciones que viste (0 si no tenía): si cambió mientras tanto, la API responde 409. */
   expectedVersion: number;
@@ -1152,7 +1182,7 @@ export type ShortcutPayload = {
   merchant?: string;
 };
 export type CreditPayload = CreditCurrencyPayload & { accountId: string; name: string; totalAmount: number; installmentAmount: number; firstDueDate: string };
-export type CreditUpdate = GeneralInfoPayload & { name?: string; accountId?: string; status?: CreditStatus; installmentAmount?: number; fxBaseRate?: number; fxBaseDate?: string };
+export type CreditUpdate = GeneralInfoPayload & ReminderPayload & { name?: string; accountId?: string; status?: CreditStatus; installmentAmount?: number; fxBaseRate?: number; fxBaseDate?: string };
 export type ReplanPayload = { count: number; amount: number; firstDueDate: string; lastAmount?: number; currency?: string };
 /** Desde una cuenta en otra moneda: lo que salió de ella o la tasa (uno de los dos; el otro lo calcula la API). */
 export type ExchangeInput = { accountAmount?: number; fxRate?: number };
@@ -1410,6 +1440,8 @@ export type PaymentPreview = {
   comparison: ExtraComparison | null;
   supportsReduceInstallment: boolean;
   overdueCount: number;
+  /** Sin fecha fija: lo que quedarías debiendo. */
+  owedAfter?: number | null;
   messages: EngineMessage[];
   assumptions: string[];
   /** Con ella la API sabe si el crédito cambió desde esta vista previa. */
@@ -1935,6 +1967,8 @@ export type PlanDebt = {
   ownership: CreditOwnership | null;
   balance: number;
   rateLabel: string | null;
+  /** Sin fecha fija: nada es obligatorio (null en las demás). */
+  open?: { reminderDue: string | null } | null;
   /** El pago mensual anotado (crédito o tarjeta). */
   plannedPayment?: number | null;
   plan: { id: string; fromAccountId: string | null; note: string | null; steps: PlanStep[] } | null;
@@ -2632,7 +2666,8 @@ export type AlertCode =
   | "EXTRA_PAYMENT_TIP"
   | "GOAL_BEHIND"
   | "DEBT_ENDING"
-  | "CAPITAL_REDUCED";
+  | "CAPITAL_REDUCED"
+  | "DEBT_REMINDER";
 
 /** Un aviso de FerFinance: sale de un cálculo real; `link` va dentro de /app/fernance. */
 export type FinanceAlert = {

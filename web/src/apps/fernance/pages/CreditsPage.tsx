@@ -20,6 +20,7 @@ import { Money } from "../components/Money";
 import { useFinanceContext } from "../context/FinanceContext";
 import { CREDIT_KIND_ICONS, capitalProgressSince, creditTags } from "../credit-form";
 import { creditFacts, creditStateText, kindText, requiredPayment } from "../credit-facts";
+import { openPercent, reminderText } from "../open-credit";
 import { dueLabel, formatMoney, formatMoneyIn, fullDate, monthYear, keepMoneyTogether } from "../money";
 import type { Credit, CreditsDashboard, CreditsOverview } from "../types";
 
@@ -32,19 +33,22 @@ function CreditCard({ credit, today }: { credit: Credit; today: string }) {
   const [exporting, setExporting] = useState(false);
   const count = credit.installments.length;
   const capitalPct = credit.capitalProgress?.percent ? Number(credit.capitalProgress.percent) : null;
-  const pct = capitalPct ?? (count ? Math.round((credit.paidCount / count) * 100) : 0);
+  // Sin fecha fija: no hay cuotas; se ve lo que debes y lo abonado.
+  const open = credit.open ?? null;
+  const pct = open ? openPercent(open) : (capitalPct ?? (count ? Math.round((credit.paidCount / count) * 100) : 0));
   const next = credit.nextDue;
   const late = Boolean(next && next.dueDate < today);
   const tags = creditTags(credit);
   const since = capitalProgressSince(credit);
   const capitalLabel = `Capital pagado${since ? ` desde ${monthYear(since)}` : ""}`;
-  const progressLabel = capitalPct !== null ? `${capitalLabel}: ${String(capitalPct).replace(".", ",")} %` : `${credit.paidCount} de ${count} cuotas pagadas`;
+  const progressLabel = open ? `Abonado: ${pct} %` : capitalPct !== null ? `${capitalLabel}: ${String(capitalPct).replace(".", ",")} %` : `${credit.paidCount} de ${count} cuotas pagadas`;
   const financial = credit.mode === "FINANCIAL";
   const active = credit.status === "ACTIVE";
-  const changeable = active && credit.pendingCount > 0;
+  const changeable = active && (open ? open.owed > 0 : credit.pendingCount > 0);
+  const reminder = open && changeable ? reminderText(open) : null;
   const fm = (v: number | null) => (v === null ? "—" : formatMoneyIn(v, credit.currency));
   const required = requiredPayment(credit);
-  const owedLabel = financial ? "Capital pendiente" : "Falta";
+  const owedLabel = open ? "Lo que debes" : financial ? "Capital pendiente" : "Falta";
   const owed = financial ? credit.principalOutstanding : credit.pendingTotal;
   const shown = new Set([owedLabel, "Cuota obligatoria", "Próximo vencimiento"]);
   const more = creditFacts(credit).filter((f) => !shown.has(f.label));
@@ -66,6 +70,7 @@ function CreditCard({ credit, today }: { credit: Credit; today: string }) {
 
   // Solo acciones que funcionan para este crédito: sin tasa no hay abono a capital, simulación ni refinanciación.
   const items: NonNullable<MenuProps["items"]> = [
+    ...(open && active ? [{ key: "?accion=debo", label: "Cambiar lo que debo" }] : []),
     ...(financial && changeable
       ? [
           { key: "?pagar=abono", label: "Abonar a capital" },
@@ -80,7 +85,7 @@ function CreditCard({ credit, today }: { credit: Credit; today: string }) {
       : []),
     { key: "?accion=editar", label: "Editar" },
     ...(financial && changeable ? [{ key: "?accion=refinanciar", label: "Refinanciar o cambiar condiciones" }] : []),
-    ...(!financial && changeable ? [{ key: "?accion=completar", label: "Completar información financiera" }] : []),
+    ...(!financial && !open && changeable ? [{ key: "?accion=completar", label: "Completar información financiera" }] : []),
     { type: "divider" as const },
     { key: "xlsx", label: "Descargar en Excel" },
     { key: "/imprimir", label: "Imprimir o guardar en PDF" },
@@ -123,8 +128,8 @@ function CreditCard({ credit, today }: { credit: Credit; today: string }) {
             <dd>{fm(owed)}</dd>
           </div>
           <div>
-            <dt>Cuota</dt>
-            <dd>{fm(required)}</dd>
+            <dt>{open ? "Pago sugerido" : "Cuota"}</dt>
+            <dd>{open ? (credit.plannedPayment ? fm(credit.plannedPayment) : "Lo que puedas") : fm(required)}</dd>
           </div>
         </dl>
       )}
@@ -133,7 +138,11 @@ function CreditCard({ credit, today }: { credit: Credit; today: string }) {
       </span>
       <span className="ff-credit__nums">
         <span>
-          {capitalPct !== null ? (
+          {open ? (
+            <>
+              Abonado <b>{fm(open.paid)}</b> de {fm(open.base)}
+            </>
+          ) : capitalPct !== null ? (
             <>
               {capitalLabel} <b>{String(capitalPct).replace(".", ",")} %</b>
             </>
@@ -143,7 +152,7 @@ function CreditCard({ credit, today }: { credit: Credit; today: string }) {
             </>
           )}
         </span>
-        {!active && (
+        {!active && !open && (
           <span>
             Pagado <b>{formatMoneyIn(credit.paidTotal, credit.currency)}</b>
           </span>
@@ -156,8 +165,9 @@ function CreditCard({ credit, today }: { credit: Credit; today: string }) {
             : `Próxima: ${longDate(next.dueDate, today)} · ${formatMoneyIn(next.remaining ?? next.amount, credit.currency)} · ${dueLabel(next.dueDate, today)}`}
         </p>
       )}
+      {reminder && <p className={`ff-credit__next${open?.reminder?.due ? " is-due" : ""}`}>{reminder}</p>}
       {credit.status === "PAID_OFF" && <p className="ff-credit__next">Pagado del todo. ¡Bien!</p>}
-      {credit.status === "CANCELLED" && <p className="ff-credit__next">Cancelado: sus cuotas pendientes ya no cuentan.</p>}
+      {credit.status === "CANCELLED" && <p className="ff-credit__next">{open ? "Cancelada: ya no cuenta en lo que debes." : "Cancelado: sus cuotas pendientes ya no cuentan."}</p>}
 
       <details className="ff-credit__more">
         <summary>Más datos</summary>
@@ -176,8 +186,8 @@ function CreditCard({ credit, today }: { credit: Credit; today: string }) {
 
       <div className="ff-credit__actions">
         {changeable && (
-          <Button size="small" type={late ? "primary" : "default"} onClick={() => go("?pagar=cuota")}>
-            Pagar cuota
+          <Button size="small" type={late || open?.reminder?.due ? "primary" : "default"} onClick={() => go(open ? "?pagar=abono" : "?pagar=cuota")}>
+            {open ? "Abonar" : "Pagar cuota"}
           </Button>
         )}
         <Button size="small" onClick={() => navigate(detail)}>

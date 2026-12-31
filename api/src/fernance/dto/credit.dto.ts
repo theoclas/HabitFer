@@ -1,8 +1,13 @@
-import { CreditStatus, FinanceAccountType } from '@prisma/client';
+import {
+  CreditReminderEvery,
+  CreditStatus,
+  FinanceAccountType,
+} from '@prisma/client';
 import {
   IsEnum,
   IsIn,
   IsInt,
+  IsNumber,
   IsOptional,
   IsString,
   Matches,
@@ -13,10 +18,17 @@ import {
 import { CURRENCIES } from '../engine';
 import { MAX_INSTALLMENTS } from '../fernance.utils';
 import { CreditCurrencyDto, GeneralInfoDto } from './credit-finance.dto';
-import { IsCreditAmount, IsDateKey, IsFxRate, IsMoney } from './validators';
+import {
+  IsCreditAmount,
+  IsDateKey,
+  IsFxRate,
+  IsMoney,
+  IsNotCardNumber,
+} from './validators';
 
 const ACCOUNT_MSG = { message: 'Elige una cuenta.' };
 const NAME_MSG = { message: 'El nombre no puede quedar vacío.' };
+const REMINDER_MSG = { message: 'Cada cuánto recordar no es válido.' };
 const STATUS_MSG = {
   message: 'El estado no es válido (ACTIVE, PAID_OFF o CANCELLED).',
 };
@@ -93,6 +105,92 @@ export class UpdateCreditDto extends GeneralInfoDto {
   @IsOptional()
   @IsDateKey({ message: 'La fecha de la tasa no es válida.' })
   fxBaseDate?: string;
+
+  /** Sin fecha fija: cada cuánto recordar el abono. `null` quita el recordatorio. */
+  @IsOptional()
+  @IsEnum(CreditReminderEvery, REMINDER_MSG)
+  reminderEvery?: CreditReminderEvery | null;
+
+  @IsOptional()
+  @IsDateKey({ message: 'La fecha del recordatorio no es válida.' })
+  reminderFrom?: string | null;
+}
+
+/**
+ * Una deuda «sin fecha fija»: a quién se le debe y cuánto. Sin cuotas, sin vencimientos y sin pago obligatorio; el pago
+ * sugerido (`plannedPayment`) y el recordatorio son opcionales.
+ */
+export class CreateOpenCreditDto extends GeneralInfoDto {
+  @IsIn(['OPEN'])
+  mode!: 'OPEN';
+
+  @IsString(ACCOUNT_MSG)
+  @Matches(/\S/, ACCOUNT_MSG)
+  accountId!: string;
+
+  @IsString(NAME_MSG)
+  @Matches(/\S/, NAME_MSG)
+  @MaxLength(120, {
+    message: 'El nombre es demasiado largo (máximo 120 letras).',
+  })
+  name!: string;
+
+  /** Lo que se debe hoy, en la moneda de la deuda. */
+  @IsCreditAmount('Lo que debes')
+  owed!: number;
+
+  @IsOptional()
+  @IsIn(CURRENCIES, { message: 'La moneda no es válida (COP, USD o EUR).' })
+  currency?: string;
+
+  @IsOptional()
+  @IsFxRate()
+  fxBaseRate?: number;
+
+  @IsOptional()
+  @IsDateKey({ message: 'La fecha de la tasa no es válida.' })
+  fxBaseDate?: string;
+
+  @IsOptional()
+  @IsEnum(CreditReminderEvery, REMINDER_MSG)
+  reminderEvery?: CreditReminderEvery | null;
+
+  @IsOptional()
+  @IsDateKey({ message: 'La fecha del recordatorio no es válida.' })
+  reminderFrom?: string | null;
+}
+
+/** Corregir lo que se debe de una deuda sin fecha fija (prestaron más, o estaba mal). */
+export class UpdateOwedDto {
+  /** Lo que se debe hoy. */
+  @IsCreditAmount('Lo que debes')
+  owed!: number;
+
+  /** Lo que mostraba la pantalla: si cambió mientras tanto (un abono en otra pestaña), responde 409. */
+  @IsNumber({}, { message: 'Falta lo que se debía.' })
+  seenOwed!: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300, { message: 'La nota es muy larga (máximo 300 letras).' })
+  @IsNotCardNumber()
+  note?: string;
+}
+
+/** Quitarle las cuotas a un crédito sin intereses y dejarlo sin fecha fija. */
+export class ConvertToOpenDto {
+  @IsOptional()
+  @IsEnum(CreditReminderEvery, REMINDER_MSG)
+  reminderEvery?: CreditReminderEvery | null;
+
+  @IsOptional()
+  @IsDateKey({ message: 'La fecha del recordatorio no es válida.' })
+  reminderFrom?: string | null;
+
+  /** El pago sugerido al mes (opcional). `null` = ninguno. */
+  @IsOptional()
+  @IsMoney('El pago sugerido')
+  plannedPayment?: number | null;
 }
 
 /** Rehacer las cuotas que faltan: las pagadas se quedan como están. */

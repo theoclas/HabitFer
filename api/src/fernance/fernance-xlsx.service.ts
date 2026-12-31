@@ -52,6 +52,14 @@ const OWNERSHIP: Record<string, string> = {
   THIRD_PARTY: 'De alguien a quien ayudo',
   SHARED: 'Compartida',
 };
+const REMINDER: Record<string, string> = {
+  WEEKLY: 'Cada semana',
+  SEMIMONTHLY: 'Cada quincena',
+  MONTHLY: 'Cada mes',
+  BIMONTHLY: 'Cada dos meses',
+  QUARTERLY: 'Cada tres meses',
+};
+const longDateOrNull = (key: string | null) => (key ? longDateEs(key) : null);
 const PAYMENT_KIND: Record<string, string> = {
   INSTALLMENT: 'Cuota',
   EXTRA: 'Abono a capital',
@@ -216,6 +224,13 @@ export class FernanceXlsxService {
         add('Abonado a capital', money(s.extraPrincipal));
       if (s.interestSaved > 0)
         add('Intereses que te ahorras con los abonos', money(s.interestSaved));
+    } else if (c.open) {
+      const r = c.open.reminder;
+      add('Lo que debes', money(c.open.owed));
+      add('Abonado', money(c.open.paid));
+      add('Pago sugerido (opcional)', money(c.plannedPayment));
+      add('Recordatorio', r ? REMINDER[r.every] : 'Sin recordatorio');
+      add('Último abono', longDateOrNull(c.open.lastPaymentDate));
     } else {
       add('Total', money(c.totalAmount));
       add('Cuota', money(c.installmentAmount));
@@ -239,9 +254,13 @@ export class FernanceXlsxService {
           ? [
               'Lo pendiente sale de la tabla de amortización de FerFinance: es estimado.',
             ]
-          : [
-              'Este crédito no tiene tasa: lo pendiente es la suma de las cuotas que faltan.',
-            ],
+          : c.open
+            ? [
+                'Esta deuda no tiene fecha fija ni cuotas: lo que debes es lo que anotaste menos tus abonos.',
+              ]
+            : [
+                'Este crédito no tiene tasa: lo pendiente es la suma de las cuotas que faltan.',
+              ],
         columns: [TEXT('Dato', 34), TEXT('Valor', 44)],
         rows: summary,
       },
@@ -302,50 +321,52 @@ export class FernanceXlsxService {
       (p) => p.fxRate !== null || p.accountAmount !== null,
     );
     const inst = c.installments;
-    sheets.push({
-      name: 'Cuotas',
-      title: `Cuotas — ${c.name}`,
-      notes: ['Las cuotas reemplazadas por condiciones nuevas no aparecen.'],
-      columns: [
-        INT('N.º', 6),
-        DATE('Vence'),
-        MONEY('Valor'),
-        TEXT('Estado', 12),
-        DATE('Pagada el'),
-        MONEY('Valor pagado'),
-        MONEY('Falta'),
-        ...(financial
-          ? [
-              MONEY('Capital'),
-              MONEY('Intereses'),
-              MONEY('Seguros'),
-              MONEY('Cargos'),
-            ]
-          : []),
-      ],
-      rows: inst.map((i, k) => [
-        i.seq ?? k + 1,
-        i.dueDate,
-        i.amount,
-        i.status === 'PAID'
-          ? 'Pagada'
-          : i.dueDate < today
-            ? 'Vencida'
+    // Una deuda sin fecha fija solo tiene cuotas si antes las tuvo.
+    if (!c.open || inst.length)
+      sheets.push({
+        name: 'Cuotas',
+        title: `Cuotas — ${c.name}`,
+        notes: ['Las cuotas reemplazadas por condiciones nuevas no aparecen.'],
+        columns: [
+          INT('N.º', 6),
+          DATE('Vence'),
+          MONEY('Valor'),
+          TEXT('Estado', 12),
+          DATE('Pagada el'),
+          MONEY('Valor pagado'),
+          MONEY('Falta'),
+          ...(financial
+            ? [
+                MONEY('Capital'),
+                MONEY('Intereses'),
+                MONEY('Seguros'),
+                MONEY('Cargos'),
+              ]
+            : []),
+        ],
+        rows: inst.map((i, k) => [
+          i.seq ?? k + 1,
+          i.dueDate,
+          i.amount,
+          i.status === 'PAID'
+            ? 'Pagada'
+            : i.dueDate < today
+              ? 'Vencida'
+              : i.coveredAmount > 0
+                ? 'Pagada en parte'
+                : 'Pendiente',
+          i.status === 'PAID' ? i.paidDate : null,
+          i.status === 'PAID'
+            ? (i.paidAmount ?? i.amount)
             : i.coveredAmount > 0
-              ? 'Pagada en parte'
-              : 'Pendiente',
-        i.status === 'PAID' ? i.paidDate : null,
-        i.status === 'PAID'
-          ? (i.paidAmount ?? i.amount)
-          : i.coveredAmount > 0
-            ? i.coveredAmount
-            : null,
-        i.remaining,
-        ...(financial
-          ? [i.principalPart, i.interestPart, i.insurancePart, i.feesPart]
-          : []),
-      ]),
-    });
+              ? i.coveredAmount
+              : null,
+          i.remaining,
+          ...(financial
+            ? [i.principalPart, i.interestPart, i.insurancePart, i.feesPart]
+            : []),
+        ]),
+      });
 
     sheets.push({
       name: 'Pagos',
@@ -377,7 +398,9 @@ export class FernanceXlsxService {
       ],
       rows: history.payments.map((p) => [
         p.date,
-        PAYMENT_KIND[p.kind] ?? p.kind,
+        c.open && p.kind === 'EXTRA'
+          ? 'Abono'
+          : (PAYMENT_KIND[p.kind] ?? p.kind),
         p.amount,
         p.totals.principal + p.totals.extraPrincipal,
         p.totals.interest,
@@ -421,7 +444,7 @@ export class FernanceXlsxService {
         c.pendingTotal,
         ea === null ? null : Number(ea),
         emOf(ea),
-        c.terms?.installment ?? c.installmentAmount,
+        c.open ? null : (c.terms?.installment ?? c.installmentAmount),
         c.plannedPayment,
         c.paidCount,
         c.pendingCount,

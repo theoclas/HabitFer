@@ -329,6 +329,9 @@ export function stateTokenOf(credit: {
   terms: { id: string; version: number }[];
   installments: { id: string; status: string; coveredAmount: Num }[];
   payments: { id: string; status: CreditPaymentStatus }[];
+  /** Sin fecha fija: de cuánto parte la deuda. */
+  mode?: string;
+  openBase?: Num | null;
 }): string {
   const t = credit.terms[0];
   const inst = credit.installments
@@ -342,7 +345,9 @@ export function stateTokenOf(credit: {
     .sort()
     .join(',');
   return createHash('sha1')
-    .update(`${t ? `${t.id}@${t.version}` : ''}|${inst}|${pays}`)
+    .update(
+      `${credit.mode === 'OPEN' ? `open:${credit.openBase?.toString() ?? ''}` : t ? `${t.id}@${t.version}` : ''}|${inst}|${pays}`,
+    )
     .digest('hex')
     .slice(0, 24);
 }

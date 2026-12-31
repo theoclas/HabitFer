@@ -67,6 +67,7 @@ import {
   paidExchangeFrom,
   reconcileImportedPayments,
   importedFinancial,
+  importedOpenOwed,
   type ImportedFinancial,
 } from './finance-import-credit.utils';
 import { normalizeKeyword } from './text/money-text.parse';
@@ -83,10 +84,11 @@ export const FINANCE_BACKUP_APP = 'FerFinance';
  * hora de los avisos (los canales de los avisos no se copian prendidos). 8 = las conciliaciones con el banco, sus
  * correcciones (como historia: ya no se deshacen) y lo que ellas agregan a las condiciones. 9 = la fecha del saldo
  * inicial de cada cuenta, con sus cambios, y qué veces de un fijo se marcaron con un gasto que ya estaba anotado. 10 = la
- * moneda propia de cada crédito, la tasa con que se anotó y la de cada pago, con lo que salió de la cuenta.
+ * moneda propia de cada crédito, la tasa con que se anotó y la de cada pago, con lo que salió de la cuenta. 12 = las
+ * deudas sin fecha fija: lo que se debía, desde cuándo y cada cuánto recordar el abono, y la cuenta con que abre FerFinance.
  */
-export const FINANCE_BACKUP_VERSION = 11;
-const ACCEPTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+export const FINANCE_BACKUP_VERSION = 12;
+const ACCEPTED_VERSIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 const HEX = /^#[0-9A-Fa-f]{6}$/;
 
 export type FinanceImportReport = {
@@ -216,6 +218,8 @@ export class FinanceExportService {
             ? null
             : decimalToNumber(a.reconciledBalance),
         reconciledMoment: a.reconciledMoment?.toISOString() ?? null,
+        /** La cuenta con que abre FerFinance. */
+        isDefault: a.defaultSince !== null,
         archivedAt: a.archivedAt?.toISOString() ?? null,
         createdAt: a.createdAt.toISOString(),
       })),
@@ -297,6 +301,11 @@ export class FinanceExportService {
         paymentDay: c.paymentDay,
         legacyTotalMeaning: c.legacyTotalMeaning,
         financialSince: c.financialSince?.toISOString() ?? null,
+        // Una deuda sin fecha fija: lo que se debía, desde cuándo y cada cuánto recordar un abono.
+        openBase: num(c.openBase),
+        openSince: c.openSince?.toISOString() ?? null,
+        reminderEvery: c.reminderEvery,
+        reminderFrom: c.reminderFrom ? toDateKey(c.reminderFrom) : null,
         terms: c.terms.map((t) => ({
           id: t.id,
           version: t.version,
@@ -521,7 +530,11 @@ export class FinanceExportService {
           title:
             p.kind === 'INSTALLMENT' && p.extraAmount > 0
               ? 'Cuota y abono a capital'
-              : PAYMENT_LABEL[p.kind],
+              : p.kind === 'EXTRA' &&
+                  row.allocations.every((a) => a.installmentId === null) &&
+                  row.termsId === null
+                ? 'Abono'
+                : PAYMENT_LABEL[p.kind],
           accountId: p.accountId,
           amount: -p.amount,
           credit: c.name,
@@ -734,6 +747,7 @@ export class FinanceExportService {
     const byId = new Map(mine.map((a) => [a.id, a.id]));
     const byName = new Map(mine.map((a) => [normTitle(a.name), a.id]));
     const accountMap = new Map<string, string>();
+    let hasDefault = mine.some((a) => a.defaultSince);
     for (const r of list(value).filter(isObj)) {
       const srcId = str(r.id);
       const name = cleanText(r.name, 120);
@@ -746,6 +760,8 @@ export class FinanceExportService {
       const reconciledAt = validDateKey(r.reconciledAt, MAX_DATE);
       const reconciledBalance = signedMoney(r.reconciledBalance);
       const openingDate = validDateKey(r.openingDate, MAX_DATE);
+      const isDefault = r.isDefault === true && !r.archivedAt && !hasDefault;
+      hasDefault ||= isDefault;
       const created = await this.prisma.financeAccount.create({
         data: {
           userId,
@@ -779,6 +795,8 @@ export class FinanceExportService {
               : '#D4AF37',
           openingBalance: signedMoney(r.openingBalance) ?? 0,
           openingDate: openingDate ? parseDateKey(openingDate) : null,
+          // Una sola cuenta por defecto: si aquí ya hay una, manda esa.
+          defaultSince: isDefault ? new Date() : null,
           openingChanges: {
             create: list(r.openingChanges)
               .filter(isObj)
@@ -1215,15 +1233,20 @@ export class FinanceExportService {
       const name = cleanText(r.name, 120);
       if (!accountId || !name) continue;
       const installments = this.installmentsFrom(r.installments, accountMap);
-      if (!installments.length) continue;
+      // Una deuda sin fecha fija puede no tener cuotas.
+      if (!installments.length && r.mode !== 'OPEN') continue;
       const found =
         (typeof r.id === 'string' ? creditById.get(r.id) : undefined) ??
         creditByName.get(`${accountId}|${normTitle(name)}`);
       if (found) {
         if (typeof r.id === 'string') creditMap.set(r.id, found.id);
-        // A uno con tabla (o desde un respaldo con tabla) no se le suman cuotas sueltas: duplicaría las de las
-        // condiciones nuevas.
-        if (found.mode === CreditMode.FINANCIAL || r.mode === 'FINANCIAL')
+        // A uno con tabla o sin fecha fija (o desde un respaldo de uno así) no se le suman cuotas sueltas: duplicaría
+        // las de las condiciones nuevas o lo que se debe.
+        if (
+          found.mode !== CreditMode.SIMPLE ||
+          r.mode === 'FINANCIAL' ||
+          r.mode === 'OPEN'
+        )
           continue;
         const have = new Set(
           found.installments.map(
@@ -1265,6 +1288,8 @@ export class FinanceExportService {
         report.reconciliations += financial.reconciliations.length;
         continue;
       }
+      // Sin fecha fija y sin saber cuánto se debía: no se puede recuperar.
+      if (!installments.length) continue;
       const total = roundMoney(installments.reduce((s, i) => s + i.amount, 0));
       const pending = installments.some(
         (i) => i.status === InstallmentStatus.PENDING,
@@ -1298,7 +1323,7 @@ export class FinanceExportService {
   }
 
   /**
-   * Un crédito con tabla desde un respaldo v3 o v4: condiciones (con su historial), cargos, cuotas y pagos (con su
+   * Un crédito con tabla (o sin fecha fija) desde un respaldo v3 o v4: condiciones (con su historial), cargos, cuotas y pagos (con su
    * reparto), todo de una vez. Las cuotas quedan como dicen los pagos que sí entraron.
    */
   private async createImportedFinancial(
@@ -1323,7 +1348,9 @@ export class FinanceExportService {
         ),
       0,
     );
-    const pending = visible.some((i) => i.status === InstallmentStatus.PENDING);
+    const pending = f.open
+      ? importedOpenOwed(f, f.open.base) > 0
+      : visible.some((i) => i.status === InstallmentStatus.PENDING);
     const status =
       r.status === CreditStatus.CANCELLED
         ? CreditStatus.CANCELLED
@@ -1336,15 +1363,27 @@ export class FinanceExportService {
           userId,
           accountId,
           name,
-          totalAmount: Math.round(total * 100) / 100,
+          totalAmount: Math.round((total + (f.open?.base ?? 0)) * 100) / 100,
           installmentAmount:
-            money(r.installmentAmount) ?? Number(visible[0]?.amount ?? 1),
+            money(r.installmentAmount) ??
+            (f.open ? 0 : Number(visible[0]?.amount ?? 1)),
           status,
           datesCheckedAt: new Date(),
           ...importedCreditFields(r),
           replacesCreditId,
-          mode: CreditMode.FINANCIAL,
-          financialSince: instant(r.financialSince) ?? new Date(),
+          ...(f.open
+            ? {
+                mode: CreditMode.OPEN,
+                openBase: f.open.base,
+                openSince: f.open.since,
+                reminderEvery: f.open.reminderEvery,
+                reminderFrom: f.open.reminderFrom,
+                financialSince: instant(r.financialSince),
+              }
+            : {
+                mode: CreditMode.FINANCIAL,
+                financialSince: instant(r.financialSince) ?? new Date(),
+              }),
         },
       });
       const termsIds = new Map<string, string>();

@@ -53,6 +53,7 @@ import { FernanceCategoriesService } from './fernance-categories.service';
 import { FernanceCreditFinanceService } from './fernance-credit-finance.service';
 import { FernanceCreditPaymentsService } from './fernance-credit-payments.service';
 import { FernanceCreditsService } from './fernance-credits.service';
+import { FernanceOpenCreditsService } from './fernance-open-credits.service';
 import { FernanceIncomesService } from './fernance-incomes.service';
 import { FernanceLedgerService } from './fernance-ledger.service';
 import { FernanceLookalikesService } from './fernance-lookalikes.service';
@@ -101,6 +102,7 @@ import { FinanceExportService } from './finance-export.service';
     FernanceAccountsService,
     FernanceCategoriesService,
     FernanceIncomesService,
+    FernanceOpenCreditsService,
     FernanceCreditsService,
     FernanceCreditFinanceService,
     FernanceCreditPaymentsService,

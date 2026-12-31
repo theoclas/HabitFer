@@ -534,7 +534,7 @@ export class FernancePlanningService {
             label:
               m.kind === 'card'
                 ? `Pago tarjeta: ${m.name}`
-                : `${m.plan ? 'Plan' : 'Cuota'}: ${m.name}`,
+                : `${m.open ? 'Abono opcional' : m.plan ? 'Plan' : 'Cuota'}: ${m.name}`,
             projected: true,
             overdue,
             estimated:

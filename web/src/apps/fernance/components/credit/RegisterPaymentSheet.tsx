@@ -10,6 +10,7 @@ import { useFinanceContext } from "../../context/FinanceContext";
 import { keyFor, minimumDueOn, paymentParts } from "../../credit-payments";
 import { CurrencyProvider, useMoneyFormat } from "../../context/CurrencyContext";
 import { formatMoneyIn, fullDate, toAmount, unitWord } from "../../money";
+import { suggestedPayment } from "../../open-credit";
 import type { Credit, CreditExtraStrategy, CreditPayment, CreditPaymentInput, CreditPaymentKind, ExtraComparison, PaymentExchange, PaymentPreview } from "../../types";
 import { FfHelp } from "../FfHelp";
 import { MoneyInput } from "../MoneyInput";
@@ -42,6 +43,12 @@ const KIND_HINTS: Record<CreditPaymentKind, string> = {
   PAYOFF: "Pagas todo lo que debes ese día y el crédito queda en cero, sin más cuotas.",
 };
 
+/** En una deuda sin fecha fija solo hay dos maneras de pagar: abonar algo o pagarla toda. */
+const OPEN_KIND_OPTIONS: { value: CreditPaymentKind; label: string }[] = [
+  { value: "EXTRA", label: "Abonar" },
+  { value: "PAYOFF", label: "Pagarla toda" },
+];
+
 /** Un valor muy alto para preguntarle a la API cuánto se necesita para cancelar todo (no se guarda nunca). */
 const PAYOFF_PROBE = 999_999_999_999;
 
@@ -50,7 +57,7 @@ export function RegisterPaymentSheet({ intent, credit, onClose, onDone, onStale 
   const isMobile = useIsMobile();
   return (
     <Drawer
-      title="Registrar pago"
+      title={credit.open ? "Abonar" : "Registrar pago"}
       open={Boolean(intent)}
       onClose={onClose}
       placement={isMobile ? "bottom" : "right"}
@@ -68,8 +75,8 @@ export function RegisterPaymentSheet({ intent, credit, onClose, onDone, onStale 
   );
 }
 
-function successText(p: CreditPayment, accountName: string, accountCurrency: string) {
-  const what = p.kind === "PAYOFF" ? "Crédito cancelado: quedó en cero" : p.kind === "EXTRA" ? "Abono registrado" : p.extraAmount > 0 ? "Cuota y abono registrados" : "Pago de la cuota registrado";
+function successText(p: CreditPayment, accountName: string, accountCurrency: string, open: boolean) {
+  const what = open ? (p.kind === "PAYOFF" ? "¡Deuda pagada!" : "Abono registrado") : p.kind === "PAYOFF" ? "Crédito cancelado: quedó en cero" : p.kind === "EXTRA" ? "Abono registrado" : p.extraAmount > 0 ? "Cuota y abono registrados" : "Pago de la cuota registrado";
   return `${what}. ${accountName} baja ${formatMoneyIn(p.accountAmount ?? p.amount, accountCurrency)}.`;
 }
 
@@ -78,7 +85,8 @@ function Body({ intent, credit, onClose, onDone, onStale }: Omit<Props, "intent"
   const { message } = App.useApp();
   const { accounts } = useFinanceContext();
   const today = todayKey();
-  const from = credit.terms?.paymentsFrom ?? credit.terms?.effectiveFrom ?? null;
+  const noDate = credit.open ?? null;
+  const from = noDate?.since ?? credit.terms?.paymentsFrom ?? credit.terms?.effectiveFrom ?? null;
   const [kind, setKind] = useState<CreditPaymentKind>(intent.kind);
   const [date, setDate] = useState(intent.date && intent.date <= today ? intent.date : today);
   const [typed, setTyped] = useState<number | null>(intent.amount ?? null);
@@ -103,10 +111,10 @@ function Body({ intent, credit, onClose, onDone, onStale }: Omit<Props, "intent"
   const accountCurrency = accounts.find((a) => a.id === accountId)?.currency ?? credit.account.currency ?? "COP";
   // Si la cuenta está en otra moneda hay que decir cuánto salió (o la tasa): no se supone.
   const crosses = accountCurrency !== credit.currency;
-  const probe = useLiveApi(kind === "PAYOFF" ? { kind: "PAYOFF" as const, date, amount: PAYOFF_PROBE, accountId, v: version } : null, fetcher, 250);
-  const needed = probe.data ? toAmount(probe.data.needed) : null;
+  const probe = useLiveApi(kind === "PAYOFF" && !noDate ? { kind: "PAYOFF" as const, date, amount: PAYOFF_PROBE, accountId, v: version } : null, fetcher, 250);
+  const needed = noDate ? noDate.owed : probe.data ? toAmount(probe.data.needed) : null;
 
-  const suggested = kind === "INSTALLMENT" ? minimumDueOn(credit, date) : kind === "PAYOFF" ? needed : null;
+  const suggested = kind === "INSTALLMENT" ? minimumDueOn(credit, date) : kind === "PAYOFF" ? needed : suggestedPayment(credit);
   const amount = touched ? typed : suggested;
   const input: CreditPaymentInput | null =
     amount && amount > 0
@@ -115,7 +123,7 @@ function Body({ intent, credit, onClose, onDone, onStale }: Omit<Props, "intent"
           date,
           amount,
           accountId,
-          ...(kind !== "PAYOFF" ? { strategy } : {}),
+          ...(kind !== "PAYOFF" && !noDate ? { strategy } : {}),
           ...(kind === "INSTALLMENT" && bankCharged ? { bankCharged: true } : {}),
           ...(crosses ? exchangePayload(cambio) : {}),
         }
@@ -125,7 +133,7 @@ function Body({ intent, credit, onClose, onDone, onStale }: Omit<Props, "intent"
   const fresh = Boolean(p && !live.loading && !live.error);
   const canSave = fresh && (!crosses || exchangeReady(cambio));
   // Al cancelar no hay nada que recalcular: la estrategia solo cuenta en un abono (o en la cuota pagada con algo de más).
-  const showStrategy = kind === "EXTRA" || (kind === "INSTALLMENT" && Boolean(p?.extra));
+  const showStrategy = (!noDate && kind === "EXTRA") || (kind === "INSTALLMENT" && Boolean(p?.extra));
   const reduceInstallmentOk = p ? p.supportsReduceInstallment : true;
   const effectiveStrategy: CreditExtraStrategy = strategy === "REDUCE_INSTALLMENT" && !reduceInstallmentOk ? "REDUCE_TERM" : strategy;
 
@@ -157,7 +165,7 @@ function Body({ intent, credit, onClose, onDone, onStale }: Omit<Props, "intent"
     try {
       const r = await createCreditPayment(credit.id, { ...body, idempotencyKey: keyRef.current.key, stateToken: p.stateToken });
       if (r.duplicate) message.info("Ese pago ya estaba registrado: no se anotó dos veces.");
-      else message.success(successText(r.payment, accountName, accountCurrency));
+      else message.success(successText(r.payment, accountName, accountCurrency, Boolean(noDate)));
       // Quien abre la hoja recarga los datos con onDone (una sola vez).
       onDone(r.credit);
       onClose();
@@ -179,19 +187,34 @@ function Body({ intent, credit, onClose, onDone, onStale }: Omit<Props, "intent"
     <>
       <div className="ff-wizard__scroll">
         <p className="ff-hint">
-          <strong>{credit.name}</strong>: anota lo que pagaste de verdad. Antes de guardar ves cómo se reparte entre capital, intereses y seguros.
+          {noDate ? (
+            <>
+              <strong>{credit.name}</strong>: debes {formatMoney(noDate.owed)}. Anota lo que le pagaste de verdad: baja lo que debes y sale de tu cuenta.
+            </>
+          ) : (
+            <>
+              <strong>{credit.name}</strong>: anota lo que pagaste de verdad. Antes de guardar ves cómo se reparte entre capital, intereses y seguros.
+            </>
+          )}
         </p>
 
-        <Segmented aria-label="Qué vas a pagar" className="ff-tabs" block value={kind} onChange={(v) => changeKind(v as CreditPaymentKind)} options={KIND_OPTIONS} />
-        <p className="ff-hint ff-pay__kindhint">
-          {KIND_HINTS[kind]} {kind === "EXTRA" ? <FfHelp term="abono" /> : kind === "PAYOFF" ? <FfHelp term="cancelar" /> : null}
-        </p>
+        <Segmented aria-label="Qué vas a pagar" className="ff-tabs" block value={kind} onChange={(v) => changeKind(v as CreditPaymentKind)} options={noDate ? OPEN_KIND_OPTIONS : KIND_OPTIONS} />
+        {!noDate && (
+          <p className="ff-hint ff-pay__kindhint">
+            {KIND_HINTS[kind]} {kind === "EXTRA" ? <FfHelp term="abono" /> : kind === "PAYOFF" ? <FfHelp term="cancelar" /> : null}
+          </p>
+        )}
 
         <div className="ff-grid2">
           <Field
             id="pay-amount"
-            label={kind === "PAYOFF" ? "Lo que pagas para cancelar" : "Lo que pagaste"}
+            label={noDate ? "Cuánto abonaste" : kind === "PAYOFF" ? "Lo que pagas para cancelar" : "Lo que pagaste"}
             extra={
+              noDate
+                ? kind === "EXTRA" && !touched && suggested
+                  ? "Es tu pago sugerido. Cámbialo si abonaste otro valor."
+                  : undefined
+                :
               !touched && kind === "INSTALLMENT" && suggested
                 ? "Es lo que falta de lo vencido y de la cuota de este periodo. Cámbialo si pagaste otro valor."
                 : !touched && kind === "PAYOFF" && needed
@@ -274,7 +297,7 @@ function Body({ intent, credit, onClose, onDone, onStale }: Omit<Props, "intent"
           <h3 id="pay-preview-title" className="ff-section-title">
             Así queda
           </h3>
-          {!input && <p className="ff-hint">{kind === "PAYOFF" && probe.loading ? "Calculando cuánto necesitas…" : "Escribe cuánto pagaste para ver el reparto."}</p>}
+          {!input && <p className="ff-hint">{kind === "PAYOFF" && probe.loading ? "Calculando cuánto necesitas…" : noDate ? "Escribe cuánto abonaste para ver cuánto te queda." : "Escribe cuánto pagaste para ver el reparto."}</p>}
           {kind === "PAYOFF" && probe.error && !live.error && (
             <p className="ff-note ff-note--error" role="alert">
               {probe.error}
@@ -283,6 +306,11 @@ function Body({ intent, credit, onClose, onDone, onStale }: Omit<Props, "intent"
           {input && live.error && (
             <div className="ff-note ff-note--error" role="alert">
               <p>{live.error}</p>
+              {noDate && kind !== "PAYOFF" && amount !== null && amount > noDate.owed && (
+                <Button size="small" onClick={() => changeKind("PAYOFF")}>
+                  Pagarla toda: {formatMoney(noDate.owed)}
+                </Button>
+              )}
               {live.code === "PAYOFF_SHORT" && needed !== null && (
                 <Button size="small" onClick={() => setAmount(needed)}>
                   Usar {formatMoney(needed)}
@@ -296,7 +324,8 @@ function Body({ intent, credit, onClose, onDone, onStale }: Omit<Props, "intent"
             </div>
           )}
           {input && live.loading && !p && <p className="ff-hint">Calculando…</p>}
-          {p && <PreviewBody p={p} accountName={accountName} strategy={effectiveStrategy} loading={live.loading} />}
+          {p && noDate && <OpenPreview p={p} before={noDate.owed} accountName={accountName} loading={live.loading} />}
+          {p && !noDate && <PreviewBody p={p} accountName={accountName} strategy={effectiveStrategy} loading={live.loading} />}
           {p && crosses && !exchangeReady(cambio) && <p className="ff-note ff-note--info">Escribe cuánto salió de {accountName} (o la tasa) para poder guardar.</p>}
         </section>
       </div>
@@ -306,10 +335,45 @@ function Body({ intent, credit, onClose, onDone, onStale }: Omit<Props, "intent"
           Cancelar
         </Button>
         <Button size="large" type="primary" loading={saving} disabled={!canSave || saving} onClick={() => void submit()}>
-          {kind === "PAYOFF" ? "Cancelar el crédito" : "Registrar pago"}
+          {noDate ? (kind === "PAYOFF" ? "Pagarla toda" : "Guardar abono") : kind === "PAYOFF" ? "Cancelar el crédito" : "Registrar pago"}
         </Button>
       </footer>
     </>
+  );
+}
+
+/** Un abono a una deuda sin fecha fija: lo que debías, lo que abonas y lo que queda. */
+function OpenPreview({ p, before, accountName, loading }: { p: PaymentPreview; before: number; accountName: string; loading: boolean }) {
+  const formatMoney = useMoneyFormat();
+  const x = p.exchange ?? null;
+  return (
+    <div className={loading ? "is-loading" : undefined}>
+      <ul className="ff-pay__parts" aria-label="Cómo queda la deuda">
+        <li>
+          <span>Debes</span>
+          <b>{formatMoney(before)}</b>
+        </li>
+        <li>
+          <span>Abonas</span>
+          <b>{formatMoney(p.amount)}</b>
+        </li>
+        {x && x.accountCurrency !== x.creditCurrency && (
+          <li>
+            <span>
+              Sale de {accountName}
+              {x.suggested ? " (estimado)" : ""}
+            </span>
+            <b>{x.accountAmount === null ? "Falta decirlo" : formatMoneyIn(x.accountAmount, x.accountCurrency)}</b>
+          </li>
+        )}
+        <li className="ff-pay__total">
+          <span>Quedas debiendo</span>
+          <b>{formatMoney(p.owedAfter ?? 0)}</b>
+        </li>
+      </ul>
+      {x && <ExchangeLine x={x} />}
+      {p.paysOff && <p className="ff-note ff-note--info">Con este abono la deuda queda en cero.</p>}
+    </div>
   );
 }
 

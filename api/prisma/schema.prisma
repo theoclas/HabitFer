@@ -830,9 +830,23 @@ enum InstallmentStatus {
 }
 
 /// SIMPLE = como siempre (total ÷ cuota, sin intereses aparte). FINANCIAL = con tasa, intereses y tabla de amortización.
+/// OPEN = «sin fecha fija»: solo cuánto se debe; se abona lo que se quiera y nunca se vence.
 enum CreditMode {
   SIMPLE
   FINANCIAL
+  OPEN
+}
+
+/// Cada cuánto recordar que hay que abonarle a una deuda sin fecha fija.
+enum CreditReminderEvery {
+  WEEKLY
+  /// Cada quincena.
+  SEMIMONTHLY
+  MONTHLY
+  /// Cada 2 meses.
+  BIMONTHLY
+  /// Cada 3 meses.
+  QUARTERLY
 }
 
 /// Tipo de obligación.
@@ -1105,6 +1119,8 @@ model FinanceAccount {
   reconciledBalance   Decimal?              @db.Decimal(14, 2)
   /// Momento exacto del cuadre: lo que se anote después para ese mismo día no lo daña.
   reconciledMoment    DateTime?
+  /// La cuenta con que abre FerFinance (una sola por persona; null = no es ella). Sin ninguna, abre con todas.
+  defaultSince        DateTime?
   incomes             Income[]
   credits             Credit[]
   /// Cuotas que se pagaron desde esta cuenta (cuando no fue la del crédito).
@@ -1353,6 +1369,15 @@ model Credit {
   legacyTotalMeaning       CreditLegacyTotalMeaning?
   /// Desde cuándo lleva información financiera.
   financialSince           DateTime?
+  /// «Sin fecha fija» (OPEN): lo que se debía al anotarla o al quitarle las cuotas. Lo que falta es esto menos sus
+  /// abonos.
+  openBase                 Decimal?                  @db.Decimal(14, 2)
+  /// Desde cuándo no tiene fecha fija. Las cuotas que se le quitaron llevan esta misma hora en `supersededAt` (así se
+  /// puede deshacer).
+  openSince                DateTime?
+  /// Cada cuánto recordar el abono (null = sin recordatorio) y desde qué día.
+  reminderEvery            CreditReminderEvery?
+  reminderFrom             DateTime?                 @db.Date
   terms                    CreditTerms[]
   charges                  CreditCharge[]
   /// Pagos registrados con «Registrar pago» (fase 2), con su reparto.

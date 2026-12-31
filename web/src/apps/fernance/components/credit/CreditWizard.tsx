@@ -24,6 +24,7 @@ import { MoneyInput } from "../MoneyInput";
 import { useReferenceRate } from "../useReferenceRate";
 import { Field } from "./Field";
 import { GeneralFields, referenceError } from "./GeneralFields";
+import { OpenDebtForm } from "./OpenDebtForm";
 import { SolvePreview } from "./SolvePreview";
 import { TermsFields } from "./TermsFields";
 import { useLiveApi } from "./useLiveApi";
@@ -88,6 +89,7 @@ function WizardBody({ onClose, onDone, replaces }: { onClose: () => void; onDone
   const { message } = App.useApp();
   const { accounts, accountId, bumpData } = useFinanceContext();
   const [step, setStep] = useState(replaces ? 1 : 0);
+  const [noDate, setNoDate] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   // Cada paso empieza arriba, con los pasos a la vista.
   useEffect(() => {
@@ -97,7 +99,7 @@ function WizardBody({ onClose, onDone, replaces }: { onClose: () => void; onDone
   const [name, setName] = useState(replaces?.name ?? "");
   const [account, setAccount] = useState<string | undefined>(() => {
     const wanted = replaces?.accountId ?? accountId;
-    return accounts.find((a) => a.id === wanted)?.id ?? accounts[0]?.id;
+    return (accounts.find((a) => a.id === wanted) ?? accounts.find((a) => a.isDefault) ?? accounts[0])?.id;
   });
   // La moneda del crédito: la de la cuenta mientras no se escoja otra (una deuda en dólares se puede pagar en pesos).
   const [picked, setPicked] = useState<string | null>(null);
@@ -219,6 +221,8 @@ function WizardBody({ onClose, onDone, replaces }: { onClose: () => void; onDone
     }
   };
 
+  if (noDate) return <OpenDebtForm onBack={() => setNoDate(false)} onClose={onClose} onDone={onDone} />;
+
   return (
     <CurrencyProvider value={currency}>
       <div className="ff-wizard__scroll" ref={scrollRef}>
@@ -235,8 +239,15 @@ function WizardBody({ onClose, onDone, replaces }: { onClose: () => void; onDone
 
         {step === 0 && (
           <section aria-labelledby="wz-kind-title" className="ff-wizard__review">
+            <button type="button" className="ff-openpick" onClick={() => setNoDate(true)}>
+              <span className="ff-kind__icon" aria-hidden="true">
+                🤝
+              </span>
+              <strong>Sin fecha fija ni cuotas</strong>
+              <span>Le debes a alguien y abonas cuando puedas. Solo escribes a quién y cuánto.</span>
+            </button>
             <h3 id="wz-kind-title" className="ff-section-title">
-              ¿Qué tipo de deuda es?
+              O un crédito con cuotas: ¿de qué tipo es?
             </h3>
             <ul className="ff-kinds">
               {CREDIT_KINDS.map((k) => (

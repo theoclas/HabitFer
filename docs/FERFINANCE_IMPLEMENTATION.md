@@ -2394,6 +2394,34 @@ Pedido de la persona. El botón ya existía («Traer la TRM»), pero solo al fin
     `habitfer-web:cddd805`.
   - No se tocó el botón con la sesión de la persona.
 
+## Deudas sin fecha fija y cuenta por defecto (31 dic 2026)
+
+Pedidos de la persona. Todavía no están en producción.
+
+**Deudas sin fecha fija** (`CreditMode.OPEN`): deudas personales que se pagan como se pueda.
+
+- **Se crean** en Créditos › Nuevo crédito › «Sin fecha fija ni cuotas», con a quién se le debe y cuánto. No mueven plata.
+- **No tienen** cuotas, intereses, vencimiento ni pago obligatorio. Sí cuentan en lo que se debe.
+- **Lo que se debe** = lo que se debía − los abonos activos. Cada abono sale de la cuenta y no puede pasarse de la deuda.
+- **Pago sugerido, opcional:** en el compromiso del mes sale como «Opcional», con mínimo 0. Sin él no se dice una fecha de fin.
+- **Recordatorio:** cada semana, quincena, mes, dos o tres meses. Avisa ese día y se quita con cualquier abono. Nunca dice
+  «vencido» (`engine/debt-reminder.ts`).
+- **«Cambiar lo que debo»:** para otro préstamo o una corrección. Queda en la auditoría y no toca los abonos.
+- **«Quitar fecha fija»:** pasa un crédito sin intereses a este tipo. Sus cuotas quedan guardadas y se puede volver a ellas
+  mientras no haya abonos nuevos. Ninguna deuda se convierte sola.
+- **Respaldo:** versión 12. Excel, impresión, planes, avisos y calendario las conocen. No se concilian con un banco.
+- **Pruebas:** `fernance-sin-fecha.spec.ts` y `open-credit.test.ts`.
+
+**Cuenta por defecto:** la ★ de cada cuenta, en el selector o en Cuentas, hace que FerFinance abra con ella y no con todas.
+
+- Hay una sola por persona, y solo entre sus cuentas activas. Al archivarla deja de serlo.
+- En la misma visita se puede mirar otra cuenta o todas. No cambia saldos ni movimientos.
+- `PUT /fernance/accounts/default` con `accountId` (o `null`). Pruebas: `fernance-cuenta-por-defecto.spec.ts`.
+
+**Tarjetas:** «Crear tarjeta» sale en Créditos y en Planear › Salud cuando no hay ninguna.
+
+Base de datos: [`ferfinance-esquema-sin-fecha-fija.md`](ferfinance-esquema-sin-fecha-fija.md).
+
 ## Cómo desplegar (cada fase, con el «sí» de la persona)
 
 1. Revisar qué más trae `main` desde el último despliegue.

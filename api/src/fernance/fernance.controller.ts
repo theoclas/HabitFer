@@ -26,6 +26,7 @@ import {
   CreateFinanceAccountDto,
   ListAccountsQuery,
   ReconcileAccountDto,
+  SetDefaultAccountDto,
   UpdateFinanceAccountDto,
 } from './dto/account.dto';
 import {
@@ -42,6 +43,9 @@ import {
   SummaryQuery,
   UpdateCreditDto,
   UpdateInstallmentDto,
+  ConvertToOpenDto,
+  CreateOpenCreditDto,
+  UpdateOwedDto,
 } from './dto/credit.dto';
 import {
   CompleteFinancialDto,
@@ -84,6 +88,7 @@ import {
 import { FernanceCreditFinanceService } from './fernance-credit-finance.service';
 import { FernanceCreditPaymentsService } from './fernance-credit-payments.service';
 import { FernanceCreditsService } from './fernance-credits.service';
+import { FernanceOpenCreditsService } from './fernance-open-credits.service';
 import { FernanceIncomesService } from './fernance-incomes.service';
 import { FernanceReconcileService } from './fernance-reconcile.service';
 import { FernanceQuickService } from './fernance-quick.service';
@@ -118,6 +123,15 @@ export class FernanceAccountsController {
     @Body() dto: CreateFinanceAccountDto,
   ) {
     return this.accounts.create(user.userId, dto);
+  }
+
+  /** Con qué cuenta abre FerFinance (null = con todas). */
+  @Put('default')
+  setDefault(
+    @CurrentUser() user: AuthUserPayload,
+    @Body() dto: SetDefaultAccountDto,
+  ) {
+    return this.accounts.setDefault(user.userId, dto.accountId);
   }
 
   @Get(':id')
@@ -231,6 +245,7 @@ export class FernanceCreditsController {
     private payments: FernanceCreditPaymentsService,
     private plans: FernancePlansService,
     private reconciles: FernanceReconcileService,
+    private open: FernanceOpenCreditsService,
   ) {}
 
   @Get()
@@ -272,8 +287,8 @@ export class FernanceCreditsController {
   }
 
   /**
-   * Crear: el cuerpo de siempre (cuotas sin tasa, modo SIMPLE) o `mode: 'FINANCIAL'` con tasa y condiciones. Cada
-   * forma se valida con sus propias reglas.
+   * Crear: el cuerpo de siempre (cuotas sin tasa, modo SIMPLE), `mode: 'FINANCIAL'` con tasa y condiciones, u
+   * `mode: 'OPEN'` sin fecha fija. Cada forma se valida con sus propias reglas.
    */
   @Post()
   async create(@CurrentUser() user: AuthUserPayload, @Body() body: unknown) {
@@ -285,6 +300,11 @@ export class FernanceCreditsController {
       return this.finance.createFinancial(
         user.userId,
         await validateBody(CreateFinancialCreditDto, raw),
+      );
+    if (raw.mode === 'OPEN')
+      return this.open.create(
+        user.userId,
+        await validateBody(CreateOpenCreditDto, raw),
       );
     const { mode: _mode, ...simple } = raw;
     void _mode;
@@ -318,6 +338,32 @@ export class FernanceCreditsController {
   @Post(':id/undo-currency')
   undoCurrency(@CurrentUser() user: AuthUserPayload, @Param('id') id: string) {
     return this.credits.undoReplacement(user.userId, id);
+  }
+
+  /** Quitarle las cuotas a un crédito sin intereses: queda sin fecha fija y sus pagos no se tocan. */
+  @Post(':id/open')
+  convertToOpen(
+    @CurrentUser() user: AuthUserPayload,
+    @Param('id') id: string,
+    @Body() dto: ConvertToOpenDto,
+  ) {
+    return this.open.convert(user.userId, id, dto);
+  }
+
+  /** Volver a ponerle sus cuotas (solo si no tiene abonos nuevos). */
+  @Post(':id/undo-open')
+  undoOpen(@CurrentUser() user: AuthUserPayload, @Param('id') id: string) {
+    return this.open.undo(user.userId, id);
+  }
+
+  /** Sin fecha fija: corregir lo que se debe hoy. 409 si cambió desde que se vio. */
+  @Put(':id/owed')
+  updateOwed(
+    @CurrentUser() user: AuthUserPayload,
+    @Param('id') id: string,
+    @Body() dto: UpdateOwedDto,
+  ) {
+    return this.open.updateOwed(user.userId, id, dto);
   }
 
   /** Las 6 gráficas del crédito (calculadas aquí, nunca en la pantalla). */

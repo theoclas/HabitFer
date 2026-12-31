@@ -150,7 +150,7 @@ export function ResponsibilityFormModal({ open, item = null, presets, presetKey 
   const defaultAccount = useMemo(() => {
     if (scopeParams.accountId && accounts.some((a) => a.id === scopeParams.accountId)) return scopeParams.accountId;
     const inBook = accounts.filter((a) => !scopeParams.book || a.type === scopeParams.book);
-    return (inBook.find((a) => a.kind !== "CREDIT_CARD") ?? inBook[0] ?? accounts[0])?.id ?? null;
+    return (inBook.find((a) => a.isDefault) ?? inBook.find((a) => a.kind !== "CREDIT_CARD") ?? inBook[0] ?? accounts[0])?.id ?? null;
   }, [accounts, scopeParams.accountId, scopeParams.book]);
   const [d, setD] = useState<Draft>(() => initial(item, defaultAccount));
   const [step, setStep] = useState<"pick" | "form">(item ? "form" : "pick");

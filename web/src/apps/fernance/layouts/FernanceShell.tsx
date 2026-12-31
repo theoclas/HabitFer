@@ -12,7 +12,7 @@ import {
   UnorderedListOutlined,
   UserOutlined,
 } from "@ant-design/icons";
-import { App as AntApp, Button, ConfigProvider } from "antd";
+import { App as AntApp, Button, ConfigProvider, Skeleton } from "antd";
 import { useEffect, useState } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { ProfileModal } from "../../../components/ProfileModal";
@@ -72,7 +72,7 @@ function ShellBody({ pref, setPref }: { pref: FfThemePref; setPref: (p: FfThemeP
   const isMobile = useIsMobile();
   const navigate = useNavigate();
   const location = useLocation();
-  const { openQuickAdd, quickAdd, accountId } = useFinanceContext();
+  const { openQuickAdd, quickAdd, accountId, accountsLoaded } = useFinanceContext();
   const [profileOpen, setProfileOpen] = useState(false);
 
   useEffect(() => {
@@ -182,7 +182,8 @@ function ShellBody({ pref, setPref }: { pref: FfThemePref; setPref: (p: FfThemeP
 
       <main className="ff-main">
         <SavedDataNotice />
-        <Outlet />
+        {/* Primero se sabe con qué cuenta abre: así no se ven un momento las cifras de todas. */}
+        {accountsLoaded ? <Outlet /> : <Skeleton active paragraph={{ rows: 8 }} />}
       </main>
 
       {isMobile && (

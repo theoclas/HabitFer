@@ -13,6 +13,7 @@ const FREQUENCY: Record<CommitmentFrequency, string> = {
   VARIABLE: "Variable",
   ONE_TIME: "Pago único",
   LAST: "Último pago",
+  OPTIONAL: "Opcional",
 };
 
 /** Hasta cuántos meses adelante se puede mirar (cinco años). */
@@ -242,7 +243,8 @@ function LinesTable({ lines }: { lines: CommitmentLine[] }) {
 function LineDetail({ l }: { l: CommitmentLine }) {
   const fm = (v: string) => formatMoneyIn(v, l.currency);
   const facts: string[] = [];
-  if (amount(l.alreadyPaid) > 0) facts.push(`Ya pagaste ${fm(l.alreadyPaid)} de las cuotas de este mes.`);
+  if (amount(l.alreadyPaid) > 0) facts.push(l.frequency === "OPTIONAL" ? `Ya abonaste ${fm(l.alreadyPaid)} este mes.` : `Ya pagaste ${fm(l.alreadyPaid)} de las cuotas de este mes.`);
+  if (l.frequency === "OPTIONAL") facts.push("No tiene fecha fija: lo que ves es el pago que sugeriste, no una obligación.");
   if (amount(l.overdue) > 0) facts.push(`Hay ${fm(l.overdue)} vencidos de meses anteriores: se suman a lo de este mes.`);
   if (amount(l.oneTime) > 0) facts.push(`Incluye un abono único de ${fm(l.oneTime)} (va aparte del adicional).`);
   if (amount(l.share) !== 1) facts.push(`En los totales cuenta tu parte: ${Math.round(amount(l.share) * 100)} %.`);
@@ -280,7 +282,7 @@ function LineDetail({ l }: { l: CommitmentLine }) {
           <ul className="ff-commit__list">
             {l.payments.map((p) => (
               <li key={p.date}>
-                {fullDate(p.date)}: pide <b>{fm(p.required)}</b> · planeado {fm(p.planned)} · se paga <b>{fm(p.payment)}</b>
+                {fullDate(p.date)}: {l.frequency !== "OPTIONAL" && <>pide <b>{fm(p.required)}</b> · </>}planeado {fm(p.planned)} · se paga <b>{fm(p.payment)}</b>
                 {amount(p.oneTime) > 0 ? ` · abono único ${fm(p.oneTime)}` : ""}
                 {p.notes.length > 0 && <span className="ff-hint"> ({p.notes.join(" · ")})</span>}
               </li>

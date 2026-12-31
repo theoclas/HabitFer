@@ -46,9 +46,10 @@ export type OverviewCommitment = {
 /**
  * La posición de un crédito hoy, en su moneda (auditoría, sección 3). Con tabla: lo que se debe hoy (lo que pide
  * «Cancelar todo») por concepto y lo que falta según el contrato. Sin tabla (SIMPLE): solo lo que falta de las cuotas.
+ * Sin fecha fija (OPEN): lo que se debe es todo capital.
  */
 export type CreditPositionOut = {
-  kind: 'FINANCIAL' | 'SIMPLE';
+  kind: 'FINANCIAL' | 'SIMPLE' | 'OPEN';
   /** Desde qué día cuenta «Cancelar todo» (hoy o la fecha de una cuota ya empezada a pagar). */
   payoffDate: string | null;
   principal: number | null;
@@ -147,6 +148,9 @@ export function ownShare(c: Pick<OverviewCredit, 'ownership' | 'ownSharePct'>) {
   return 1;
 }
 
+/** Se sabe cuánto es capital: tiene su tabla, o es una deuda sin fecha fija (toda es capital). */
+const hasInfo = (c: Pick<OverviewCredit, 'mode'>) => c.mode !== 'SIMPLE';
+
 const lastPendingDate = (c: OverviewCredit) => {
   let last: string | null = null;
   for (const i of c.installments)
@@ -222,7 +226,7 @@ export function buildCreditsOverview(
     othersPending = othersPending.plus(all.minus(own));
     overdueCount += c.overdueCount;
     overdueTotal = overdueTotal.plus(pesos(c, c.overdueTotal));
-    if (c.mode === 'FINANCIAL' && c.principalOutstanding !== null) {
+    if (hasInfo(c) && c.principalOutstanding !== null) {
       financialCount++;
       principalOutstanding = principalOutstanding.plus(
         pesos(c, c.principalOutstanding),
@@ -348,7 +352,7 @@ export function buildCreditsOverview(
         debtNow: positions?.has(c.id)
           ? toMoney(inPesos(c, positions.get(c.id)!.currentDebt, ownShare(c)))
           : toMoney(pesos(c, c.pendingTotal, ownShare(c))),
-        financial: c.mode === 'FINANCIAL',
+        financial: hasInfo(c),
         hasPlan: p?.hasPlan ?? false,
         freedKind: p?.freedKind ?? null,
         redirectedTo: p?.redirectedTo ?? null,
@@ -392,6 +396,13 @@ export function buildCreditsOverview(
         ? `Falta la información financiera de «${withoutInfo[0].name}» (tasa y saldo).`
         : `Falta la información financiera de ${withoutInfo.length} créditos (tasa y saldo).`,
     );
+  // Sin fecha fija ni un pago sugerido o un plan, no se sabe cuándo termina: no se inventa.
+  for (const c of active)
+    if (c.open && c.open.owed > 0 && ownShare(c) > 0)
+      if (!planOf.get(`credit:${c.id}`)?.payoffDate)
+        pendingReasons.push(
+          `Falta saber cuánto le abonas a «${c.name}» cada mes: escribe un pago sugerido o hazle un plan.`,
+        );
   if (!plans && cardsWithDebt.length)
     pendingReasons.push(
       cardsWithDebt.length === 1
@@ -421,7 +432,7 @@ export function buildCreditsOverview(
   // Cuánto es cada crédito dentro del «Capital pendiente»: las mismas filas y el mismo redondeo que ese total.
   const withPrincipal = active.filter(
     (c) =>
-      c.mode === 'FINANCIAL' &&
+      hasInfo(c) &&
       c.principalOutstanding !== null &&
       pesos(c, c.principalOutstanding).gt(0),
   );
@@ -453,7 +464,7 @@ export function buildCreditsOverview(
     /** Lo que se debe y no está en la dona: créditos sin tasa (no dicen cuánto es capital) y tarjetas. */
     apart: [
       ...active
-        .filter((c) => c.mode !== 'FINANCIAL' && c.pendingTotal > 0)
+        .filter((c) => !hasInfo(c) && c.pendingTotal > 0)
         .map((c) => ({
           id: c.id,
           kind: 'credit' as const,
@@ -485,7 +496,7 @@ export function buildCreditsOverview(
       active: allActive.length,
       finished: finished.length,
       financial: financialCount,
-      withoutInfo: allActive.filter((c) => c.mode !== 'FINANCIAL').length,
+      withoutInfo: allActive.filter((c) => !hasInfo(c)).length,
     },
     pendingTotal: toMoney(pendingTotal),
     ownPending: toMoney(ownPending),

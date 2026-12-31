@@ -24,10 +24,12 @@ import type { ProjectionRow } from './plan-projection';
  * - **Se paga**: lo que de verdad sale: nunca menos que lo que pide el contrato (el banco cobra la cuota completa).
  * - **Adicional**: lo que se paga de más que el contrato, sin los abonos únicos del plan (que van aparte).
  * - **Faltante**: lo que tu plan o tu pago planeado no cubre de lo que pide el contrato.
+ * - Una deuda sin fecha fija no pide nada: su mínimo es cero y lo que abones (o pienses abonar) es todo adicional.
  * - En el mes de hoy también cuentan las cuotas vencidas de antes que siguen sin pagar («vencido»).
  */
 
-export type CommitmentFrequency = 'MONTHLY' | 'VARIABLE' | 'ONE_TIME' | 'LAST';
+export type CommitmentFrequency =
+  'MONTHLY' | 'VARIABLE' | 'ONE_TIME' | 'LAST' | 'OPTIONAL';
 
 export interface CommitmentInstallment {
   seq: number | null;
@@ -61,6 +63,10 @@ export interface CommitmentDebtInput {
   payoffDate: DateKey | null;
   /** Tiene plan o pago planeado: si no alcanza para lo que pide el contrato, hay faltante. */
   budgeted: boolean;
+  /** Una deuda sin fecha fija: ningún pago es obligatorio. */
+  optional?: boolean;
+  /** Los abonos hechos que no son de ninguna cuota (deudas sin fecha fija): cuentan como ya pagados en su mes. */
+  voluntary?: { date: DateKey; amount: DecLike }[];
 }
 
 export interface CommitmentLine {
@@ -140,6 +146,7 @@ function frequencyOf(
   d: CommitmentDebtInput,
   month: string,
 ): CommitmentFrequency {
+  if (d.optional) return 'OPTIONAL';
   if (d.singlePayment) return 'ONE_TIME';
   // Su último pago es este mes (o ya venció y sigue pendiente en el mes de hoy).
   if (d.payoffDate && d.payoffDate.slice(0, 7) <= month) return 'LAST';
@@ -193,9 +200,16 @@ export function monthlyCommitment(
     const plannedOf = (r: CommitmentRow) =>
       moneyStr(minDec(dec(r.planned), dec(r.payment)));
 
-    const alreadyPaid = sumDec(insts.map(covered));
+    const paidDues = sumDec(insts.map(covered));
+    const alreadyPaid = paidDues.plus(
+      sumDec(
+        (d.voluntary ?? [])
+          .filter((v) => inMonth(v.date, month))
+          .map((v) => dec(v.amount)),
+      ),
+    );
     const pending = sum(monthRows, (r) => r.required);
-    const minimum = alreadyPaid.plus(pending);
+    const minimum = paidDues.plus(pending);
     const overdue = sum(lateRows, (r) => r.required);
     const planned = alreadyPaid.plus(sum(rows, plannedOf));
     const payment = alreadyPaid.plus(sum(rows, (r) => r.payment));

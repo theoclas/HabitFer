@@ -1,7 +1,7 @@
-import { CreditCardOutlined, DeleteOutlined, EditOutlined, InboxOutlined, PlusOutlined, RightOutlined, UndoOutlined, UnorderedListOutlined } from "@ant-design/icons";
+import { CreditCardOutlined, DeleteOutlined, EditOutlined, InboxOutlined, PlusOutlined, RightOutlined, StarFilled, StarOutlined, UndoOutlined, UnorderedListOutlined } from "@ant-design/icons";
 import { App, Button, Skeleton } from "antd";
 import { useCallback, useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { todayKey } from "../../../utils/dates";
 import { apiErrorMessage } from "../../habitfer/format";
 import { archiveFinanceAccount, fetchFinanceAccounts, purgeFinanceAccount, restoreFinanceAccount } from "../api";
@@ -55,11 +55,22 @@ function bookTotalText(list: FinanceAccount[]): { text: string; negative: boolea
 export function AccountsPage() {
   const { message, modal, notification } = App.useApp();
   const navigate = useNavigate();
-  const { reloadAccounts, setScope, bumpData, dataVersion } = useFinanceContext();
+  const { reloadAccounts, chooseDefaultAccount, setScope, bumpData, dataVersion } = useFinanceContext();
   const [all, setAll] = useState<FinanceAccount[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<FinanceAccount | null>(null);
   const [open, setOpen] = useState(false);
+  const [cardFirst, setCardFirst] = useState(false);
+  const [params, setParams] = useSearchParams();
+  // Desde Créditos o Planear llega como ?nueva=tarjeta: abre el formulario ya en tarjeta de crédito.
+  const wantsCard = params.get("nueva") === "tarjeta";
+  useEffect(() => {
+    if (!wantsCard) return;
+    setEditing(null);
+    setCardFirst(true);
+    setOpen(true);
+    setParams({}, { replace: true });
+  }, [wantsCard, setParams]);
   const [reconciling, setReconciling] = useState<FinanceAccount | null>(null);
   const today = todayKey();
 
@@ -93,6 +104,16 @@ export function AccountsPage() {
       await refresh();
     } catch (err) {
       message.error(apiErrorMessage(err, "No se pudo restaurar"));
+    }
+  };
+
+  const toggleDefault = async (account: FinanceAccount) => {
+    try {
+      await chooseDefaultAccount(account.isDefault ? null : account.id);
+      await load();
+      message.success(account.isDefault ? "FerFinance abrirá con todas tus cuentas" : `FerFinance abrirá con «${account.name}»`);
+    } catch (err) {
+      message.error(apiErrorMessage(err, "No se pudo cambiar la cuenta por defecto"));
     }
   };
 
@@ -247,7 +268,10 @@ export function AccountsPage() {
                       {ACCOUNT_KIND_ICONS[a.kind]}
                     </span>
                     <div style={{ display: "grid", gap: 2, minWidth: 0 }}>
-                      <h3 className="ff-account__name">{a.name}</h3>
+                      <h3 className="ff-account__name">
+                        {a.name}
+                        {a.isDefault && <span className="ff-chip ff-chip--gold ff-account__default">★ Por defecto</span>}
+                      </h3>
                       <span className="ff-hint">
                         {ACCOUNT_KIND_LABELS[a.kind]}
                         {a.institution && a.institution !== a.name ? ` · ${a.institution}` : ""}
@@ -270,6 +294,14 @@ export function AccountsPage() {
                     <Button size="small" onClick={() => setReconciling(a)}>
                       Cuadrar
                     </Button>
+                    <Button
+                      size="small"
+                      icon={a.isDefault ? <StarFilled /> : <StarOutlined />}
+                      aria-pressed={Boolean(a.isDefault)}
+                      aria-label={a.isDefault ? `Quitar ${a.name} como cuenta por defecto` : `Abrir siempre con ${a.name}`}
+                      title={a.isDefault ? "Quitar como cuenta por defecto" : "Abrir siempre con esta cuenta"}
+                      onClick={() => void toggleDefault(a)}
+                    />
                     <Button
                       size="small"
                       icon={<EditOutlined />}
@@ -330,7 +362,16 @@ export function AccountsPage() {
 
       <BackupCard onImported={bumpData} />
 
-      <AccountFormModal open={open} account={editing} onClose={() => setOpen(false)} onDone={bumpData} />
+      <AccountFormModal
+        open={open}
+        account={editing}
+        initialKind={cardFirst ? "CREDIT_CARD" : undefined}
+        onClose={() => {
+          setOpen(false);
+          setCardFirst(false);
+        }}
+        onDone={bumpData}
+      />
       <ReconcileModal account={reconciling} onClose={() => setReconciling(null)} onDone={bumpData} />
     </div>
   );

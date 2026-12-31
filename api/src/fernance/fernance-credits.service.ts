@@ -11,6 +11,7 @@ import {
   FinanceAuditAction,
   InstallmentStatus,
   InstallmentSupersededReason,
+  type CreditReminderEvery,
   type FinanceAccountType,
   type Prisma,
 } from '@prisma/client';
@@ -26,6 +27,7 @@ import {
 } from './dto/credit.dto';
 import type { GeneralInfoDto } from './dto/credit-finance.dto';
 import {
+  addMonthsKey,
   capitalProgress,
   cents,
   dec,
@@ -59,6 +61,13 @@ import {
   paymentsFromOf,
   type Coverage,
 } from './fernance-credit-payments.utils';
+import {
+  isOpenCredit,
+  openOwed,
+  openPaid,
+  serializeOpen,
+  whyNotOpen,
+} from './fernance-open-credit.utils';
 
 type Tx = Prisma.TransactionClient;
 
@@ -460,19 +469,30 @@ export function serializeCredit(row: CreditRow, todayKey: string) {
   const replacedInstallments = row.installments
     .filter((i) => i.status === InstallmentStatus.SKIPPED && !shown.has(i.id))
     .map(serializeInstallment);
-  const terms = row.terms[0] ? serializeTerms(row.terms[0]) : null;
-  const outstanding =
-    row.mode === CreditMode.FINANCIAL
+  // Sin fecha fija no hay condiciones vigentes (si tuvo, se guardan por si vuelve a sus cuotas) ni nada que venza.
+  const open = serializeOpen(row, todayKey);
+  const terms = !open && row.terms[0] ? serializeTerms(row.terms[0]) : null;
+  const outstanding = open
+    ? open.owed
+    : row.mode === CreditMode.FINANCIAL
       ? principalOutstanding(installments, coverageByInstallment(row.payments))
       : null;
   const original =
     num(row.originalPrincipal) ??
     terms?.referencePrincipal ??
     terms?.principal ??
+    open?.base ??
     null;
-  const stats = creditStats(installments, todayKey);
-  const payments = creditPaymentStats(row.payments);
-  return {
+  const stats = {
+    ...creditStats(installments, todayKey),
+    ...(open ? { pendingTotal: open.owed } : {}),
+  };
+  const payments = {
+    ...creditPaymentStats(row.payments),
+    // Un abono a una deuda sin fecha fija no adelanta cuotas: es la manera de pagarla.
+    ...(open ? { extraPrincipalTotal: 0 } : {}),
+  };
+  const credit = {
     id: row.id,
     userId: row.userId,
     accountId: row.accountId,
@@ -509,20 +529,25 @@ export function serializeCredit(row: CreditRow, todayKey: string) {
     disbursementDate: dateKeyOrNull(row.disbursementDate),
     originalTermPeriods: row.originalTermPeriods,
     installmentsPaidDeclared: row.installmentsPaidDeclared,
-    minimumPayment: num(row.minimumPayment),
+    minimumPayment: open ? null : num(row.minimumPayment),
+    /** Lo que piensa pagar al mes. Sin fecha fija es solo una sugerencia. */
     plannedPayment: num(row.plannedPayment),
     paymentDay: row.paymentDay,
+    /** Sin fecha fija: lo que se debe, lo abonado y su recordatorio (null en los demás). */
+    open,
     legacyTotalMeaning: row.legacyTotalMeaning,
     financialSince: row.financialSince?.toISOString() ?? null,
     terms,
     charges: row.charges.map(serializeCharge),
     principalOutstanding: outstanding,
-    requiredPayment: requiredPaymentOf(
-      row,
-      terms?.installment,
-      stats.nextDue,
-      stats.pendingTotal,
-    ),
+    requiredPayment: open
+      ? null
+      : requiredPaymentOf(
+          row,
+          terms?.installment,
+          stats.nextDue,
+          stats.pendingTotal,
+        ),
     capitalProgress:
       outstanding === null || original === null
         ? null
@@ -535,10 +560,16 @@ export function serializeCredit(row: CreditRow, todayKey: string) {
     paidTotal: roundMoney(stats.paidTotal + payments.paymentsTotal),
     ...payments,
   };
+  /** ¿Se le pueden quitar las cuotas y dejarla sin fecha fija? */
+  return { ...credit, canBeOpen: whyNotOpen(credit) === null };
 }
+
+export const OPEN_NO_PLAN =
+  'Esta deuda no tiene fecha fija ni cuotas: anota lo que pagues con «Abonar».';
 
 /** Las cuotas de un crédito con tasa salen de su tabla: no se editan ni se borran una por una. */
 function assertSimple(mode: CreditMode) {
+  if (mode === CreditMode.OPEN) throw new BadRequestException(OPEN_NO_PLAN);
   if (mode === CreditMode.FINANCIAL)
     throw new BadRequestException(
       'Las cuotas de este crédito salen de su tabla de amortización: cambia sus condiciones en «Condiciones».',
@@ -619,6 +650,30 @@ export function generalInfoData(dto: GeneralInfoDto) {
           : parseDateKey(dto.disbursementDate),
     originalTermPeriods: nullable(dto.originalTermPeriods),
     installmentsPaidDeclared: nullable(dto.installmentsPaidDeclared),
+  };
+}
+
+/**
+ * El recordatorio de una deuda sin fecha fija. Sin frecuencia no hay recordatorio; si no se dice desde cuándo, queda el
+ * día que tenía o, la primera vez, dentro de un mes.
+ */
+export function reminderData(
+  dto: {
+    reminderEvery?: CreditReminderEvery | null;
+    reminderFrom?: string | null;
+  },
+  before: { reminderFrom: Date | null } | null,
+  today: string,
+) {
+  if (dto.reminderEvery === undefined && dto.reminderFrom === undefined)
+    return {};
+  if (dto.reminderEvery === null)
+    return { reminderEvery: null, reminderFrom: null };
+  const from = dto.reminderFrom ? parseDateKey(dto.reminderFrom) : null;
+  return {
+    reminderEvery: dto.reminderEvery,
+    reminderFrom:
+      from ?? before?.reminderFrom ?? parseDateKey(addMonthsKey(today, 1)),
   };
 }
 
@@ -869,6 +924,10 @@ export class FernanceCreditsService {
       include: {
         installments: { select: { status: true } },
         account: { select: { currency: true } },
+        payments: {
+          where: { status: CreditPaymentStatus.ACTIVE },
+          include: { allocations: true },
+        },
       },
     });
     if (!existing) throw new NotFoundException('No encontré ese crédito.');
@@ -877,7 +936,17 @@ export class FernanceCreditsService {
       dto.accountId && dto.accountId !== existing.accountId
         ? await this.accounts.assertActiveAccount(userId, dto.accountId)
         : null;
-    const { fxBaseRate, fxBaseDate, ...info } = dto;
+    const { fxBaseRate, fxBaseDate, reminderEvery, reminderFrom, ...info } =
+      dto;
+    const open = isOpenCredit(existing);
+    if (!open && (reminderEvery || reminderFrom))
+      throw new BadRequestException(
+        'El recordatorio de abonar es para las deudas sin fecha fija: esta ya avisa antes de cada cuota.',
+      );
+    if (open && dto.minimumPayment)
+      throw new BadRequestException(
+        'Una deuda sin fecha fija no tiene pago mínimo: escribe un pago sugerido.',
+      );
     const base =
       fxBaseRate || fxBaseDate
         ? await fxBaseData(
@@ -911,16 +980,20 @@ export class FernanceCreditsService {
         );
     }
     if (dto.status) {
-      const pending = existing.installments.filter(
-        (i) => i.status === InstallmentStatus.PENDING,
-      ).length;
+      const pending = open
+        ? Number(openOwed(existing).gt(0))
+        : existing.installments.filter(
+            (i) => i.status === InstallmentStatus.PENDING,
+          ).length;
       if (dto.status === CreditStatus.CANCELLED)
         status = CreditStatus.CANCELLED;
       else if (dto.status === CreditStatus.ACTIVE)
         status = pending > 0 ? CreditStatus.ACTIVE : CreditStatus.PAID_OFF;
       else if (pending > 0) {
         throw new BadRequestException(
-          `Todavía ${pending === 1 ? 'queda 1 cuota' : `quedan ${pending} cuotas`} por pagar: márcalas o rehaz el plan.`,
+          open
+            ? 'Todavía debes plata de esta deuda: anota un abono por lo que falta.'
+            : `Todavía ${pending === 1 ? 'queda 1 cuota' : `quedan ${pending} cuotas`} por pagar: márcalas o rehaz el plan.`,
         );
       } else status = CreditStatus.PAID_OFF;
     }
@@ -957,6 +1030,13 @@ export class FernanceCreditsService {
             : {}),
           ...base,
           ...generalInfoData(info),
+          ...(open
+            ? reminderData(
+                { reminderEvery, reminderFrom },
+                existing,
+                localTodayKey(),
+              )
+            : {}),
         },
       });
     });
@@ -974,6 +1054,7 @@ export class FernanceCreditsService {
       throw new BadRequestException(
         'Este crédito tiene tasa y tabla de amortización: cambia sus condiciones en «Condiciones».',
       );
+    if (isOpenCredit(existing)) throw new BadRequestException(OPEN_NO_PLAN);
     const currency = creditCurrencyOf(existing);
     const drafts = planDrafts(
       dto.count,
@@ -1051,7 +1132,8 @@ export class FernanceCreditsService {
 
   /**
    * Total = suma de las cuotas vigentes (de las reemplazadas, solo lo que ya se había pagado de ellas); estado según lo
-   * que falte (un crédito cancelado sigue cancelado).
+   * que falte (un crédito cancelado sigue cancelado). Sin fecha fija: lo ya pagado de sus cuotas de antes más lo que se
+   * debía al quitárselas (o al anotarla), y queda pagada cuando sus abonos llegan a ese valor.
    */
   async refresh(tx: Tx, creditId: string) {
     const [credit, installments] = await Promise.all([
@@ -1067,6 +1149,15 @@ export class FernanceCreditsService {
         select: { amount: true, status: true, coveredAmount: true },
       }),
     ]);
+    const open = isOpenCredit(credit)
+      ? {
+          base: dec(credit.openBase?.toString() ?? 0),
+          payments: await tx.creditPayment.findMany({
+            where: { creditId, status: CreditPaymentStatus.ACTIVE },
+            include: { allocations: true },
+          }),
+        }
+      : null;
     const total = roundMoney(
       installments
         .reduce(
@@ -1079,13 +1170,14 @@ export class FernanceCreditsService {
                 ).toString(),
               ),
             ),
-          ZERO,
+          open?.base ?? ZERO,
         )
         .toNumber(),
     );
-    const pending = installments.filter(
-      (i) => i.status === InstallmentStatus.PENDING,
-    ).length;
+    const pending = open
+      ? Number(open.base.gt(openPaid(open.payments)))
+      : installments.filter((i) => i.status === InstallmentStatus.PENDING)
+          .length;
     const status =
       credit.status === CreditStatus.CANCELLED
         ? CreditStatus.CANCELLED
@@ -1265,6 +1357,10 @@ export class FernanceCreditsService {
   async unpayInstallment(userId: string, installmentId: string) {
     const inst = await this.assertInstallment(userId, installmentId);
     assertNotReplaced(inst.status);
+    if (isOpenCredit(inst.credit))
+      throw new BadRequestException(
+        'Esta deuda ya no tiene cuotas: para desmarcar una de antes, primero vuelve a ponerle sus cuotas.',
+      );
     if (inst.paidByPayments)
       throw new BadRequestException(
         'Esta cuota se pagó con «Registrar pago»: para deshacerlo, reversa ese pago en el historial de pagos.',

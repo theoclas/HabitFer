@@ -80,6 +80,7 @@ import { FernanceCreditFinanceService } from './fernance-credit-finance.service'
 import { runEngine } from './fernance-credit-finance.utils';
 import { FernanceFxService, type FxConverter } from './fernance-fx.service';
 import { FernanceLedgerService } from './fernance-ledger.service';
+import { isOpenCredit } from './fernance-open-credit.utils';
 import {
   converter,
   isCardAccount,
@@ -504,7 +505,13 @@ export class FernanceForecastService {
         third.push(m.name);
         continue;
       }
-      if (!p.rows.length) continue;
+      if (!p.rows.length) {
+        if (m.open)
+          notes.push(
+            `«${m.name}» no cuenta aquí: no tiene fecha fija y falta saber cuánto le abonas cada mes. Escríbele un pago sugerido.`,
+          );
+        continue;
+      }
       const rate = this.fxRate(ctx, m.currency);
       if (rate === null) {
         missing.add(m.currency);
@@ -890,7 +897,12 @@ export class FernanceForecastService {
         if (payment <= 0 || r.date > to) continue;
         const date = r.date < today ? today : r.date;
         const required = Number(r.required);
-        const min = required > 0 ? Math.min(required, payment) : payment;
+        // Sin fecha fija: nada es obligatorio, todo es un abono que tú decides.
+        const min = m.open
+          ? 0
+          : required > 0
+            ? Math.min(required, payment)
+            : payment;
         const extra = roundMoney(payment - min);
         const estimated = m.kind === 'card' || d.rateEstimated;
         const minV = base.convert(min, m.currency, r.date);
@@ -913,7 +925,9 @@ export class FernanceForecastService {
             date,
             amount: -extraV,
             line: third ? 'FAMILY' : 'EXTRA_PAYMENT',
-            label: `Pago adicional: ${m.name}`,
+            label: m.open
+              ? `Abono opcional: ${m.name}`
+              : `Pago adicional: ${m.name}`,
             estimated,
             ref: d.key,
           });
@@ -1532,7 +1546,12 @@ export class FernanceForecastService {
     const { from, to } = runEngine(() => monthRange(monthOf(today)));
     const inMonth = { gte: parseDateKey(from), lte: parseDateKey(to) };
     const credit = {
-      select: { currency: true, ownership: true, ownSharePct: true },
+      select: {
+        mode: true,
+        currency: true,
+        ownership: true,
+        ownSharePct: true,
+      },
     } as const;
     const [payments, direct] = await Promise.all([
       this.prisma.creditPayment.findMany({
@@ -1551,6 +1570,7 @@ export class FernanceForecastService {
           date: true,
           amount: true,
           fxRate: true,
+          termsId: true,
           credit,
           allocations: {
             select: {
@@ -1613,6 +1633,13 @@ export class FernanceForecastService {
     const ofMonth = (due: Date) =>
       toDateKey(due) >= from && toDateKey(due) <= to;
     for (const p of payments) {
+      // Los abonos a una deuda sin fecha fija ya van en su compromiso del mes: no se cuentan otra vez.
+      if (
+        isOpenCredit(p.credit) &&
+        p.termsId === null &&
+        p.allocations.every((a) => !a.installment)
+      )
+        continue;
       const own = p.allocations
         .filter(
           (a) =>

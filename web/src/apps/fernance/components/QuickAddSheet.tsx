@@ -79,7 +79,9 @@ function defaultAccount(type: EntryType, accounts: FinanceAccount[], scope: { ac
   const inBook = accounts.filter((a) => a.type === book);
   const pool = inBook.length ? inBook : accounts;
   const daily = [...pool].sort((a, b) => DAILY_KINDS.indexOf(a.kind) - DAILY_KINDS.indexOf(b.kind))[0];
-  return valid(scope.accountId) ?? valid(lastAccount(type)) ?? daily?.id ?? null;
+  // Mirando todas (o un libro), manda la cuenta por defecto si está en lo que se mira.
+  const mine = accounts.find((a) => a.isDefault && (!scope.book || a.type === scope.book));
+  return valid(scope.accountId) ?? mine?.id ?? valid(lastAccount(type)) ?? daily?.id ?? null;
 }
 
 function initialDraft(req: QuickAddRequest, accounts: FinanceAccount[], scope: { accountId: string | null; book: FinanceAccountType | null }): Draft {

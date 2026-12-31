@@ -15,6 +15,7 @@ export * from './credit-charts';
 export * from './dates';
 export * from './debt-evolution';
 export * from './debt-position';
+export * from './debt-reminder';
 export * from './decimal';
 export * from './errors';
 export * from './existing-loan';

@@ -15,7 +15,9 @@ export function minimumDueOn(credit: { installments: OpenInstallment[] }, date: 
 }
 
 /** El nombre de un pago en el historial. */
-export function paymentTitle(p: { kind: CreditPaymentKind; extraAmount: number }): string {
+export function paymentTitle(p: { kind: CreditPaymentKind; extraAmount: number }, open = false): string {
+  // En una deuda sin fecha fija no hay cuotas ni capital aparte: cada pago es un abono.
+  if (open && p.kind !== "INSTALLMENT" && p.extraAmount === 0) return p.kind === "PAYOFF" ? "Abono final" : "Abono";
   if (p.kind === "PAYOFF") return "Cancelación";
   if (p.kind === "EXTRA") return "Abono a capital";
   return p.extraAmount > 0 ? "Cuota y abono" : "Cuota";

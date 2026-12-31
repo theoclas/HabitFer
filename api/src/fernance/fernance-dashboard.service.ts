@@ -85,9 +85,20 @@ export class FernanceDashboardService {
         weights: saved?.weights,
       }),
     );
-    if (e.contractFromPlan.length)
+    // Una deuda sin fecha fija no pide nada; de una tarjeta no se sabe cuánto pedirá.
+    const noDate = new Set(
+      [...ctx.meta.values()].filter((m) => m.open).map((m) => m.name),
+    );
+    const quoted = (names: string[]) => names.map((n) => `«${n}»`).join(', ');
+    const optional = e.contractFromPlan.filter((n) => noDate.has(n));
+    const unknown = e.contractFromPlan.filter((n) => !noDate.has(n));
+    if (optional.length)
       notes.push(
-        `No se sabe cuánto pedirá cada mes ${e.contractFromPlan.map((n) => `«${n}»`).join(', ')}: en «Solo las cuotas» va con lo que planeas pagar, que cuenta como su cuota.`,
+        `Sin fecha fija: ${quoted(optional)}. No tiene cuota, así que en «Solo las cuotas» va con tu pago sugerido.`,
+      );
+    if (unknown.length)
+      notes.push(
+        `No se sabe cuánto pedirá cada mes ${quoted(unknown)}: en «Solo las cuotas» va con lo que planeas pagar, que cuenta como su cuota.`,
       );
     const { comparison, ...rest } = e;
     return {

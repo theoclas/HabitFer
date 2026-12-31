@@ -7,9 +7,11 @@ import { todayKey } from "../../../utils/dates";
 import { useFinanceContext } from "../context/FinanceContext";
 import { generalFormFromCredit, generalPayload, type GeneralForm } from "../credit-form";
 import { unitWord } from "../money";
+import { reminderForm, reminderPayload, type ReminderForm } from "../open-credit";
 import type { Credit } from "../types";
 import { Field } from "./credit/Field";
 import { GeneralFields, referenceError } from "./credit/GeneralFields";
+import { ReminderFields } from "./credit/ReminderFields";
 import { MoneyInput } from "./MoneyInput";
 
 type Props = {
@@ -34,6 +36,8 @@ export function CreditFormModal({ open, credit, onClose, onDone }: Props) {
   const [saving, setSaving] = useState(false);
   const [tried, setTried] = useState(false);
   const simple = credit.mode === "SIMPLE";
+  const noDate = credit.mode === "OPEN";
+  const [reminder, setReminder] = useState<ReminderForm>(() => reminderForm(credit.open));
 
   useEffect(() => {
     if (!open) return;
@@ -43,6 +47,7 @@ export function CreditFormModal({ open, credit, onClose, onDone }: Props) {
     setGeneral(generalFormFromCredit(credit));
     setBaseRate(credit.fxBaseRate ?? null);
     setBaseDate(credit.fxBaseDate ?? null);
+    setReminder(reminderForm(credit.open));
     setTried(false);
   }, [open, credit]);
 
@@ -61,8 +66,9 @@ export function CreditFormModal({ open, credit, onClose, onDone }: Props) {
         ...(simple && installment ? { installmentAmount: installment } : {}),
         ...(foreign && baseRate && (baseRate !== credit.fxBaseRate || baseDate !== credit.fxBaseDate) ? { fxBaseRate: baseRate, ...(baseDate ? { fxBaseDate: baseDate } : {}) } : {}),
         ...generalPayload(general, true),
+        ...(noDate ? reminderPayload(reminder) : {}),
       });
-      message.success("Crédito actualizado");
+      message.success(noDate ? "Deuda actualizada" : "Crédito actualizado");
       onDone(saved);
       onClose();
     } catch (err) {
@@ -78,7 +84,7 @@ export function CreditFormModal({ open, credit, onClose, onDone }: Props) {
   return (
     <Modal
       open={open}
-      title="Editar crédito"
+      title={noDate ? "Editar deuda" : "Editar crédito"}
       okText="Guardar"
       cancelText="Cancelar"
       confirmLoading={saving}
@@ -101,7 +107,15 @@ export function CreditFormModal({ open, credit, onClose, onDone }: Props) {
             <MoneyInput id="ed-installment" value={installment ?? undefined} status={installmentError ? "error" : undefined} onChange={(v) => setInstallment(v ?? null)} />
           </Field>
         )}
-        {!simple && <p className="ff-hint">La cuota de este crédito sale de su tabla: para cambiarla usa «Cambiar condiciones».</p>}
+        {noDate && (
+          <>
+            <Field id="ed-planned" label="Pago sugerido al mes (opcional)" extra="Con él puedo calcular cuándo terminas. Si un mes no lo pagas, no pasa nada.">
+              <MoneyInput id="ed-planned" cents currency={credit.currency} value={general.plannedPayment ?? undefined} onChange={(v) => setGeneral((g) => ({ ...g, plannedPayment: v ?? null }))} />
+            </Field>
+            <ReminderFields idPrefix="ed-rem" value={reminder} onChange={setReminder} />
+          </>
+        )}
+        {!simple && !noDate && <p className="ff-hint">La cuota de este crédito sale de su tabla: para cambiarla usa «Cambiar condiciones».</p>}
         {foreign && (
           <div className="ff-grid2">
             <Field id="ed-fx-rate" label={`Tasa con que anotaste la deuda (pesos por ${unitWord(credit.currency)})`} extra="Desde ella se mide la diferencia en cambio. No cambia lo que debes ni lo ya pagado.">
@@ -120,7 +134,7 @@ export function CreditFormModal({ open, credit, onClose, onDone }: Props) {
           </div>
         )}
         <h3 className="ff-terms__title">Datos generales</h3>
-        <GeneralFields value={general} onChange={(patch) => setGeneral((g) => ({ ...g, ...patch }))} idPrefix="ed-g" showKind />
+        <GeneralFields value={general} onChange={(patch) => setGeneral((g) => ({ ...g, ...patch }))} idPrefix="ed-g" showKind open={noDate} />
       </div>
     </Modal>
   );

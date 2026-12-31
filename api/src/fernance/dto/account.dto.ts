@@ -23,6 +23,14 @@ const CURRENCY_MSG = {
 };
 const CURRENCIES = ['COP', 'USD', 'EUR'];
 
+/** Con qué cuenta abre FerFinance. `null` = con todas. */
+export class SetDefaultAccountDto {
+  @ValidateIf((o: SetDefaultAccountDto) => o.accountId !== null)
+  @IsString({ message: 'Falta decir cuál cuenta.' })
+  @Matches(/\S/, { message: 'Falta decir cuál cuenta.' })
+  accountId!: string | null;
+}
+
 export class CreateFinanceAccountDto {
   @IsString(NAME_MSG)
   @Matches(/\S/, NAME_MSG)

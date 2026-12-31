@@ -1,4 +1,4 @@
-import { dec, maxDec, ZERO, type DecLike } from './decimal';
+import { dec, maxDec, minDec, ZERO, type DecLike } from './decimal';
 import { daysBetween, longDateEs, type DateKey } from './dates';
 import { fmtMoney, plural } from './format';
 import type { HealthFlag } from './health';
@@ -26,6 +26,7 @@ export const ALERT_CODES = [
   'GOAL_BEHIND',
   'DEBT_ENDING',
   'CAPITAL_REDUCED',
+  'DEBT_REMINDER',
 ] as const;
 export type AlertCode = (typeof ALERT_CODES)[number];
 
@@ -85,6 +86,17 @@ export interface AlertFacts {
   daysBefore: number;
   /** Lo que falta pagar (vencido o por vencer). */
   dues: AlertDue[];
+  /** Deudas sin fecha fija a las que hoy toca recordar un abono. Sin decirlo, ninguna. */
+  reminders?: {
+    ref: string;
+    id: string;
+    name: string;
+    /** Desde qué día se recuerda. */
+    date: DateKey;
+    owed: DecLike;
+    suggested: DecLike | null;
+    currency: string;
+  }[];
   /** Lo de esta quincena: lo que entra y lo que sale (lo real y lo proyectado), si se sabe. */
   fortnight: {
     from: DateKey;
@@ -212,6 +224,34 @@ function linkOf(kind: AlertDue['kind'], id: string, extra = ''): string {
   return kind === 'credit' ? `/credits/${id}${extra}` : `/cards/${id}`;
 }
 
+/** Recordar abonar a una deuda sin fecha fija: nunca está vencida ni pide un valor. */
+function reminderAlert(
+  r: NonNullable<AlertFacts['reminders']>[number],
+): FinanceAlert {
+  const owed = fmtMoney(r.owed, r.currency);
+  const suggested =
+    r.suggested === null ? null : minDec(dec(r.suggested), dec(r.owed));
+  return {
+    key: `remind:${r.ref}:${r.date}`,
+    code: 'DEBT_REMINDER',
+    level: 'info',
+    title: `${r.name}: recuerda abonar`,
+    text: suggested
+      ? `Recuerda abonarle a ${r.name}: debes ${owed}. Habías pensado abonar ${fmtMoney(suggested, r.currency)}, pero puede ser lo que quieras.`
+      : `Recuerda abonarle a ${r.name}: debes ${owed}. Puede ser lo que quieras.`,
+    privateText: 'Recuerda abonar a una de tus deudas.',
+    link: linkOf('credit', r.id, '?pagar=abono'),
+    date: r.date,
+    fingerprint: alertPrint(['DEBT_REMINDER', r.ref, r.date]),
+    data: {
+      ref: r.ref,
+      date: r.date,
+      owed: dec(r.owed).toFixed(2),
+      suggested: suggested?.toFixed(2) ?? null,
+    },
+  };
+}
+
 /** Arma los avisos de hoy con los datos que se le pasan. No lee nada más ni cambia nada. */
 export function buildAlerts(f: AlertFacts): FinanceAlert[] {
   const out: FinanceAlert[] = [];
@@ -326,6 +366,8 @@ export function buildAlerts(f: AlertFacts): FinanceAlert[] {
       }
     }
   }
+
+  for (const r of f.reminders ?? []) out.push(reminderAlert(r));
 
   // El saldo proyectado en rojo (los próximos 90 días).
   const red = f.cash?.firstRedDay ?? null;

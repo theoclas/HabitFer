@@ -25,6 +25,8 @@ const KINDS: FinanceAccountKind[] = ["SAVINGS", "WALLET", "CASH", "CREDIT_CARD",
 type Props = {
   open: boolean;
   account?: FinanceAccount | null;
+  /** Al crear: con qué tipo abre (ahorros si no se dice). */
+  initialKind?: FinanceAccountKind;
   onClose: () => void;
   onDone: () => void;
 };
@@ -44,7 +46,7 @@ type Values = {
 const openingText = (balance: number, date: string | null, currency: string) =>
   `${formatMoneyIn(balance, currency)}${date ? ` del ${fullDate(date)}` : " sin fecha"}`;
 
-export function AccountFormModal({ open, account, onClose, onDone }: Props) {
+export function AccountFormModal({ open, account, initialKind, onClose, onDone }: Props) {
   const { message, modal } = App.useApp();
   const [form] = Form.useForm<Values>();
   const [saving, setSaving] = useState(false);
@@ -72,9 +74,9 @@ export function AccountFormModal({ open, account, onClose, onDone }: Props) {
       });
     else {
       form.resetFields();
-      form.setFieldsValue({ type: "PERSONAL", kind: "SAVINGS", color: COLORS[0], currency: "COP", openingDate: dayjs(todayKey()) });
+      form.setFieldsValue({ type: "PERSONAL", kind: initialKind ?? "SAVINGS", color: COLORS[0], currency: "COP", openingDate: dayjs(todayKey()) });
     }
-  }, [open, account, form]);
+  }, [open, account, initialKind, form]);
 
   useEffect(() => {
     setChanges([]);
@@ -176,6 +178,12 @@ export function AccountFormModal({ open, account, onClose, onDone }: Props) {
             />
           </Form.Item>
         )}
+        {isCard && !account && (
+          <p className="ff-note ff-note--info" style={{ marginBottom: 16 }}>
+            Si esta tarjeta ya la llevas como crédito, después de crearla cancela allá ese crédito: así la deuda no suma dos veces y tus pagos se quedan en la historia. ¿En pesos y en
+            dólares? Crea una para cada moneda.
+          </p>
+        )}
         <Form.Item name="name" label="Nombre" rules={[{ required: true, whitespace: true, message: "Ponle un nombre" }]}>
           <Input placeholder={isCash ? "Efectivo, billetera…" : "Bancolombia ahorros, Nequi, Tarjeta Nu…"} maxLength={120} />
         </Form.Item>
@@ -202,7 +210,7 @@ export function AccountFormModal({ open, account, onClose, onDone }: Props) {
         </Form.Item>
         <Form.Item
           name="opening"
-          label={isCard ? "Lo que debías al empezar" : "Saldo al empezar"}
+          label={isCard ? (account ? "Lo que debías al empezar" : "Lo que debes en ella") : "Saldo al empezar"}
           extra={
             account
               ? "Cambiarlo mueve el saldo de hoy. Para corregir el saldo de hoy, mejor usa «Cuadrar»."

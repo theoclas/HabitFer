@@ -13,6 +13,8 @@ type Props = {
   showKind?: boolean;
   /** Muestra lo que te prestaron al principio (en el asistente va con las condiciones). */
   showOriginal?: boolean;
+  /** Una deuda sin fecha fija: sin lo que solo tiene sentido con cuotas (mínimo, plazo, cuotas pagadas). */
+  open?: boolean;
 };
 
 const OWNERSHIP_OPTIONS: { value: CreditOwnership; label: string }[] = [
@@ -27,7 +29,7 @@ export function referenceError(reference: string | null | undefined): string | n
 }
 
 /** Datos generales de un crédito: se guardan sin recalcular la tabla. */
-export function GeneralFields({ value: g, onChange, idPrefix, showKind = false, showOriginal = true }: Props) {
+export function GeneralFields({ value: g, onChange, idPrefix, showKind = false, showOriginal = true, open = false }: Props) {
   const id = (name: string) => `${idPrefix}-${name}`;
   const refError = referenceError(g.reference);
 
@@ -110,7 +112,7 @@ export function GeneralFields({ value: g, onChange, idPrefix, showKind = false, 
         <Field id={id("reference")} label="Número de la obligación (opcional)" error={refError}>
           <Input id={id("reference")} maxLength={40} value={g.reference ?? ""} status={refError ? "error" : undefined} autoComplete="off" onChange={(e) => onChange({ reference: e.target.value })} />
         </Field>
-        <Field id={id("paymentDay")} label="Día de pago">
+        <Field id={id("paymentDay")} label={open ? "Día en que sueles abonar" : "Día de pago"}>
           <InputNumber<number>
             id={id("paymentDay")}
             min={1}
@@ -122,21 +124,23 @@ export function GeneralFields({ value: g, onChange, idPrefix, showKind = false, 
             onChange={(v) => onChange({ paymentDay: v ?? null })}
           />
         </Field>
-        <Field id={id("minimumPayment")} label="Pago mínimo" help="pagoMinimo">
-          <MoneyInput cents id={id("minimumPayment")} value={g.minimumPayment ?? undefined} onChange={(v) => onChange({ minimumPayment: v ?? null })} />
-        </Field>
-        <Field id={id("plannedPayment")} label="Lo que planeas pagar cada mes" extra="Si es más que la cuota, en «Amortización» ves tu plan: cuándo terminas y cuánto ahorras.">
+        {!open && (
+          <Field id={id("minimumPayment")} label="Pago mínimo" help="pagoMinimo">
+            <MoneyInput cents id={id("minimumPayment")} value={g.minimumPayment ?? undefined} onChange={(v) => onChange({ minimumPayment: v ?? null })} />
+          </Field>
+        )}
+        {!open && <Field id={id("plannedPayment")} label="Lo que planeas pagar cada mes" extra="Si es más que la cuota, en «Amortización» ves tu plan: cuándo terminas y cuánto ahorras.">
           <MoneyInput cents id={id("plannedPayment")} value={g.plannedPayment ?? undefined} onChange={(v) => onChange({ plannedPayment: v ?? null })} />
-        </Field>
+        </Field>}
       </div>
 
       <div className="ff-grid2">
-        {showOriginal && (
+        {showOriginal && !open && (
           <Field id={id("originalPrincipal")} label="Lo que te prestaron al principio">
             <MoneyInput cents id={id("originalPrincipal")} value={g.originalPrincipal ?? undefined} onChange={(v) => onChange({ originalPrincipal: v ?? null })} />
           </Field>
         )}
-        <Field id={id("disbursementDate")} label="Fecha del desembolso">
+        <Field id={id("disbursementDate")} label={open ? "Cuándo te prestaron" : "Fecha del desembolso"}>
           <DatePicker
             id={id("disbursementDate")}
             format="D MMM YYYY"
@@ -145,7 +149,7 @@ export function GeneralFields({ value: g, onChange, idPrefix, showKind = false, 
             onChange={(d) => onChange({ disbursementDate: d ? d.format("YYYY-MM-DD") : null })}
           />
         </Field>
-        <Field id={id("originalTermPeriods")} label="Plazo original (cuotas)">
+        {!open && <Field id={id("originalTermPeriods")} label="Plazo original (cuotas)">
           <InputNumber<number>
             id={id("originalTermPeriods")}
             min={1}
@@ -156,8 +160,8 @@ export function GeneralFields({ value: g, onChange, idPrefix, showKind = false, 
             value={g.originalTermPeriods ?? undefined}
             onChange={(v) => onChange({ originalTermPeriods: v ?? null })}
           />
-        </Field>
-        <Field id={id("installmentsPaidDeclared")} label="Cuotas ya pagadas">
+        </Field>}
+        {!open && <Field id={id("installmentsPaidDeclared")} label="Cuotas ya pagadas">
           <InputNumber<number>
             id={id("installmentsPaidDeclared")}
             min={0}
@@ -168,7 +172,7 @@ export function GeneralFields({ value: g, onChange, idPrefix, showKind = false, 
             value={g.installmentsPaidDeclared ?? undefined}
             onChange={(v) => onChange({ installmentsPaidDeclared: v ?? null })}
           />
-        </Field>
+        </Field>}
       </div>
 
       <Field id={id("description")} label="Descripción (opcional)">

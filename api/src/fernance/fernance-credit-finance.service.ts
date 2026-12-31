@@ -18,6 +18,12 @@ import {
 } from '@prisma/client';
 import { localTodayKey, parseDateKey, toDateKey } from '../common/date.utils';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  isOpenCredit,
+  openOwed,
+  openReductions,
+  openSinceKey,
+} from './fernance-open-credit.utils';
 import type {
   CompleteFinancialDto,
   CreateFinancialCreditDto,
@@ -94,6 +100,7 @@ import {
   CREDIT_INCLUDE,
   FernanceCreditsService,
   generalInfoData,
+  OPEN_NO_PLAN,
   principalOutstanding,
   currentInstallments,
   paidBeforeCorrection,
@@ -272,7 +279,9 @@ export function installmentCreateData(
 export function creditSpec(credit: CreditRow, withoutPaymentId?: string) {
   const termsRow = credit.terms[0];
   if (credit.mode !== CreditMode.FINANCIAL || !termsRow)
-    throw new BadRequestException(NOT_FINANCIAL);
+    throw new BadRequestException(
+      isOpenCredit(credit) ? OPEN_NO_PLAN : NOT_FINANCIAL,
+    );
   const terms = termsDataFromRow(termsRow);
   const charges = credit.charges.map(chargeDataFromRow);
   const original =
@@ -361,6 +370,27 @@ export function creditPosition(
     estimated: false,
     notes: note ? [note] : [],
   });
+  // Sin fecha fija: se sabe exactamente lo que se debe y no hay nada más que pagar.
+  if (isOpenCredit(credit)) {
+    const owed = num2(moneyStr(openOwed(credit)));
+    return {
+      kind: 'OPEN',
+      payoffDate: null,
+      principal: owed,
+      interest: 0,
+      insurance: 0,
+      fees: 0,
+      lateInterest: 0,
+      currentDebt: owed,
+      futureInterest: 0,
+      futureCharges: 0,
+      pendingCost: 0,
+      projectedTotal: owed,
+      principalGap: 0,
+      estimated: false,
+      notes: [],
+    };
+  }
   if (credit.mode !== CreditMode.FINANCIAL || !credit.terms[0])
     return simple(null);
   try {
@@ -686,6 +716,10 @@ export class FernanceCreditFinanceService {
   }
 
   private assertChangeable(credit: CreditRow) {
+    if (isOpenCredit(credit))
+      throw new BadRequestException(
+        'Esta deuda no tiene fecha fija ni cuotas: no hay condiciones que cambiar. Si las necesitas, devuélvele primero sus cuotas.',
+      );
     if (credit.status === CreditStatus.CANCELLED)
       throw new BadRequestException(
         'Este crédito está cancelado: reactívalo antes de cambiar sus condiciones.',
@@ -1210,6 +1244,46 @@ export class FernanceCreditFinanceService {
     const assumptions = [
       'Lo pagado incluye los pagos registrados y las cuotas marcadas como pagadas, por su fecha.',
     ];
+
+    if (isOpenCredit(credit)) {
+      const none =
+        'Esta deuda no tiene cuotas ni intereses: aquí no hay nada que comparar.';
+      const since = openSinceKey(credit) ?? today;
+      return {
+        creditId: credit.id,
+        name: credit.name,
+        currency: cur,
+        mode: credit.mode,
+        today,
+        balance: {
+          points: runEngine(() =>
+            balanceTimeline({
+              start: {
+                date: since,
+                balance: credit.openBase?.toString() ?? 0,
+              },
+              reductions: openReductions(credit.payments),
+              today,
+              current: moneyStr(openOwed(credit)),
+              future: [],
+            }),
+          ),
+          kind: 'DEBT' as const,
+          message: credit.plannedPayment
+            ? 'No tiene fecha fija, así que la línea llega hasta hoy. En «Planear» ves cuándo terminarías con tu pago sugerido.'
+            : 'No tiene fecha fija, así que la línea llega hasta hoy. Si le escribes un pago sugerido, en «Planear» ves cuándo terminarías.',
+        },
+        years: { rows: null, message: none },
+        installments: { rows: null, message: none },
+        paidVsExpected: { points: [], difference: null, message: none },
+        extras: { points: null, message: none, summary: null },
+        plans: { points: null, message: none, original: null, current: null },
+        assumptions: [
+          'Lo que debes es lo que anotaste menos tus abonos. Si cambiaste lo que debes, la línea parte del valor nuevo.',
+        ],
+        estimated: false,
+      };
+    }
 
     if (credit.mode !== CreditMode.FINANCIAL || !credit.terms[0]) {
       // Sin tasa: lo que debes es la suma de las cuotas que faltan.

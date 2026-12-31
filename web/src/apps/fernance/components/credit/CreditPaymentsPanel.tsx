@@ -58,11 +58,12 @@ export function CreditPaymentsPanel({ credit, canPay, onPay, onChanged }: Props)
     );
   if (!data) return <Skeleton active paragraph={{ rows: 5 }} />;
   const s = data.summary;
+  const open = credit.open ?? null;
   const active = data.payments.filter((p) => p.status === "ACTIVE");
 
   return (
     <div className="ff-payhist">
-      <dl className="ff-kv">
+      {!open && <dl className="ff-kv">
         <div>
           <dt className="ff-help-label">
             {s.overdueCount > 0 ? "Para ponerte al día" : "Lo de este periodo"} <FfHelp term="minimo" />
@@ -104,9 +105,14 @@ export function CreditPaymentsPanel({ credit, canPay, onPay, onChanged }: Props)
           <dd>{formatMoney(s.extraPrincipalTotal)}</dd>
           <span className="ff-kv__sub">Por fuera de las cuotas</span>
         </div>
-      </dl>
+      </dl>}
+      {open && s.paidThisMonth > 0 && (
+        <p className="ff-hint">
+          Este mes has abonado <strong>{formatMoney(s.paidThisMonth)}</strong>.
+        </p>
+      )}
 
-      {canPay && (
+      {canPay && !open && (
         <div className="ff-actions">
           <Button type="primary" icon={<PlusOutlined />} onClick={onPay}>
             Registrar pago
@@ -114,24 +120,26 @@ export function CreditPaymentsPanel({ credit, canPay, onPay, onChanged }: Props)
         </div>
       )}
 
-      <h3 className="ff-section-title">Historial de pagos</h3>
+      {!open && <h3 className="ff-section-title">Historial de pagos</h3>}
       {data.payments.length === 0 ? (
         <p className="ff-hint">
-          Todavía no hay pagos registrados con «Registrar pago».{data.legacy.length > 0 ? " Abajo están las cuotas que marcaste pagadas antes." : ""}
+          {open ? "Todavía no has abonado." : "Todavía no hay pagos registrados con «Registrar pago»."}{data.legacy.length > 0 ? " Abajo están las cuotas que marcaste pagadas antes." : ""}
         </p>
       ) : (
         <ul className="ff-payhist__list">
           {data.payments.map((p) => {
             const reversed = p.status === "REVERSED";
             const t = p.totals;
-            const parts = paymentParts(t, p.kind);
-            const byInstallment = p.allocations.filter((a) => a.part !== "WAIVED" || a.amount > 0);
+            // Un abono a una deuda sin fecha fija no se reparte: todo baja lo que se debe.
+            const whole = Boolean(open) && p.allocations.every((a) => !a.installmentId);
+            const parts = whole ? [] : paymentParts(t, p.kind);
+            const byInstallment = whole ? [] : p.allocations.filter((a) => a.part !== "WAIVED" || a.amount > 0);
             return (
               <li key={p.id} className={`ff-payhist__item${reversed ? " is-reversed" : ""}`}>
                 <div className="ff-payhist__head">
                   <span className="ff-row__main">
                     <span className="ff-row__title">
-                      {paymentTitle(p)} · <Money value={p.amount} cents currency={credit.currency} />
+                      {paymentTitle(p, whole)} · <Money value={p.amount} cents currency={credit.currency} />
                     </span>
                     <span className="ff-row__meta">
                       {reversed ? <span className="ff-chip">Reversado</span> : null}
@@ -189,7 +197,7 @@ export function CreditPaymentsPanel({ credit, canPay, onPay, onChanged }: Props)
           })}
         </ul>
       )}
-      {active.length > 1 && <p className="ff-hint">Solo se reversa el último pago: así las cuotas vuelven exactamente a como estaban.</p>}
+      {active.length > 1 && <p className="ff-hint">{open ? "Solo se reversa el último abono: si otro está mal, reversa primero los de después." : "Solo se reversa el último pago: así las cuotas vuelven exactamente a como estaban."}</p>}
 
       {data.legacy.length > 0 && (
         <details className="ff-replaced">
@@ -206,13 +214,14 @@ export function CreditPaymentsPanel({ credit, canPay, onPay, onChanged }: Props)
         </details>
       )}
 
-      <EditPaymentModal payment={editing} today={today} from={editing?.dateFrom ?? credit.terms?.paymentsFrom ?? credit.terms?.effectiveFrom ?? null} creditAccount={credit.account} onClose={() => setEditing(null)} onDone={onChanged} />
-      <ReversePaymentModal payment={reversing} accountName={reversing ? accountName(reversing.accountId) : ""} accountCurrency={reversing ? currencyOf(reversing.accountId) : "COP"} onClose={() => setReversing(null)} onDone={onChanged} />
+      <EditPaymentModal open={Boolean(open)} payment={editing} today={today} from={editing?.dateFrom ?? open?.since ?? credit.terms?.paymentsFrom ?? credit.terms?.effectiveFrom ?? null} creditAccount={credit.account} onClose={() => setEditing(null)} onDone={onChanged} />
+      <ReversePaymentModal open={Boolean(open)} payment={reversing} accountName={reversing ? accountName(reversing.accountId) : ""} accountCurrency={reversing ? currencyOf(reversing.accountId) : "COP"} onClose={() => setReversing(null)} onDone={onChanged} />
     </div>
   );
 }
 
 function EditPaymentModal({
+  open,
   payment,
   today,
   from,
@@ -220,6 +229,8 @@ function EditPaymentModal({
   onClose,
   onDone,
 }: {
+  /** De una deuda sin fecha fija. */
+  open: boolean;
   payment: HistoryPayment | null;
   today: string;
   from: string | null;
@@ -290,7 +301,7 @@ function EditPaymentModal({
       {payment && (
         <div className="ff-form-stack">
           <p className="ff-hint">
-            {paymentTitle(payment)} de {formatMoney(payment.amount)}. El valor y el reparto no se cambian aquí: si el valor está mal, reversa el pago y regístralo de nuevo.
+            {paymentTitle(payment, open)} de {formatMoney(payment.amount)}. El valor{open ? " no se cambia" : " y el reparto no se cambian"} aquí: si está mal, reversa el pago y regístralo de nuevo.
           </p>
           <Field id="edit-pay-account" label="Salió de la cuenta">
             <Select id="edit-pay-account" value={accountId} onChange={changeAccount} options={options} />
@@ -336,12 +347,14 @@ function EditPaymentModal({
 }
 
 function ReversePaymentModal({
+  open,
   payment,
   accountName,
   accountCurrency,
   onClose,
   onDone,
 }: {
+  open: boolean;
   payment: HistoryPayment | null;
   accountName: string;
   accountCurrency: string;
@@ -388,8 +401,8 @@ function ReversePaymentModal({
       {payment && (
         <div className="ff-form-stack">
           <p>
-            {paymentTitle(payment)} de {formatMoney(payment.amount)} del {fullDate(payment.date)}. {back} vuelven a {accountName}
-            {payment.extraAmount > 0 ? " y las cuotas vuelven a las de antes del abono" : " y las cuotas que pagó vuelven a quedar por pagar"}. El pago queda en el historial como
+            {paymentTitle(payment, open)} de {formatMoney(payment.amount)} del {fullDate(payment.date)}. {back} vuelven a {accountName}
+            {open ? " y vuelves a deber ese valor" : payment.extraAmount > 0 ? " y las cuotas vuelven a las de antes del abono" : " y las cuotas que pagó vuelven a quedar por pagar"}. El pago queda en el historial como
             reversado. <FfHelp term="reversar" />
           </p>
           <Field id="reverse-reason" label="¿Por qué? (opcional)">

@@ -1,5 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { fetchCategories, fetchFinanceAccounts, type ScopeParams } from "../api";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { fetchCategories, fetchFinanceAccounts, setDefaultAccount, type ScopeParams } from "../api";
 import type { EntryType, FinanceAccount, FinanceAccountType, FinanceCategory, MovementItem } from "../types";
 
 export type PeriodMode = "month" | "range";
@@ -24,6 +24,10 @@ type FinanceContextValue = {
   accounts: FinanceAccount[];
   accountsLoaded: boolean;
   reloadAccounts: () => Promise<void>;
+  /** La cuenta con que abre FerFinance (null = con todas). */
+  defaultAccountId: string | null;
+  /** La cambia y deja el filtro en ella; con null, vuelve a abrir con todas. */
+  chooseDefaultAccount: (id: string | null) => Promise<void>;
   /** Categorías activas, compartidas. */
   categories: FinanceCategory[];
   categoriesLoaded: boolean;
@@ -82,9 +86,16 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
 
   const { year, month } = period;
 
+  // La cuenta por defecto se pone una sola vez, al abrir: si después se mira otra (o todas), eso manda.
+  const opened = useRef(false);
   const reloadAccounts = useCallback(async () => {
     try {
-      setAccounts(await fetchFinanceAccounts());
+      const list = await fetchFinanceAccounts();
+      setAccounts(list);
+      if (!opened.current) {
+        opened.current = true;
+        setAccountId(list.find((a) => a.isDefault)?.id ?? null);
+      }
     } catch {
       /* la pantalla muestra su propio error */
     } finally {
@@ -115,6 +126,15 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
   const setScope = useCallback((scope: { accountId?: string | null; book?: FinanceAccountType | null }) => {
     setAccountId(scope.accountId ?? null);
     setBook(scope.accountId ? null : (scope.book ?? null));
+  }, []);
+
+  const defaultAccountId = accounts.find((a) => a.isDefault)?.id ?? null;
+  const chooseDefaultAccount = useCallback(async (id: string | null) => {
+    setAccounts(await setDefaultAccount(id));
+    if (id) {
+      setAccountId(id);
+      setBook(null);
+    }
   }, []);
 
   const scopeParams = useMemo<ScopeParams>(
@@ -173,6 +193,8 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
       accounts,
       accountsLoaded,
       reloadAccounts,
+      defaultAccountId,
+      chooseDefaultAccount,
       categories,
       categoriesLoaded,
       reloadCategories,
@@ -197,6 +219,8 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
       accounts,
       accountsLoaded,
       reloadAccounts,
+      defaultAccountId,
+      chooseDefaultAccount,
       categories,
       categoriesLoaded,
       reloadCategories,

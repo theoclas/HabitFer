@@ -10,6 +10,8 @@ import type {
   CompleteFinancialPayload,
   CreatedMovement,
   CreateFinancialPayload,
+  CreateOpenPayload,
+  ReminderPayload,
   Credit,
   CreditPayload,
   CreditPayment,
@@ -134,6 +136,12 @@ export async function fetchOpeningChanges(id: string) {
 
 export async function updateFinanceAccount(id: string, payload: Partial<AccountPayload>) {
   const { data } = await api.patch<FinanceAccount>("/fernance/accounts/" + id, payload);
+  return data;
+}
+
+/** Con qué cuenta abre FerFinance (null = con todas). Responde las cuentas activas. */
+export async function setDefaultAccount(accountId: string | null) {
+  const { data } = await api.put<FinanceAccount[]>("/fernance/accounts/default", { accountId });
   return data;
 }
 
@@ -347,6 +355,30 @@ export async function engineSchedule(terms: LoanTermsPayload, signal?: AbortSign
 
 export async function createFinancialCredit(payload: CreateFinancialPayload) {
   const { data } = await api.post<Credit>("/fernance/credits", payload);
+  return data;
+}
+
+/** Una deuda sin fecha fija: solo a quién y cuánto. */
+export async function createOpenCredit(payload: CreateOpenPayload) {
+  const { data } = await api.post<Credit>("/fernance/credits", payload);
+  return data;
+}
+
+/** Corrige lo que se debe. `seenOwed` es lo que mostraba la pantalla: si cambió mientras tanto, la API responde 409. */
+export async function updateOwed(id: string, payload: { owed: number; seenOwed: number; note?: string }) {
+  const { data } = await api.put<Credit>("/fernance/credits/" + id + "/owed", payload);
+  return data;
+}
+
+/** Le quita las cuotas a un crédito sin intereses: queda sin fecha fija. */
+export async function convertToOpen(id: string, payload: ReminderPayload & { plannedPayment?: number | null }) {
+  const { data } = await api.post<Credit>("/fernance/credits/" + id + "/open", payload);
+  return data;
+}
+
+/** Le devuelve sus cuotas, tal como estaban. */
+export async function undoOpenCredit(id: string) {
+  const { data } = await api.post<Credit>("/fernance/credits/" + id + "/undo-open", {});
   return data;
 }
 

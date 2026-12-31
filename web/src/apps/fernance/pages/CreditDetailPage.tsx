@@ -1,6 +1,7 @@
 import {
   ArrowLeftOutlined,
   AuditOutlined,
+  CalendarOutlined,
   CheckOutlined,
   DeleteOutlined,
   DownloadOutlined,
@@ -19,7 +20,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { todayKey } from "../../../utils/dates";
 import { apiErrorMessage } from "../../habitfer/format";
-import { deleteCredit, deleteInstallment, downloadXlsx, fetchCredit, fetchCreditCharts, fetchCreditSchedule, unpayInstallment, updateCredit } from "../api";
+import { deleteCredit, deleteInstallment, downloadXlsx, fetchCredit, fetchCreditCharts, fetchCreditSchedule, undoOpenCredit, unpayInstallment, updateCredit } from "../api";
 import { CreditStatusChip, EmptyState, longDate } from "../components/bits";
 import { AmortizationTable } from "../components/credit/AmortizationTable";
 import { CompleteFinancialInfo } from "../components/credit/CompleteFinancialInfo";
@@ -30,6 +31,7 @@ import { CreditWizard } from "../components/credit/CreditWizard";
 import { CreditConditions } from "../components/credit/CreditConditions";
 import { CreditPaymentsPanel } from "../components/credit/CreditPaymentsPanel";
 import { ExtraPaymentSimulator } from "../components/credit/ExtraPaymentSimulator";
+import { ConvertOpenModal, UpdateOwedModal } from "../components/credit/OpenDebtModals";
 import { RegisterPaymentSheet, type PaymentIntent } from "../components/credit/RegisterPaymentSheet";
 import { CreditFormModal } from "../components/CreditFormModal";
 import { FfHelp } from "../components/FfHelp";
@@ -43,6 +45,7 @@ import { CurrencyProvider } from "../context/CurrencyContext";
 import { useFinanceContext } from "../context/FinanceContext";
 import { CREDIT_KIND_ICONS, capitalProgressSince, creditTags } from "../credit-form";
 import { dueLabel, formatMoneyIn, shortDate } from "../money";
+import { openPercent, REMINDER_LABELS } from "../open-credit";
 import type { Credit, CreditCharts, CreditInstallment, CreditScheduleResponse, CreditTermsReason } from "../types";
 
 const BASE = "/app/fernance";
@@ -70,6 +73,8 @@ export function CreditDetailPage() {
   const [financialOpen, setFinancialOpen] = useState(false);
   const [reconcileOpen, setReconcileOpen] = useState(false);
   const [currencyOpen, setCurrencyOpen] = useState(false);
+  const [owedOpen, setOwedOpen] = useState(false);
+  const [convertOpen, setConvertOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [schedule, setSchedule] = useState<CreditScheduleResponse | null>(null);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
@@ -107,7 +112,9 @@ export function CreditDetailPage() {
   }, [dataVersion, load]);
 
   const financial = credit?.mode === "FINANCIAL";
-  const changeable = Boolean(credit && credit.status === "ACTIVE" && credit.pendingCount > 0);
+  /** Sin fecha fija: sin cuotas; solo lo que se debe y sus abonos. */
+  const open = credit?.open ?? null;
+  const changeable = Boolean(credit && credit.status === "ACTIVE" && (open ? open.owed > 0 : credit.pendingCount > 0));
   const tabs: { value: Tab; label: ReactNode }[] = financial
     ? [
         { value: "resumen", label: "Resumen" },
@@ -164,7 +171,7 @@ export function CreditDetailPage() {
       ]
     : [
         { value: "resumen", label: "Resumen" },
-        { value: "condiciones", label: "Condiciones" },
+        { value: "condiciones", label: open ? "Datos" : "Condiciones" },
         ...(changeable ? [{ value: "plan" as const, label: "Plan" }] : []),
       ];
   const asked = params.get("tab") as Tab | null;
@@ -187,7 +194,8 @@ export function CreditDetailPage() {
   useEffect(() => {
     if ((!askedPay && !askedAction) || !credit) return;
     if (askedPay && changeable) {
-      if (credit.mode === "FINANCIAL") setPayIntent({ kind: askedPay === "abono" ? "EXTRA" : "INSTALLMENT" });
+      if (credit.open) setPayIntent({ kind: "EXTRA" });
+      else if (credit.mode === "FINANCIAL") setPayIntent({ kind: askedPay === "abono" ? "EXTRA" : "INSTALLMENT" });
       else if (askedPay === "cuota") {
         const first = credit.installments.find((i) => i.status === "PENDING");
         if (first)
@@ -207,7 +215,8 @@ export function CreditDetailPage() {
       }
     }
     if (askedAction === "editar") setEditOpen(true);
-    else if ((askedAction === "refinanciar" || askedAction === "completar") && changeable) {
+    else if (askedAction === "debo") setOwedOpen(Boolean(credit.open) && credit.status === "ACTIVE");
+    else if (!credit.open && (askedAction === "refinanciar" || askedAction === "completar") && changeable) {
       setFinancialReason(askedAction === "refinanciar" && credit.mode === "FINANCIAL" ? "REFINANCE" : null);
       setFinancialOpen(true);
     }
@@ -284,12 +293,12 @@ export function CreditDetailPage() {
 
   const count = credit.installments.length;
   const capitalPct = credit.capitalProgress?.percent ? Number(credit.capitalProgress.percent) : null;
-  const pct = capitalPct ?? (count ? Math.round((credit.paidCount / count) * 100) : 0);
+  const pct = open ? openPercent(open) : (capitalPct ?? (count ? Math.round((credit.paidCount / count) * 100) : 0));
   const since = capitalProgressSince(credit);
-  const capitalText = capitalPct !== null ? `Capital pagado${since ? ` desde el ${shortDate(since)}` : ""}: ${String(capitalPct).replace(".", ",")} %` : null;
+  const capitalText = open ? `Abonado: ${pct} %` : capitalPct !== null ? `Capital pagado${since ? ` desde el ${shortDate(since)}` : ""}: ${String(capitalPct).replace(".", ",")} %` : null;
   const cancelled = credit.status === "CANCELLED";
   const tags = creditTags(credit);
-  const openFinancial = changeable ? () => setFinancialOpen(true) : null;
+  const openFinancial = changeable && !open ? () => setFinancialOpen(true) : null;
   // En un crédito con tasa se paga con «Registrar pago»: el botón va en la cuota más vieja por pagar.
   const firstPendingId = credit.installments.find((i) => i.status === "PENDING")?.id ?? null;
   // Las cifras del crédito van en su moneda (USD 1.250,00); en pesos se ven como siempre.
@@ -325,18 +334,31 @@ export function CreditDetailPage() {
       return;
     }
     modal.confirm({
-      title: "¿Cancelar este crédito?",
-      content: "Sus cuotas pendientes dejan de contar como deuda y dejan de salir en el resumen. Las pagadas se quedan en la historia. Lo puedes reactivar.",
-      okText: "Cancelar crédito",
+      title: open ? "¿Cancelar esta deuda?" : "¿Cancelar este crédito?",
+      content: open
+        ? "Deja de contar en lo que debes y no te la recuerdo más. Tus abonos se quedan en la historia. La puedes reactivar."
+        : "Sus cuotas pendientes dejan de contar como deuda y dejan de salir en el resumen. Las pagadas se quedan en la historia. Lo puedes reactivar.",
+      okText: open ? "Cancelar deuda" : "Cancelar crédito",
       cancelText: "Volver",
-      onOk: () => run("status", () => updateCredit(credit.id, { status: "CANCELLED" }), "Crédito cancelado"),
+      onOk: () => run("status", () => updateCredit(credit.id, { status: "CANCELLED" }), open ? "Deuda cancelada" : "Crédito cancelado"),
     });
   };
+
+  const undoOpen = () =>
+    modal.confirm({
+      title: "¿Volver a las cuotas de antes?",
+      content: "Esta deuda vuelve a tener sus cuotas y sus fechas, tal como estaban. Se quita el recordatorio.",
+      okText: "Volver a las cuotas",
+      cancelText: "Dejar así",
+      onOk: () => run("undo-open", () => undoOpenCredit(credit.id), "Listo: sus cuotas volvieron"),
+    });
 
   const remove = () => {
     modal.confirm({
       title: `¿Borrar «${credit.name}» para siempre?`,
-      content: `Se borran sus ${count} cuotas, también las pagadas, y salen de tus resúmenes. No se puede deshacer. Si ya no aplica pero quieres conservar la historia, mejor cancélalo.`,
+      content: open
+        ? "Se borra la deuda y sale de tus resúmenes. No se puede deshacer. Si ya no aplica pero quieres conservar la historia, mejor cancélala."
+        : `Se borran sus ${count} cuotas, también las pagadas, y salen de tus resúmenes. No se puede deshacer. Si ya no aplica pero quieres conservar la historia, mejor cancélalo.`,
       okText: "Borrar para siempre",
       okType: "danger",
       cancelText: "Volver",
@@ -415,7 +437,7 @@ export function CreditDetailPage() {
               {credit.institution ? ` · ${credit.institution}` : ""}
             </span>
           </div>
-          <CreditStatusChip status={credit.status} />
+          {open && credit.status === "ACTIVE" ? <span className="ff-chip ff-chip--ok">Sin fecha fija</span> : <CreditStatusChip status={credit.status} />}
         </div>
         {tags.length > 0 && (
           <div className="ff-tags">
@@ -428,7 +450,24 @@ export function CreditDetailPage() {
         )}
 
         <div className="ff-kv">
-          {financial ? (
+          {open ? (
+            <>
+              <div>
+                <span>Lo que debes</span>
+                <b>{fmc(open.owed)}</b>
+                <InPesos amount={open.owed} currency={credit.currency} className="ff-kv__sub" />
+              </div>
+              <div>
+                <span>Abonado</span>
+                <b>{fmc(open.paid)}</b>
+              </div>
+              <div>
+                <span>Pago sugerido</span>
+                <b>{credit.plannedPayment ? fmc(credit.plannedPayment) : "Lo que puedas"}</b>
+                <span className="ff-kv__sub">{credit.plannedPayment ? "Al mes, opcional" : "Sin cuota"}</span>
+              </div>
+            </>
+          ) : financial ? (
             <>
               <div>
                 <span className="ff-help-label">
@@ -463,20 +502,36 @@ export function CreditDetailPage() {
               </div>
             </>
           )}
-          <div>
-            <span>{credit.nextDue && credit.nextDue.dueDate < today ? "Vencida" : "Próxima cuota"}</span>
-            <b>{credit.nextDue && !cancelled ? `${longDate(credit.nextDue.dueDate, today)}` : "—"}</b>
-          </div>
+          {open ? (
+            <div>
+              <span>Recordatorio</span>
+              <b>{open.reminder?.due ? "Ya toca abonar" : open.reminder?.next ? longDate(open.reminder.next, today) : "Ninguno"}</b>
+              {open.reminder && <span className="ff-kv__sub">{REMINDER_LABELS[open.reminder.every]}</span>}
+            </div>
+          ) : (
+            <div>
+              <span>{credit.nextDue && credit.nextDue.dueDate < today ? "Vencida" : "Próxima cuota"}</span>
+              <b>{credit.nextDue && !cancelled ? `${longDate(credit.nextDue.dueDate, today)}` : "—"}</b>
+            </div>
+          )}
         </div>
         <span className="ff-progress" role="img" aria-label={capitalText ?? `${credit.paidCount} de ${count} cuotas pagadas`}>
           <i style={{ width: `${pct}%` }} />
         </span>
         <p className="ff-hint">
-          {capitalText ? `${capitalText} · ` : ""}
-          {credit.paidCount} de {count} cuotas pagadas{credit.overdueCount ? ` · ${credit.overdueCount} vencidas por ${fmc(credit.overdueTotal)}` : ""}.
+          {open ? (
+            <>
+              {capitalText} de los {fmc(open.base)} que debías{open.since ? ` el ${longDate(open.since, today)}` : ""}. No tiene cuotas ni se vence: abonas lo que quieras, cuando quieras.
+            </>
+          ) : (
+            <>
+              {capitalText ? `${capitalText} · ` : ""}
+              {credit.paidCount} de {count} cuotas pagadas{credit.overdueCount ? ` · ${credit.overdueCount} vencidas por ${fmc(credit.overdueTotal)}` : ""}.
+            </>
+          )}
         </p>
 
-        {!financial && changeable && (
+        {!financial && !open && changeable && (
           <div className="ff-cta">
             <p>
               <strong>¿Sabes la tasa?</strong> Con la tasa y el saldo de hoy verás los intereses, la tabla de amortización y cuánto ahorras con un abono.
@@ -493,9 +548,29 @@ export function CreditDetailPage() {
               Registrar pago
             </Button>
           )}
+          {open && changeable && (
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => setPayIntent({ kind: "EXTRA" })}>
+              Abonar
+            </Button>
+          )}
+          {open && credit.status !== "CANCELLED" && (
+            <Button icon={<SwapOutlined />} onClick={() => setOwedOpen(true)}>
+              Cambiar lo que debo
+            </Button>
+          )}
           <Button icon={<EditOutlined />} onClick={() => setEditOpen(true)}>
             Editar
           </Button>
+          {open?.canUndo && credit.status !== "CANCELLED" && (
+            <Button icon={<UndoOutlined />} loading={busy === "undo-open"} onClick={undoOpen}>
+              Volver a las cuotas
+            </Button>
+          )}
+          {credit.canBeOpen && (
+            <Button icon={<CalendarOutlined />} onClick={() => setConvertOpen(true)}>
+              Quitar fecha fija
+            </Button>
+          )}
           {financial && changeable && (
             <Button icon={<SwapOutlined />} onClick={() => setFinancialOpen(true)}>
               Cambiar condiciones
@@ -506,13 +581,13 @@ export function CreditDetailPage() {
               Conciliar con el banco
             </Button>
           )}
-          {!financial && (
+          {!financial && !open && (
             <Button icon={<RedoOutlined />} onClick={() => setReplanOpen(true)}>
               Rehacer cuotas
             </Button>
           )}
           <Button icon={cancelled ? <UndoOutlined /> : <StopOutlined />} loading={busy === "status"} onClick={toggleCancel}>
-            {cancelled ? "Reactivar" : "Cancelar crédito"}
+            {cancelled ? "Reactivar" : open ? "Cancelar deuda" : "Cancelar crédito"}
           </Button>
           <Dropdown
             trigger={["click"]}
@@ -553,25 +628,36 @@ export function CreditDetailPage() {
             <h2 id="ff-charts-title" className="ff-section-title">
               Cómo va
             </h2>
-            <Segmented
-              size="small"
-              aria-label="Qué gráfica ver"
-              value={summaryChart}
-              onChange={(v) => setSummaryChart(v as typeof summaryChart)}
-              options={[
-                { value: "saldo", label: "Saldo" },
-                financial ? { value: "anios", label: "Por año" } : { value: "pagado", label: "Pagado" },
-              ]}
-            />
+            {!open && (
+              <Segmented
+                size="small"
+                aria-label="Qué gráfica ver"
+                value={summaryChart}
+                onChange={(v) => setSummaryChart(v as typeof summaryChart)}
+                options={[
+                  { value: "saldo", label: "Saldo" },
+                  financial ? { value: "anios", label: "Por año" } : { value: "pagado", label: "Pagado" },
+                ]}
+              />
+            )}
           </div>
           {chartsBlock((d) =>
-            summaryChart === "anios" && financial ? <YearsChart data={d} /> : summaryChart === "pagado" && !financial ? <PaidVsExpectedChart data={d} /> : <BalanceChart data={d} />,
+            open ? <BalanceChart data={d} /> : summaryChart === "anios" && financial ? <YearsChart data={d} /> : summaryChart === "pagado" && !financial ? <PaidVsExpectedChart data={d} /> : <BalanceChart data={d} />,
           )}
-          {!financial && changeable && <p className="ff-hint">Con la tasa (Completar información financiera) verás también cuánto va a capital y cuánto a intereses.</p>}
+          {!financial && !open && changeable && <p className="ff-hint">Con la tasa (Completar información financiera) verás también cuánto va a capital y cuánto a intereses.</p>}
         </section>
       )}
 
-      {tab === "resumen" && (
+      {tab === "resumen" && open && (
+        <section className="ff-card" aria-labelledby="ff-open-title">
+          <h2 id="ff-open-title" className="ff-section-title">
+            Tus abonos
+          </h2>
+          <CreditPaymentsPanel credit={credit} canPay={changeable} onPay={() => setPayIntent({ kind: "EXTRA" })} onChanged={updated} />
+        </section>
+      )}
+
+      {tab === "resumen" && !open && (
         <section className="ff-card" aria-labelledby="ff-inst-title">
           <h2 id="ff-inst-title" className="ff-section-title">
             Cuotas
@@ -750,7 +836,7 @@ export function CreditDetailPage() {
           credit={credit}
           onFinancial={openFinancial}
           onEdit={() => setEditOpen(true)}
-          onCurrency={changeable ? () => setCurrencyOpen(true) : null}
+          onCurrency={changeable && !open ? () => setCurrencyOpen(true) : null}
           onReconcile={cancelled ? null : () => setReconcileOpen(true)}
           onChanged={updated}
         />
@@ -787,7 +873,7 @@ export function CreditDetailPage() {
       {tab === "plan" && changeable && <PlanEditor creditId={credit.id} />}
 
       <PayInstallmentModal target={payTarget} onClose={() => setPayTarget(null)} onDone={updated} />
-      {financial && <RegisterPaymentSheet intent={payIntent} credit={credit} onClose={() => setPayIntent(null)} onDone={updated} onStale={load} />}
+      {(financial || open) && <RegisterPaymentSheet intent={payIntent} credit={credit} onClose={() => setPayIntent(null)} onDone={updated} onStale={load} />}
       {financial && (
         <BankReconcileSheet
           open={reconcileOpen}
@@ -809,6 +895,8 @@ export function CreditDetailPage() {
           }}
         />
       )}
+      <UpdateOwedModal open={owedOpen} credit={credit} onClose={() => setOwedOpen(false)} onDone={updated} onStale={load} />
+      <ConvertOpenModal open={convertOpen} credit={credit} onClose={() => setConvertOpen(false)} onDone={updated} />
       <InstallmentEditModal installment={editInst} onClose={() => setEditInst(null)} onDone={updated} />
       <CreditFormModal open={editOpen} credit={credit} onClose={() => setEditOpen(false)} onDone={updated} />
       <ReplanModal open={replanOpen} credit={credit} onClose={() => setReplanOpen(false)} onDone={updated} />

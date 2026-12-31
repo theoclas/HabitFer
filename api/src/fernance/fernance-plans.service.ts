@@ -5,6 +5,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  CreditMode,
+  CreditPaymentStatus,
   CreditStatus,
   FinanceAccountKind,
   PaymentPlanStepKind,
@@ -51,6 +53,7 @@ import {
   type OverviewPlan,
 } from './fernance-credit-overview.utils';
 import { FernanceFxService } from './fernance-fx.service';
+import { openPlanDates, openReductions } from './fernance-open-credit.utils';
 import { roundMoney } from './fernance.utils';
 
 export type DebtMeta = {
@@ -70,6 +73,8 @@ export type DebtMeta = {
   sharePct: number | null;
   balance: number;
   rateLabel: string | null;
+  /** Una deuda sin fecha fija: nada es obligatorio y puede tener un recordatorio de abonar (null en las demás). */
+  open?: { reminderDue: DateKey | null } | null;
   /** El pago mensual que anotaste (el del crédito o el de la tarjeta): sin él, en una tarjeta el plan dice el pago del mes. */
   plannedPayment: number | null;
   plan: {
@@ -86,6 +91,8 @@ type ContractInfo = {
   currency: string;
   share: number;
   installments: CommitmentInstallment[];
+  /** Los abonos de una deuda sin fecha fija (null en las demás). */
+  voluntary: { date: DateKey; amount: string }[] | null;
 };
 
 type PlanRow = Prisma.FinancePaymentPlanGetPayload<{
@@ -108,6 +115,15 @@ function stepOut(s: StepRow) {
     label: s.label,
   };
 }
+
+/** El plan guardado de una deuda, como lo muestra la pantalla. */
+const planMeta = (plan: PlanRow | null): DebtMeta['plan'] =>
+  plan && {
+    id: plan.id,
+    fromAccountId: plan.fromAccountId,
+    note: plan.note,
+    steps: plan.steps.map(stepOut),
+  };
 
 function stepSpec(s: {
   kind: string;
@@ -185,11 +201,14 @@ export function commitmentOf(
       budgeted:
         s.steps.length > 0 ||
         (s.defaultPayment !== null && s.defaultPayment !== undefined),
+      optional: !!c?.voluntary,
+      voluntary: c?.voluntary ?? [],
     });
   }
   // Los créditos sin cuotas pendientes (pagados este mes) también cuentan en lo «ya pagado» del mes.
   for (const [key, c] of all.contract) {
-    if (inputs.some((i) => i.key === key) || !c.installments.length) continue;
+    if (inputs.some((i) => i.key === key)) continue;
+    if (!c.installments.length && !c.voluntary?.length) continue;
     inputs.push({
       key,
       name: c.name,
@@ -197,7 +216,7 @@ export function commitmentOf(
       currency: c.currency,
       factor: factorOf(c.currency),
       share: c.share,
-      singlePayment: c.installments.length === 1,
+      singlePayment: !c.voluntary && c.installments.length === 1,
       installments: c.installments,
       rows: [],
       payoffDate:
@@ -206,6 +225,8 @@ export function commitmentOf(
           .sort()
           .at(-1) ?? null,
       budgeted: false,
+      optional: !!c.voluntary,
+      voluntary: c.voluntary ?? [],
     });
   }
   return runEngine(() => monthlyCommitment(month, all.today, inputs));
@@ -252,6 +273,20 @@ export class FernancePlansService {
                 some: {
                   status: 'PAID',
                   dueDate: {
+                    gte: parseDateKey(month.from),
+                    lte: parseDateKey(month.to),
+                  },
+                },
+              },
+            },
+            // Una sin fecha fija que terminaste con un abono de este mes.
+            {
+              status: CreditStatus.PAID_OFF,
+              mode: CreditMode.OPEN,
+              payments: {
+                some: {
+                  status: CreditPaymentStatus.ACTIVE,
+                  date: {
                     gte: parseDateKey(month.from),
                     lte: parseDateKey(month.to),
                   },
@@ -343,8 +378,57 @@ export class FernancePlansService {
                 ? moneyStr(dec(i.amount))
                 : moneyStr(maxDec(dec(i.amount).minus(dec(i.remaining)), ZERO)),
           })),
+        voluntary: c.open ? openReductions(row.payments) : null,
       });
       if (finished) continue;
+      if (c.open) {
+        if (c.open.owed <= 0) continue;
+        const key = `credit:${c.id}`;
+        const plan = planFor(key);
+        const steps = stepsFor(key, plan);
+        const when = openPlanDates({
+          today,
+          paymentDay: c.paymentDay,
+          reminderFrom: c.open.reminder?.from ?? null,
+          since: c.open.since,
+          suggested: c.plannedPayment,
+          hasPlan: steps.length > 0,
+          payments: row.payments,
+        });
+        // Sin cuotas ni intereses: baja solo con lo que piensas abonarle (el pago sugerido o el plan).
+        specs.push({
+          key,
+          name: c.name,
+          currency: c.currency,
+          toBase: toBase(c.currency),
+          balance: c.open.owed,
+          monthlyRate: '0',
+          dues: when.dues,
+          duesCloseDebt: false,
+          firstPaymentDate: when.firstPaymentDate,
+          paymentDay: when.paymentDay,
+          defaultPayment: c.plannedPayment,
+          steps,
+          today,
+        });
+        meta.set(key, {
+          key,
+          kind: 'credit',
+          id: c.id,
+          name: c.name,
+          currency: c.currency,
+          accountId: c.accountId,
+          fromAccountId: fromFor(key, plan, c.accountId),
+          ownership: c.ownership,
+          sharePct: c.ownSharePct ?? null,
+          balance: c.open.owed,
+          rateLabel: null,
+          open: { reminderDue: c.open.reminder?.due ?? null },
+          plannedPayment: c.plannedPayment ?? null,
+          plan: planMeta(plan),
+        });
+        continue;
+      }
       const pending = c.installments.filter(
         (i) => i.status === 'PENDING' && i.remaining > 0,
       );
@@ -438,14 +522,7 @@ export class FernancePlansService {
         balance,
         rateLabel: rate === null ? null : fmtEM(rate),
         plannedPayment: c.plannedPayment ?? null,
-        plan: plan
-          ? {
-              id: plan.id,
-              fromAccountId: plan.fromAccountId,
-              note: plan.note,
-              steps: plan.steps.map(stepOut),
-            }
-          : null,
+        plan: planMeta(plan),
       });
     }
 
@@ -523,14 +600,7 @@ export class FernancePlansService {
           profile?.plannedPayment === undefined
             ? null
             : Number(profile.plannedPayment),
-        plan: plan
-          ? {
-              id: plan.id,
-              fromAccountId: plan.fromAccountId,
-              note: plan.note,
-              steps: plan.steps.map(stepOut),
-            }
-          : null,
+        plan: planMeta(plan),
       });
     }
     // Una deuda que el motor no acepta (datos raros) no tumba las demás: se aparta con su aviso.

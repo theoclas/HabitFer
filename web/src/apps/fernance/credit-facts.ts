@@ -1,5 +1,6 @@
 import { CREDIT_KIND_LABELS } from "./credit-form.ts";
 import { formatMoneyIn, fullDate } from "./money.ts";
+import { openFacts } from "./open-credit.ts";
 import type { Credit } from "./types";
 
 /**
@@ -27,6 +28,7 @@ type CreditLike = Pick<
   | "pendingCount"
   | "overdueCount"
   | "nextDue"
+  | "open"
 >;
 
 export type CreditFact = { label: string; value: string; estimated?: boolean };
@@ -49,15 +51,17 @@ export function requiredPayment(c: Pick<Credit, "minimumPayment" | "nextDue" | "
 }
 
 /** «Al día», «2 cuotas vencidas», «Pagado» o «Cancelado». */
-export function creditStateText(c: Pick<Credit, "status" | "overdueCount">): string {
+export function creditStateText(c: Pick<Credit, "status" | "overdueCount"> & { mode?: Credit["mode"] }): string {
   if (c.status === "PAID_OFF") return "Pagado";
   if (c.status === "CANCELLED") return "Cancelado";
+  if (c.mode === "OPEN") return "Sin fecha fija";
   if (c.overdueCount > 0) return c.overdueCount === 1 ? "1 cuota vencida" : `${c.overdueCount} cuotas vencidas`;
   return "Al día";
 }
 
 /** La tasa como se lee: «29,25% E.A. · 2,16% M.V.» (con «estimada» si salió de los datos), «Sin intereses» o «—». */
 export function rateText(c: Pick<Credit, "mode" | "terms">): string {
+  if (c.mode === "OPEN") return "—";
   if (c.mode !== "FINANCIAL" || !c.terms) return "Sin registrar";
   if (!c.terms.hasInterest) return "Sin intereses";
   if (!c.terms.rateLabels) return "—";
@@ -71,6 +75,8 @@ export function kindText(c: Pick<Credit, "kind" | "institution">): string {
 
 /** Todos los datos de la sección 23, en orden. Lo que viene de la tabla (lo que falta y la fecha de fin) es estimado. */
 export function creditFacts(c: CreditLike): CreditFact[] {
+  // Sin cuotas no hay tasa, vencimiento ni fecha de fin que decir.
+  if (c.open) return openFacts({ ...c, open: c.open });
   const fm = (v: number) => formatMoneyIn(v, c.currency);
   const financial = c.mode === "FINANCIAL";
   const facts: CreditFact[] = financial
