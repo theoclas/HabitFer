@@ -2561,7 +2561,14 @@ la copia de seguridad.
 primer corte, compras de contado, extracto, cuota fija y quincenas). En el navegador, con datos inventados, a 375 px en oscuro y
 a 1280 px en claro.
 
-**Despliegue:** pendiente del «sí» de la persona.
+**Despliegue (31 dic 2026, 693b7bc):**
+
+- Diff en seco: solo `ADD COLUMN`. Conteos y huellas de las 26 tablas iguales antes y después (sin contar la columna nueva).
+- Cifras, solo leyendo: 51.935 iguales y ninguna distinta.
+- La API arrancó sin errores ni reinicios, responde 401 sin sesión y la web publicada trae la opción nueva.
+- Respaldo: `~/backups/habitfer-antes-ff-cuotas-20261231-182930.sql`. Para volver atrás: `habitfer-api:397cbe4` y
+  `habitfer-web:397cbe4`.
+- No se revisó con la sesión de la persona.
 
 ## Cómo desplegar (cada fase, con el «sí» de la persona)
 
