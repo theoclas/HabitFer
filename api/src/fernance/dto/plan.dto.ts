@@ -28,7 +28,10 @@ export class PlanStepDto {
   @IsIn(PLAN_STEP_KINDS, { message: 'Un paso del plan no es válido.' })
   kind!: PlanStepKind;
 
-  /** Pago mensual y abono: el valor. Liquidar: no lleva. Al terminar otra: vacío = lo que esa deuda pagaba. */
+  /**
+   * Pago mensual y abono: el valor. Liquidar: no lleva. Al terminar otra: vacío = lo que esa deuda pagaba. Pago mensual de un
+   * crédito con su día: vacío = la cuota de siempre.
+   */
   @IsOptional()
   @ValidateIf(notNull)
   @IsPaymentAmount('El valor del paso')

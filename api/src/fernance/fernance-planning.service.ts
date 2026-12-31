@@ -580,19 +580,22 @@ export class FernancePlanningService {
           // La deuda está en su moneda; se paga desde la cuenta en la suya (vía pesos si son distintas).
           const v = convert(payment, m.currency, r.date);
           if (v === null) continue;
+          // Un plan que paga justo la cuota (en otro día) sigue siendo la cuota.
+          const byPlan =
+            !!m.plan && !(r.payment === r.required && Number(r.oneTime) === 0);
           out.push({
             date: overdue ? today : r.date,
             amount: -v,
             kind:
               m.kind === 'card'
                 ? 'CARD_PAYMENT'
-                : m.plan
+                : byPlan
                   ? 'PLAN_PAYMENT'
                   : 'INSTALLMENT',
             label:
               m.kind === 'card'
                 ? `Pago tarjeta: ${m.name}`
-                : `${m.open ? 'Abono opcional' : m.plan ? 'Plan' : 'Cuota'}: ${m.name}`,
+                : `${m.open ? 'Abono opcional' : byPlan ? 'Plan' : 'Cuota'}: ${m.name}`,
             projected: true,
             overdue,
             estimated:

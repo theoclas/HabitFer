@@ -184,7 +184,8 @@ export function applyScenario(
         // El pago mensual nuevo reemplaza los pagos mensuales del plan desde esa fecha.
         const kept: PlanStepSpec[] = [];
         for (const st of spec.steps) {
-          if (st.kind !== 'RECURRING') {
+          // Un paso sin valor solo dice qué día se paga: también vale para el pago nuevo.
+          if (st.kind !== 'RECURRING' || (st.amount ?? null) === null) {
             kept.push(st);
             continue;
           }

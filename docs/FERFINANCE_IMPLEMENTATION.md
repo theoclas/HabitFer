@@ -2491,7 +2491,7 @@ fecha límite, y ver el mes como en su hoja de cálculo: cuánto entra, cuánto 
   `cash`, con las partes del pago y su día. `cashRows` las reparte, con una sola regla, para el calendario, el presupuesto, la
   proyección, las quincenas y el compromiso del mes.
 - Un abono único y un «pagar todo» también salen en su fecha. Un día que ya pasó sin pagar cuenta hoy.
-- En un crédito no se acepta: su cuota se paga en su fecha.
+- En un crédito también, desde «Escoger el día en que pagas la cuota de un crédito».
 
 **Error corregido:** lo pagado a una tarjeta después del corte bajaba el saldo, pero el próximo pago se seguía proyectando
 completo hasta la fecha límite, así que contaba dos veces. Ahora `alreadyPaid` lo descuenta:
@@ -2619,3 +2619,26 @@ frecuencia y la cuenta de los días. En el navegador, con datos inventados, a 37
    antes de encender, con la imagen recién construida. Se compara con la prueba privada corrida sobre una copia fresca
    de los mismos datos y del mismo día (el guion se detiene si el día del servidor no es el de la copia): si la persona
    anotó algo después de la copia, las cifras cambian.
+
+## Escoger el día en que pagas la cuota de un crédito (31 dic 2026)
+
+**Lo que pidió la persona:** ver en la proyección los pagos que va a hacer antes de la fecha límite, también en sus créditos, para
+no tener la plata guardada sin necesidad. Antes solo se podía en las tarjetas.
+
+- **Un paso solo con el día.** En un crédito con cuotas, un paso «Cada mes» con `dayOfMonth` puede ir sin valor (`amount` null):
+  ese día sale la cuota de siempre, o el pago planeado si es mayor. No hay que escribir cuánto y sirve con cuotas distintas.
+- **Solo cambia el día.** Cuotas, intereses, avisos, fecha en que terminas y lo que se libera quedan iguales. Los intereses se
+  cuentan hasta la fecha de la cuota, y la pantalla lo dice.
+- **Qué día es.** El último día así antes de la fecha límite, como en las tarjetas. Uno que ya pasó sin pagar cuenta hoy.
+- **Con otros pasos.** Un abono único sale aparte, en su fecha. Si otro paso trae el valor de cada mes sin día, sale en el día
+  escogido. En una simulación de pago mensual el día se conserva.
+- **En el calendario** se sigue llamando «Cuota» si el plan paga justo la cuota; «Plan» queda para cuando paga otro valor.
+- **No se acepta** en una deuda sin fecha fija (ya se escoge en «Desde») ni sin valor en una tarjeta.
+- **En la web:** botón «Escoger el día de pago» en la pestaña Proyección del crédito.
+- **Base de datos:** no cambia; `dayOfMonth` ya existía y `amount` ya aceptaba vacío. La copia de seguridad lo lleva y lo devuelve.
+- **Límite conocido:** si el día es mayor que el de la cuota, se paga el mes anterior. Mientras es proyección cuenta en el mes en
+  que sale la plata; ya pagada, el compromiso del mes la cuenta en el mes de la cuota.
+
+Pruebas: `engine-dia-de-la-cuota.spec.ts` y `fernance-dia-de-la-cuota.spec.ts`. API 840 de FerFinance y 360 del resto, web 225,
+tipos y construcción sin errores. Revisado en el navegador con datos genéricos a 375 px en oscuro y a 1280 px en claro. Sin
+desplegar.

@@ -1,7 +1,8 @@
-import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
+import { CalendarOutlined, DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import { App, Button, DatePicker, Input, InputNumber, Select, Skeleton } from "antd";
 import dayjs from "dayjs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { todayKey } from "../../../../utils/dates";
 import { apiErrorMessage } from "../../../habitfer/format";
 import { deletePlan, fetchPlans, previewPlan, saveCardPlan, saveCreditPlan } from "../../api";
 import { useFinanceContext } from "../../context/FinanceContext";
@@ -56,14 +57,17 @@ function toPayload(steps: DraftStep[]): PlanStepPayload[] {
   }));
 }
 
-/** Lo que falta en cada paso (lo mismo que revisa la API), o null si está completo. */
-function stepError(s: DraftStep): string | null {
+/** Lo que falta en cada paso (lo mismo que revisa la API), o null si está completo. `installments`: un crédito con cuotas. */
+function stepError(s: DraftStep, installments: boolean): string | null {
+  if (installments && s.kind === "RECURRING" && !s.amount) return !s.dayOfMonth ? "Escribe el valor o el día en que pagas la cuota." : !s.startDate ? "Escribe la fecha." : rangeError(s);
   if ((s.kind === "RECURRING" || s.kind === "ONE_TIME") && !(s.amount && s.amount > 0)) return "Escribe el valor.";
   if (s.kind !== "ROLLOVER" && !s.startDate) return "Escribe la fecha.";
-  if (s.kind === "RECURRING" && s.endDate && s.startDate && s.endDate < s.startDate) return "La fecha final va después del inicio.";
+  if (rangeError(s)) return rangeError(s);
   if (s.kind === "ROLLOVER" && !s.after) return "Elige la deuda que termina primero.";
   return null;
 }
+
+const rangeError = (s: DraftStep) => (s.kind === "RECURRING" && s.endDate && s.startDate && s.endDate < s.startDate ? "La fecha final va después del inicio." : null);
 
 const monthsApart = (a: string, b: string) => (Number(b.slice(0, 4)) - Number(a.slice(0, 4))) * 12 + Number(b.slice(5, 7)) - Number(a.slice(5, 7));
 
@@ -115,7 +119,9 @@ export function PlanEditor({ creditId, cardAccountId, onChanged }: Target & { on
     void load();
   }, [load]);
 
-  const invalid = steps.map(stepError);
+  // Un crédito con cuotas: puede escoger solo el día en que las paga.
+  const installments = debt?.kind === "credit" && !debt.open;
+  const invalid = steps.map((s) => stepError(s, installments));
   const valid = invalid.every((e) => !e);
 
   // La vista previa, un momento después de cada cambio.
@@ -161,7 +167,7 @@ export function PlanEditor({ creditId, cardAccountId, onChanged }: Target & { on
     setSteps((list) => list.map((s) => (s.uid === uid ? { ...s, ...patch } : s)));
     setDirty(true);
   };
-  const add = (kind: PlanStepKind) => {
+  const add = (kind: PlanStepKind, patch: Partial<DraftStep> = {}) => {
     const firstDue = debt?.projection.rows[0]?.date ?? dayjs().add(1, "month").format("YYYY-MM-DD");
     setSteps((list) => [
       ...list,
@@ -175,6 +181,7 @@ export function PlanEditor({ creditId, cardAccountId, onChanged }: Target & { on
         dayOfMonth: null,
         after: kind === "ROLLOVER" ? (others[0]?.key ?? null) : null,
         label: "",
+        ...patch,
       },
     ]);
     setDirty(true);
@@ -306,13 +313,13 @@ export function PlanEditor({ creditId, cardAccountId, onChanged }: Target & { on
                 )}
                 {s.kind !== "PAYOFF" && (
                   <label className="ff-plan__field">
-                    <span>{s.kind === "ROLLOVER" ? "Sumar cada mes (opcional)" : s.kind === "ONE_TIME" ? (extraOnTop ? "Abono" : "Pago") : "Cada mes"}</span>
+                    <span>{s.kind === "ROLLOVER" ? "Sumar cada mes (opcional)" : s.kind === "RECURRING" && installments && s.dayOfMonth ? "Cada mes (opcional)" : s.kind === "ONE_TIME" ? (extraOnTop ? "Abono" : "Pago") : "Cada mes"}</span>
                     <MoneyInput
                       cents={cents}
                       prefix={cents ? currency : "$"}
                       value={s.amount ?? undefined}
                       onChange={(v) => change(s.uid, { amount: v === null || v === undefined ? null : Number(v) })}
-                      placeholder={s.kind === "ROLLOVER" ? "Lo que pagabas allá" : "Valor"}
+                      placeholder={s.kind === "ROLLOVER" ? "Lo que pagabas allá" : s.kind === "RECURRING" && installments && s.dayOfMonth ? "Tu cuota" : "Valor"}
                     />
                   </label>
                 )}
@@ -351,7 +358,7 @@ export function PlanEditor({ creditId, cardAccountId, onChanged }: Target & { on
                         style={{ width: "100%" }}
                       />
                     </label>
-                    {debt.kind === "card" && (
+                    {!debt.open && (
                       <label className="ff-plan__field">
                         <span>Día en que la pagas (opcional)</span>
                         <InputNumber
@@ -375,7 +382,9 @@ export function PlanEditor({ creditId, cardAccountId, onChanged }: Target & { on
                 )}
               </div>
               <p className="ff-hint">
-                {stepHint(s.kind)}
+                {s.kind === "RECURRING" && installments && s.dayOfMonth && !s.amount
+                  ? "Pagas la cuota de siempre, pero ese día. Los intereses se cuentan igual, hasta la fecha de la cuota."
+                  : stepHint(s.kind)}
                 {s.kind === "RECURRING" && s.dayOfMonth && s.startDate ? ` En el calendario sale ese día; el primero, el ${fullDate(firstPayDay(s.startDate, s.dayOfMonth))}.` : ""}
               </p>
               {err && (
@@ -389,6 +398,11 @@ export function PlanEditor({ creditId, cardAccountId, onChanged }: Target & { on
       </ol>
 
       <div className="ff-actions">
+        {installments && !steps.some((s) => s.kind === "RECURRING" && s.dayOfMonth) && (
+          <Button icon={<CalendarOutlined />} onClick={() => add("RECURRING", { startDate: todayKey(), dayOfMonth: 1 })}>
+            Escoger el día de pago
+          </Button>
+        )}
         <Button icon={<PlusOutlined />} onClick={() => add("RECURRING")}>
           Cada mes
         </Button>

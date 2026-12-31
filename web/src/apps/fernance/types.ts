@@ -1947,7 +1947,7 @@ export type PlanStep = {
   startDate: string | null;
   endDate: string | null;
   repetitions: number | null;
-  /** Tarjetas: el día del mes en que lo pagas (null = la fecha límite). */
+  /** El día del mes en que lo pagas (null = la fecha límite). En un crédito puede ir sin valor: la cuota de siempre ese día. */
   dayOfMonth: number | null;
   afterCreditId: string | null;
   afterCardAccountId: string | null;

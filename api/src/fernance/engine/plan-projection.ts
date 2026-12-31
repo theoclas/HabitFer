@@ -56,7 +56,10 @@ export type PlanStepKind = (typeof PLAN_STEP_KINDS)[number];
 
 export interface PlanStepSpec {
   kind: PlanStepKind;
-  /** El valor. En PAYOFF no se usa (lo que falte); en ROLLOVER, null = lo que pagaba la otra deuda. */
+  /**
+   * El valor. En PAYOFF no se usa (lo que falte); en ROLLOVER, null = lo que pagaba la otra deuda; en RECURRING con su día,
+   * null = la cuota de siempre: el paso solo dice qué día la pagas.
+   */
   amount?: DecLike | null;
   /** Desde (RECURRING y ROLLOVER) o la fecha (ONE_TIME y PAYOFF). */
   startDate?: DateKey | null;
@@ -261,6 +264,10 @@ interface Rollover {
   fromName: string;
 }
 
+/** Un paso que solo dice qué día se paga la cuota de siempre (sin valor propio). */
+const onlyDay = (s: PlanStepSpec) =>
+  s.kind === 'RECURRING' && !!s.dayOfMonth && (s.amount ?? null) === null;
+
 function checkStep(s: PlanStepSpec, i: number) {
   const field = `steps.${i}`;
   if (!PLAN_STEP_KINDS.includes(s.kind))
@@ -288,7 +295,7 @@ function checkStep(s: PlanStepSpec, i: number) {
   const a = decOrNull(s.amount ?? null);
   if (
     (s.kind === 'RECURRING' || s.kind === 'ONE_TIME') &&
-    (a === null || a.lte(0))
+    (a === null ? !onlyDay(s) : a.lte(0))
   )
     throw new EngineError(
       'INVALID_INPUT',
@@ -729,6 +736,9 @@ function projectOne(
     let oneTimeNow = ZERO;
     let rolledNow = false;
     let ownDay = false;
+    /** El día en que se paga la cuota de siempre, y lo de cada mes que no trae su propio día. */
+    let usualDay: DateKey | null = null;
+    let undated = ZERO;
     const dated: DatedPayment[] = [];
     let payoffOn: DateKey | null = null;
     for (const { s, idx, end } of active) {
@@ -737,11 +747,15 @@ function projectOne(
         const own = s.dayOfMonth ? payDayFor(date, s.dayOfMonth) : null;
         const on = own && (prevDate === null || own > prevDate) ? own : date;
         if (!s.startDate || s.startDate > on || (end && on > end)) continue;
+        if (onlyDay(s)) {
+          usualDay = on;
+          continue;
+        }
         const a = dec(s.amount as DecLike);
         if (s.dayOfMonth) {
           ownDay = true;
           dated.push({ date: on, amount: a, once: false });
-        }
+        } else undated = undated.plus(a);
         planned = planned.plus(a);
         recurringNow = recurringNow.plus(a);
         monthlyNow = monthlyNow.plus(a);
@@ -808,6 +822,14 @@ function projectOne(
       baseAdded = true;
       budget = fallback !== null ? budget.plus(fallback) : budget;
     }
+    // El día que escogiste para la cuota: ese día sale lo de siempre (nunca menos de lo que pide el contrato).
+    const usualAmount = baseAdded ? (fallback ?? full) : undated;
+    if (usualDay && usualAmount.gt(0))
+      dated.push({
+        date: usualDay,
+        amount: maxDec(usualAmount, full),
+        once: false,
+      });
     // Lo que ya pagaste de esta cuota sale de lo presupuestado para esta fecha: no se paga dos veces.
     let paidBefore = due?.paid ? maxDec(cents(due.paid), ZERO) : ZERO;
     let used = ZERO;
@@ -1020,7 +1042,11 @@ function projectOne(
       'Sin información financiera: pagar de más adelanta cuotas; no se calcula cuánto ahorras en intereses.',
     );
   }
-  if (hasPlan)
+  if (d.steps.some(onlyDay))
+    assumptions.push(
+      'El día que escogiste solo cambia cuándo sale la plata: los intereses se cuentan hasta la fecha de cada cuota.',
+    );
+  if (d.steps.some((s) => !onlyDay(s)))
     assumptions.push(
       'Lo que pagas de más que la cuota baja la deuda (en el banco se anota como abono a capital).',
     );

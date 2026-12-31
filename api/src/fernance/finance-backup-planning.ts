@@ -763,7 +763,10 @@ async function importPlans(
       const end = date(s.endDate);
       if (
         !kind ||
-        ((kind === 'RECURRING' || kind === 'ONE_TIME') && !amount) ||
+        ((kind === 'RECURRING' || kind === 'ONE_TIME') &&
+          !amount &&
+          // Un crédito con solo el día: la cuota de siempre.
+          !(kind === 'RECURRING' && creditId && intIn(s.dayOfMonth, 1, 31))) ||
         (kind !== 'ROLLOVER' && !start) ||
         (start && end && end < start)
       ) {

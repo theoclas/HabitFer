@@ -705,16 +705,31 @@ export class FernancePlansService {
   }
 
   /** Revisa los pasos (cada tipo con lo suyo) y que «al terminar» apunte a otra deuda tuya. */
-  private async checkSteps(userId: string, key: string, steps: PlanStepDto[]) {
+  private async checkSteps(
+    userId: string,
+    { key, open }: { key: string; open: boolean },
+    steps: PlanStepDto[],
+  ) {
+    const installments = key.startsWith('credit:') && !open;
     for (const [i, s] of steps.entries()) {
       const n = `Paso ${i + 1}`;
-      if ((s.kind === 'RECURRING' || s.kind === 'ONE_TIME') && !s.amount)
-        throw new BadRequestException(`${n}: escribe el valor.`);
+      // En un crédito con cuotas, el día solo basta: se paga la cuota de siempre ese día.
+      const justDay = installments && s.kind === 'RECURRING' && !!s.dayOfMonth;
+      if (
+        (s.kind === 'RECURRING' || s.kind === 'ONE_TIME') &&
+        !s.amount &&
+        !justDay
+      )
+        throw new BadRequestException(
+          installments && s.kind === 'RECURRING'
+            ? `${n}: escribe el valor o el día en que pagas la cuota.`
+            : `${n}: escribe el valor.`,
+        );
       if (s.kind !== 'ROLLOVER' && !s.startDate)
         throw new BadRequestException(`${n}: escribe la fecha.`);
-      if (s.dayOfMonth && s.kind === 'RECURRING' && !key.startsWith('card:'))
+      if (s.dayOfMonth && s.kind === 'RECURRING' && open)
         throw new BadRequestException(
-          `${n}: el día propio es para las tarjetas; una cuota se paga en su fecha.`,
+          `${n}: esta deuda no tiene fecha fija; escoge el día en «Desde».`,
         );
       if (s.endDate && s.startDate && s.endDate < s.startDate)
         throw new BadRequestException(
@@ -758,13 +773,14 @@ export class FernancePlansService {
     if (t.creditId) {
       const credit = await this.prisma.credit.findFirst({
         where: { id: t.creditId, userId },
-        select: { id: true, status: true, name: true },
+        select: { id: true, status: true, name: true, mode: true },
       });
       if (!credit) throw new NotFoundException('No encontré ese crédito.');
       if (credit.status !== CreditStatus.ACTIVE)
         throw new BadRequestException(`«${credit.name}» ya no está activo.`);
       return {
         key: `credit:${credit.id}`,
+        open: credit.mode === CreditMode.OPEN,
         creditId: credit.id,
         cardAccountId: null,
       };
@@ -777,7 +793,12 @@ export class FernancePlansService {
       throw new BadRequestException(
         `«${card.name}» no es una tarjeta de crédito.`,
       );
-    return { key: `card:${card.id}`, creditId: null, cardAccountId: card.id };
+    return {
+      key: `card:${card.id}`,
+      open: false,
+      creditId: null,
+      cardAccountId: card.id,
+    };
   }
 
   private async checkFrom(
@@ -795,7 +816,7 @@ export class FernancePlansService {
   /** Antes (con el plan guardado) y después (con estos pasos). No guarda. */
   async preview(userId: string, dto: PreviewPlanDto) {
     const t = await this.target(userId, dto);
-    await this.checkSteps(userId, t.key, dto.steps);
+    await this.checkSteps(userId, t, dto.steps);
     await this.checkFrom(userId, dto.fromAccountId);
     const steps = dto.steps.map((s) => stepSpec(dtoStep(s)));
     const [before, after] = await Promise.all([
@@ -856,7 +877,7 @@ export class FernancePlansService {
     dto: SavePlanDto,
   ) {
     const target = await this.target(userId, t);
-    await this.checkSteps(userId, target.key, dto.steps);
+    await this.checkSteps(userId, target, dto.steps);
     await this.checkFrom(userId, dto.fromAccountId);
     const steps = dto.steps.map(dtoStep);
     // Que el motor lo acepte antes de guardarlo.

@@ -171,8 +171,12 @@ export function memoryPrisma() {
     for (const key of Object.keys(data)) {
       const f = field(model, key);
       if (f.kind === 'object') {
-        const { create } = data[key] as { create: Row | Row[] };
-        nested.push([f, Array.isArray(create) ? create : [create]]);
+        const { create, createMany } = data[key] as {
+          create?: Row | Row[];
+          createMany?: { data: Row[] };
+        };
+        const list = createMany?.data ?? create ?? [];
+        nested.push([f, Array.isArray(list) ? list : [list]]);
       }
     }
     for (const f of fieldsOf(model)) {
