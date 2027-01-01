@@ -2673,4 +2673,13 @@ pagos avisaban una sola vez y los ingresos por confirmar no avisaban.
 
 Pruebas: `fernance-avisos-por-marcar.spec.ts`. API 851 de FerFinance y 360 del resto, web 225, tipos y construcción sin errores.
 Revisado en el navegador con datos genéricos a 375 px en oscuro y a 1280 px en claro. Falta ver el mensaje real en el teléfono:
-en local no hay notificaciones ni WhatsApp. Sin desplegar.
+en local no hay notificaciones ni WhatsApp.
+
+**Despliegue (31 dic 2026, e19eec5):**
+
+- Diff en seco: una sola columna nueva. Conteos y huellas de las 26 tablas iguales antes y después (sin contar esa columna).
+- Ensayo en una copia temporal: 53.418 cifras comparadas entre la versión de antes y la nueva, ninguna distinta.
+- La API arrancó sin errores ni reinicios, responde 401 sin sesión y la web publicada trae la opción nueva.
+- Respaldo: `~/backups/habitfer-antes-ff-avisos-20270101-001928.sql`. Imágenes de antes: `habitfer-api:28de4f7` y
+  `habitfer-web:28de4f7`. La versión anterior funciona con la columna nueva puesta.
+- No se revisó con la sesión de la persona ni se ha visto todavía un mensaje real.
