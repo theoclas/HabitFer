@@ -3,6 +3,7 @@ import { toDateKey } from '../common/date.utils';
 import {
   occurrencesBetween,
   type AlertDue,
+  type AlertFacts,
   type DateKey,
   type Occurrence,
   type RecurrenceRule,
@@ -301,21 +302,59 @@ export function monthOccurrences(
   return { thisMonth, earlier };
 }
 
+/** Lo que los avisos leen de un fijo. */
+type AlertRecurring = Parameters<typeof ruleOf>[0] & {
+  id: string;
+  name: string;
+  type: string;
+  amount: Prisma.Decimal | number;
+  estimated: boolean;
+  archivedAt: Date | null;
+  account: { currency: string; archivedAt: Date | null };
+  occurrences: { dueDate: Date }[];
+};
+
+/**
+ * Para los avisos: los ingresos y las transferencias fijas que ya tocaban (hoy o en los últimos dos meses) y nadie ha
+ * marcado. Solo se pregunta: no se anota nada.
+ */
+export function recurringToConfirm(
+  rows: AlertRecurring[],
+  today: DateKey,
+): NonNullable<AlertFacts['toConfirm']> {
+  const out: NonNullable<AlertFacts['toConfirm']> = [];
+  for (const r of rows) {
+    if (r.type === 'EXPENSE' || r.archivedAt || r.account.archivedAt) continue;
+    const amount = decimalToNumber(r.amount);
+    if (amount <= 0) continue;
+    const rule = ruleOf(r);
+    const done = new Set(r.occurrences.map((o) => toDateKey(o.dueDate)));
+    for (const o of [
+      ...pendingOccurrences(rule, done, today),
+      ...occurrencesBetween(rule, today, today).filter(
+        (x) => !done.has(x.dueDate),
+      ),
+    ])
+      out.push({
+        ref: `recurring:${r.id}`,
+        id: r.id,
+        kind: r.type === 'INCOME' ? 'income' : 'transfer',
+        name: r.name,
+        date: o.date,
+        amount,
+        currency: r.account.currency,
+        estimated: r.estimated,
+      });
+  }
+  return out;
+}
+
 /**
  * Para los avisos: lo que hay que pagar de las responsabilidades (los fijos de gasto activos). Lo que se pasó sin
  * marcar (de los últimos dos meses) y lo que viene hasta `limit`, por su fecha real. Lo hecho (pagado o saltado) no.
  */
 export function responsibilityDues(
-  rows: (Parameters<typeof ruleOf>[0] & {
-    id: string;
-    name: string;
-    type: string;
-    amount: Prisma.Decimal | number;
-    estimated: boolean;
-    archivedAt: Date | null;
-    account: { currency: string; archivedAt: Date | null };
-    occurrences: { dueDate: Date }[];
-  })[],
+  rows: AlertRecurring[],
   today: DateKey,
   limit: DateKey,
 ): AlertDue[] {

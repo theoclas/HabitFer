@@ -27,6 +27,8 @@ export const ALERT_CODES = [
   'DEBT_ENDING',
   'CAPITAL_REDUCED',
   'DEBT_REMINDER',
+  'TO_CONFIRM',
+  'PLANNED_DUE',
 ] as const;
 export type AlertCode = (typeof ALERT_CODES)[number];
 
@@ -96,6 +98,32 @@ export interface AlertFacts {
     owed: DecLike;
     suggested: DecLike | null;
     currency: string;
+  }[];
+  /**
+   * Lo que ya tocaba (hoy o antes) y falta confirmar si pasó: los ingresos fijos y lo que mueves entre cuentas. Los gastos
+   * van en `dues`. Sin decirlo, ninguno.
+   */
+  toConfirm?: {
+    ref: string;
+    id: string;
+    kind: 'income' | 'transfer';
+    name: string;
+    date: DateKey;
+    amount: DecLike;
+    currency: string;
+    estimated?: boolean;
+  }[];
+  /** Lo que planeaste pagar hoy (o antes) a una deuda y sigue sin registrar. Sin decirlo, ninguno. */
+  plannedDue?: {
+    ref: string;
+    id: string;
+    kind: 'credit' | 'card';
+    name: string;
+    /** La fecha límite del pago: la llave, porque el día planeado que ya pasó se corre a hoy. */
+    due: DateKey;
+    amount: DecLike;
+    currency: string;
+    estimated?: boolean;
   }[];
   /** Lo de esta quincena: lo que entra y lo que sale (lo real y lo proyectado), si se sabe. */
   fortnight: {
@@ -252,6 +280,83 @@ function reminderAlert(
   };
 }
 
+/** Un ingreso (o un traslado) que ya tocaba: se pregunta si pasó. Nunca se da por hecho. */
+function confirmAlerts(f: AlertFacts): FinanceAlert[] {
+  const byRef = new Map<string, NonNullable<AlertFacts['toConfirm']>>();
+  for (const c of f.toConfirm ?? []) {
+    if (c.date > f.today) continue;
+    byRef.set(c.ref, [...(byRef.get(c.ref) ?? []), c]);
+  }
+  return [...byRef].map(([ref, list]) => {
+    const sorted = [...list].sort((a, b) => a.date.localeCompare(b.date));
+    const first = sorted[0];
+    const n = sorted.length;
+    const income = first.kind === 'income';
+    const total = sorted.reduce((s, c) => s.plus(c.amount), ZERO);
+    const money = `${fmtMoney(total, first.currency)}${first.estimated ? ' (aproximado)' : ''}`;
+    const when =
+      first.date === f.today ? 'hoy' : `el ${longDateEs(first.date)}`;
+    const rest = income
+      ? 'Si ya llegó, márcalo como recibido. Si no, déjalo así: tu saldo todavía no lo cuenta.'
+      : 'Si ya lo hiciste, márcalo. Si no, déjalo así.';
+    return {
+      key: `confirm:${ref}`,
+      code: 'TO_CONFIRM',
+      level: 'warning',
+      title: income ? `¿Ya llegó ${first.name}?` : `¿Ya hiciste ${first.name}?`,
+      text:
+        n > 1
+          ? `Tienes ${n} veces de ${first.name} sin marcar, la primera ${when}. En total, ${money}. ${rest}`
+          : `${first.name} tocaba ${when}: ${money}. ${rest}`,
+      privateText: income
+        ? 'Tienes un ingreso por confirmar.'
+        : 'Tienes una transferencia por confirmar.',
+      link: `/plan?tab=fijos&confirmar=${first.id}`,
+      date: first.date,
+      fingerprint: alertPrint(['CONFIRM', ref, first.date, n]),
+      data: {
+        ref,
+        kind: first.kind,
+        count: n,
+        oldest: first.date,
+        total: total.toFixed(2),
+      },
+    };
+  });
+}
+
+/** El día que planeaste pagarle a una deuda ya llegó y el pago no está registrado. */
+function plannedAlert(
+  p: NonNullable<AlertFacts['plannedDue']>[number],
+): FinanceAlert {
+  const money = `${fmtMoney(p.amount, p.currency)}${p.estimated ? ' (estimado)' : ''}`;
+  return {
+    key: `planned:${p.ref}:${p.due}`,
+    code: 'PLANNED_DUE',
+    level: 'warning',
+    title: `${p.name}: ya toca el pago que planeaste`,
+    text: `Planeaste pagarle ${money} a ${p.name} y ya es el día. Cuando lo pagues, regístralo. La fecha límite es el ${longDateEs(p.due)}.`,
+    privateText: 'Ya es el día de un pago que planeaste.',
+    link: linkOf(p.kind, p.id, '?pagar=cuota'),
+    date: p.due,
+    fingerprint: alertPrint(['PLANNED', p.ref, p.due, roundK(p.amount)]),
+    data: { ref: p.ref, due: p.due, amount: dec(p.amount).toFixed(2) },
+  };
+}
+
+/**
+ * Lo que espera que la persona diga si ya pasó: un ingreso, un pago que ya tocaba o que se pasó. Si pidió que le
+ * insistan, el resumen lo repite cada día hasta que lo marque.
+ */
+export function needsMark(a: FinanceAlert, today: DateKey): boolean {
+  return (
+    a.code === 'TO_CONFIRM' ||
+    a.code === 'PLANNED_DUE' ||
+    a.code === 'OVERDUE' ||
+    (a.code === 'DUE_SOON' && a.date !== null && a.date <= today)
+  );
+}
+
 /** Arma los avisos de hoy con los datos que se le pasan. No lee nada más ni cambia nada. */
 export function buildAlerts(f: AlertFacts): FinanceAlert[] {
   const out: FinanceAlert[] = [];
@@ -368,6 +473,20 @@ export function buildAlerts(f: AlertFacts): FinanceAlert[] {
   }
 
   for (const r of f.reminders ?? []) out.push(reminderAlert(r));
+
+  out.push(...confirmAlerts(f));
+  // Lo planeado para hoy: si la misma deuda ya vence hoy o está vencida, basta con ese aviso. Si vence después, sobra
+  // el «vence en N días».
+  for (const p of f.plannedDue ?? []) {
+    if (!dec(p.amount).gt(0)) continue;
+    const same = f.dues.filter((d) => d.ref === p.ref);
+    if (same.some((d) => d.dueDate <= f.today)) continue;
+    const soon = out.findIndex(
+      (a) => a.code === 'DUE_SOON' && a.data.ref === p.ref,
+    );
+    if (soon >= 0) out.splice(soon, 1);
+    out.push(plannedAlert(p));
+  }
 
   // El saldo proyectado en rojo (los próximos 90 días).
   const red = f.cash?.firstRedDay ?? null;
@@ -669,15 +788,22 @@ export function alertsForDigest(alerts: FinanceAlert[]): FinanceAlert[] {
 
 /**
  * El mensaje del resumen. Sin `detail`, ni cifras ni nombres: «Tienes 3 avisos nuevos en FerFinance». Con `detail`
- * (la persona lo pidió), el texto de cada aviso.
+ * (la persona lo pidió), el texto de cada aviso. Con `today` (pidió que le insistan), lo que falta marcar se cuenta
+ * aparte: puede no ser nuevo.
  */
 export function alertDigest(
   alerts: FinanceAlert[],
-  opts: { detail: boolean },
+  opts: { detail: boolean; today?: DateKey },
 ): { title: string; body: string; lines: string[] } {
   const n = alerts.length;
   const urgent = alerts.filter((a) => a.level === 'critical').length;
-  const head = `Tienes ${plural(n, 'aviso nuevo', 'avisos nuevos')} en FerFinance.`;
+  const { today } = opts;
+  const marks = today ? alerts.filter((a) => needsMark(a, today)).length : 0;
+  const parts = [
+    ...(marks ? [`${plural(marks, 'cosa', 'cosas')} por marcar`] : []),
+    ...(n > marks ? [plural(n - marks, 'aviso nuevo', 'avisos nuevos')] : []),
+  ];
+  const head = `Tienes ${parts.join(' y ')} en FerFinance.`;
   const urgentText = urgent
     ? ` ${urgent === 1 ? 'Uno es urgente.' : `${urgent} son urgentes.`}`
     : '';

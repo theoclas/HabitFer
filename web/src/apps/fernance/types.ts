@@ -2760,7 +2760,9 @@ export type AlertCode =
   | "GOAL_BEHIND"
   | "DEBT_ENDING"
   | "CAPITAL_REDUCED"
-  | "DEBT_REMINDER";
+  | "DEBT_REMINDER"
+  | "TO_CONFIRM"
+  | "PLANNED_DUE";
 
 /** Un aviso de FerFinance: sale de un cálculo real; `link` va dentro de /app/fernance. */
 export type FinanceAlert = {
@@ -2776,7 +2778,7 @@ export type FinanceAlert = {
   data: Record<string, string | number | boolean | null>;
 };
 
-export type AlertSettings = { push: boolean; email: boolean; whatsapp: boolean; detail: boolean; daysBefore: number; time: string; sentOn: string | null };
+export type AlertSettings = { push: boolean; email: boolean; whatsapp: boolean; detail: boolean; insist: boolean; daysBefore: number; time: string; sentOn: string | null };
 export type AlertChannels = {
   push: { available: boolean; devices: number };
   email: { available: boolean };

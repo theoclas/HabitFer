@@ -2068,6 +2068,8 @@ model FinancePlanningSettings {
   alertsWhatsapp    Boolean   @default(false)
   /// Con cifras y nombres en los mensajes de afuera. Si no, solo «tienes N avisos nuevos».
   alertsDetail      Boolean   @default(false)
+  /// Repetir cada día lo que ya tocaba y sigue sin marcar como pagado o recibido.
+  alertsInsist      Boolean   @default(false)
   /// Con cuántos días de anticipación avisar que algo vence.
   alertsDaysBefore  Int       @default(5)
   /// La hora del resumen del día (HH:mm, hora de Colombia).

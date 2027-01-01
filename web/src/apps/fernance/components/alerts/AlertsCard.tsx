@@ -35,7 +35,7 @@ function AlertItem({ alert, busy, action }: { alert: FinanceAlert; busy: boolean
         <span className="ff-alert__actions">
           {alert.link && (
             <Link to={`${BASE}${alert.link}`} className="ff-linkbtn">
-              {alert.link.includes("pagar=abono") ? "Abonar" : alert.link.includes("pagar=") ? "Pagar" : "Ver"}
+              {alert.link.includes("confirmar=") ? "Marcar" : alert.link.includes("pagar=abono") ? "Abonar" : alert.link.includes("pagar=") ? "Pagar" : "Ver"}
             </Link>
           )}
           <button type="button" className="ff-linkbtn" disabled={busy} onClick={action.run}>
@@ -209,6 +209,7 @@ function AlertSettingsModal({
       email: form.email,
       whatsapp: form.whatsapp,
       detail: form.detail,
+      insist: form.insist,
       daysBefore: form.daysBefore,
       time: form.time,
     });
@@ -271,7 +272,7 @@ function AlertSettingsModal({
       ]}
     >
       <div className="ff-alertset">
-        <p className="ff-hint">Una vez al día, a la hora que escojas, te llega un resumen con los avisos nuevos. Lo que ya te llegó no se repite mientras siga igual.</p>
+        <p className="ff-hint">Una vez al día, a la hora que escojas, te llega un resumen con los avisos nuevos. Lo que ya te llegó no se repite mientras siga igual{form.insist ? ", menos lo que te falta marcar" : ""}.</p>
 
         <div className="ff-alertset__row">
           <div>
@@ -328,6 +329,16 @@ function AlertSettingsModal({
             </span>
           </div>
           <Switch aria-label="Mensajes con cifras y nombres" checked={form.detail} onChange={(v) => set("detail", v)} />
+        </div>
+
+        <div className="ff-alertset__row">
+          <div>
+            <b>Insistir hasta que lo marque</b>
+            <span className="ff-hint">
+              Cada día te repito lo que ya tocaba y sigue sin marcar como pagado o recibido. Se calla cuando lo marcas, lo saltas o lo ocultas.
+            </span>
+          </div>
+          <Switch aria-label="Insistir hasta que lo marque" checked={form.insist} onChange={(v) => set("insist", v)} />
         </div>
 
         <div className="ff-alertset__grid">

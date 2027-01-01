@@ -20,8 +20,10 @@ import {
   alertDigest,
   alertsForDigest,
   buildAlerts,
+  cashRows,
   MAX_ALERT_DAYS,
   monthRange,
+  needsMark,
   type AlertFacts,
   type DateKey,
   type FinanceAlert,
@@ -30,7 +32,10 @@ import { runEngine } from './fernance-credit-finance.utils';
 import { FernanceForecastService } from './fernance-forecast.service';
 import { FernanceGoalsService } from './fernance-goals.service';
 import { FernancePlanningService } from './fernance-planning.service';
-import { responsibilityDues } from './fernance-responsibilities.utils';
+import {
+  recurringToConfirm,
+  responsibilityDues,
+} from './fernance-responsibilities.utils';
 import { decimalToNumber } from './fernance.utils';
 
 /** Los ajustes de los avisos (por defecto: ninguna vía encendida, sin detalle, 5 días antes, a las 8:00). */
@@ -40,6 +45,7 @@ export function alertSettingsOut(row: FinancePlanningSettings | null) {
     email: row?.alertsEmail ?? false,
     whatsapp: row?.alertsWhatsapp ?? false,
     detail: row?.alertsDetail ?? false,
+    insist: row?.alertsInsist ?? false,
     daysBefore: row?.alertsDaysBefore ?? 5,
     time: row?.alertsTime ?? '08:00',
     sentOn: row?.alertsSentOn ? toDateKey(row.alertsSentOn) : null,
@@ -155,6 +161,7 @@ export class FernanceAlertsService {
     // Deudas que terminan pronto y pagos planeados por debajo de lo que piden.
     const ending: AlertFacts['ending'] = [];
     const plannedBelow: AlertFacts['plannedBelow'] = [];
+    const plannedDue: NonNullable<AlertFacts['plannedDue']> = [];
     const belowLimit = addDaysKey(today, ALERT_BELOW_DAYS);
     for (const d of ctx.projection.debts) {
       const m = ctx.meta.get(d.key);
@@ -174,6 +181,23 @@ export class FernanceAlertsService {
           payoffDate: d.payoffDate,
           freedMonthly: d.freed.monthly,
         });
+      // Con un plan, el día que escogió para pagar (puede ser antes de la fecha límite).
+      if (m.plan && !m.open) {
+        const now = cashRows(d.rows).find(
+          (r) => r.date <= today && Number(r.payment) > 0,
+        );
+        if (now)
+          plannedDue.push({
+            ref: d.key,
+            id: m.id,
+            kind: m.kind,
+            name: m.name,
+            due: now.due,
+            amount: now.payment,
+            currency: m.currency,
+            estimated: m.kind === 'card' || d.rateEstimated,
+          });
+      }
       const row = d.rows.find(
         (r) =>
           r.date >= today &&
@@ -202,6 +226,10 @@ export class FernanceAlertsService {
       daysBefore,
       dues,
       reminders,
+      toConfirm: runEngine(() =>
+        recurringToConfirm(pre.base.recurrings, today),
+      ),
+      plannedDue,
       fortnight: fortnight
         ? {
             from: q.from,
@@ -385,6 +413,7 @@ export class FernanceAlertsService {
       ...(dto.email !== undefined ? { alertsEmail: dto.email } : {}),
       ...(dto.whatsapp !== undefined ? { alertsWhatsapp: dto.whatsapp } : {}),
       ...(dto.detail !== undefined ? { alertsDetail: dto.detail } : {}),
+      ...(dto.insist !== undefined ? { alertsInsist: dto.insist } : {}),
       ...(dto.daysBefore !== undefined
         ? { alertsDaysBefore: dto.daysBefore }
         : {}),
@@ -448,7 +477,10 @@ export class FernanceAlertsService {
       };
     const all = alertsForDigest(await this.compute(userId, s.daysBefore));
     const digest = all.length
-      ? alertDigest(all, { detail: s.detail })
+      ? alertDigest(all, {
+          detail: s.detail,
+          ...(s.insist ? { today: localTodayKey() } : {}),
+        })
       : {
           title: 'FerFinance',
           body: 'Prueba de avisos: hoy no tienes avisos nuevos. Así te llegarán cuando los haya.',
@@ -464,7 +496,10 @@ export class FernanceAlertsService {
     };
   }
 
-  /** El resumen del día de una persona: solo lo nuevo (ni lo oculto ni lo ya enviado mientras siga igual). */
+  /**
+   * El resumen del día de una persona: solo lo nuevo (ni lo oculto ni lo ya enviado mientras siga igual). Si pidió que le
+   * insistan, también lo que sigue sin marcar como pagado o recibido, aunque ya se haya enviado.
+   */
   async sendDigest(row: FinancePlanningSettings, today: DateKey) {
     const userId = row.userId;
     // Se marca primero: si algo falla, no se reintenta cada 10 minutos (mañana se vuelve a mirar).
@@ -479,14 +514,18 @@ export class FernanceAlertsService {
       const st = states.get(a.key);
       return (
         st?.dismissedPrint !== a.fingerprint &&
-        st?.notifiedPrint !== a.fingerprint
+        (st?.notifiedPrint !== a.fingerprint ||
+          (s.insist && needsMark(a, today)))
       );
     });
     if (!fresh.length) return { sent: false, count: 0 };
     const sent = await this.deliver(
       userId,
       s,
-      alertDigest(fresh, { detail: s.detail }),
+      alertDigest(fresh, {
+        detail: s.detail,
+        ...(s.insist ? { today } : {}),
+      }),
     );
     if (sent.any) {
       const now = new Date();

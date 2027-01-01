@@ -396,6 +396,7 @@ const settingsRow = (
     alertsEmail: false,
     alertsWhatsapp: true,
     alertsDetail: false,
+    alertsInsist: false,
     alertsDaysBefore: 5,
     alertsTime: '08:00',
     alertsSentOn: null,
@@ -488,6 +489,7 @@ describe('Avisos', () => {
       email: false,
       whatsapp: false,
       detail: false,
+      insist: false,
       daysBefore: 5,
       time: '08:00',
       sentOn: null,
@@ -920,6 +922,7 @@ describe('Respaldo v7', () => {
           alertsEmail: false,
           alertsWhatsapp: true,
           alertsDetail: false,
+          alertsInsist: true,
           alertsDaysBefore: 7,
           alertsTime: '06:30',
         })),
@@ -948,6 +951,7 @@ describe('Respaldo v7', () => {
       email: false,
       whatsapp: true,
       detail: false,
+      insist: true,
       daysBefore: 7,
       time: '06:30',
     });
@@ -1009,6 +1013,7 @@ describe('Respaldo v7', () => {
             email: true,
             whatsapp: true,
             detail: true,
+            insist: true,
             daysBefore: 9,
             time: '07:30',
           },
@@ -1070,6 +1075,7 @@ describe('Respaldo v7', () => {
     });
     const settings = created.find((c) => c.model === 'settings')?.data;
     expect(settings).toMatchObject({
+      alertsInsist: true,
       alertsDaysBefore: 9,
       alertsTime: '07:30',
     });

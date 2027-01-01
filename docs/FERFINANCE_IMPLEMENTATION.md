@@ -2651,3 +2651,26 @@ tipos y construcción sin errores. Revisado en el navegador con datos genéricos
   `habitfer-web:2753547`. Para volver atrás, primero quitar los pasos sin valor (`amount` null) de los planes de créditos: la
   versión anterior no los acepta.
 - No se revisó con la sesión de la persona.
+
+## Avisos que insisten hasta que lo marcas (31 dic 2026)
+
+**Lo que pidió la persona:** que las notificaciones le insistan cuando haya que marcar algo como pagado o recibido. Antes, los
+pagos avisaban una sola vez y los ingresos por confirmar no avisaban.
+
+- **Un ingreso que ya tocaba** (`TO_CONFIRM`): desde su fecha, «¿Ya llegó X?». Uno por fijo, con cuántas veces faltan (de los
+  últimos dos meses). También las transferencias fijas. «Marcar» abre la confirmación de la vez más antigua
+  (`/plan?tab=fijos&confirmar=<id>`).
+- **Un pago planeado antes de la fecha límite** (`PLANNED_DUE`): sale el día que escogiste y sigue hasta que lo registras. Ese día
+  reemplaza al «vence en N días» de la misma deuda; si ya vence hoy o está vencida, queda solo el aviso de siempre.
+- **Insistir:** ajuste nuevo «Insistir hasta que lo marque» en «Cómo te aviso», apagado por defecto. Encendido, el resumen del día
+  repite lo de `needsMark`: ingresos y transferencias por confirmar, pagos planeados que ya tocan, lo que vence hoy y lo vencido.
+  Lo demás sigue llegando una sola vez. Se calla al marcarlo, saltarlo u ocultarlo.
+- **Un mensaje al día**, a la hora escogida, por las vías encendidas. Sin «Con cifras y nombres» solo dice cuántas cosas faltan y
+  de qué tipo.
+- **Nada se anota solo:** los avisos preguntan; el movimiento se crea cuando la persona confirma.
+- **Base de datos:** una columna nueva, `FinancePlanningSettings.alertsInsist` (booleano, falso por defecto). Nada se borra ni cambia.
+  La copia de seguridad la lleva y la devuelve; los canales siguen volviendo apagados.
+
+Pruebas: `fernance-avisos-por-marcar.spec.ts`. API 851 de FerFinance y 360 del resto, web 225, tipos y construcción sin errores.
+Revisado en el navegador con datos genéricos a 375 px en oscuro y a 1280 px en claro. Falta ver el mensaje real en el teléfono:
+en local no hay notificaciones ni WhatsApp. Sin desplegar.

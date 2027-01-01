@@ -107,6 +107,7 @@ export async function exportForecast(prisma: PrismaService, userId: string) {
             email: settings.alertsEmail,
             whatsapp: settings.alertsWhatsapp,
             detail: settings.alertsDetail,
+            insist: settings.alertsInsist,
             daysBefore: settings.alertsDaysBefore,
             time: settings.alertsTime,
           },
@@ -232,7 +233,8 @@ async function importSettings(
       minSavingsMonthly: moneyOrZero(value.minSavingsMonthly),
       reserveMonthly: moneyOrZero(value.reserveMonthly),
       strategy: strategy ?? Prisma.DbNull,
-      // Los canales y las cifras quedan apagados (ver arriba); solo vuelven los días y la hora.
+      // Los canales y las cifras quedan apagados (ver arriba); solo vuelven los días, la hora y si quiere que le insistan.
+      alertsInsist: alerts.insist === true,
       alertsDaysBefore: intIn(alerts.daysBefore, 1, 30) ?? 5,
       alertsTime: timeOf(alerts.time) ?? '08:00',
     },

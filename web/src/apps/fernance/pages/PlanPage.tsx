@@ -1,5 +1,5 @@
 import { ScheduleOutlined } from "@ant-design/icons";
-import { Button, Segmented } from "antd";
+import { App, Button, Segmented } from "antd";
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { todayKey } from "../../../utils/dates";
@@ -46,6 +46,7 @@ export function PlanPage() {
   const { scopeParams, dataVersion, bumpData } = useFinanceContext();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
+  const { message } = App.useApp();
   const rawTab = params.get("tab");
   const tab: Tab = isTab(rawTab) ? rawTab : "calendario";
   const scenarioId = params.get("escenario");
@@ -83,6 +84,24 @@ export function PlanPage() {
   useEffect(() => {
     if (showArchived) void loadArchived();
   }, [showArchived, loadArchived, dataVersion]);
+
+  // Desde un aviso (?confirmar=id): abre la vez más antigua sin marcar de ese fijo y se quita la marca.
+  const toConfirm = params.get("confirmar");
+  useEffect(() => {
+    if (!toConfirm || !items) return;
+    const r = items.find((i) => i.id === toConfirm);
+    const due = r ? (r.pending[0] ?? (r.next && r.next.date <= today ? r.next : null)) : null;
+    if (r && due) setConfirm({ recurring: r, dueDate: due.dueDate, date: due.date });
+    else message.info({ key: "ff-confirmar", content: "Ese fijo ya no tiene nada por marcar." });
+    setParams(
+      (p) => {
+        const next = new URLSearchParams(p);
+        next.delete("confirmar");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [toConfirm, items, today, message, setParams]);
 
   const setTab = (t: Tab, escenario: string | null = null) =>
     setParams(

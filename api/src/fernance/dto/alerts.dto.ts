@@ -30,6 +30,11 @@ export class AlertSettingsDto {
   @IsBoolean({ message: 'Elige si los avisos llevan el detalle.' })
   detail?: boolean;
 
+  /** Repetir cada día lo que ya tocaba y sigue sin marcar como pagado o recibido. */
+  @IsOptional()
+  @IsBoolean({ message: 'Elige si quieres que te insista.' })
+  insist?: boolean;
+
   @IsOptional()
   @IsInt({ message: 'Los días de anticipación deben ser un número entero.' })
   @Min(1, { message: 'Los días de anticipación van de 1 a 30.' })
